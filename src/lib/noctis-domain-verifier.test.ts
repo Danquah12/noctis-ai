@@ -10,6 +10,8 @@ import {
   verifyAndEnrichInvestmentOutput,
   verifyAndEnrichLegalOutput,
 } from "./noctis-domain-verifier.server.ts";
+import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
+import { inferNaturalLanguage200Domains } from "./noctis-200d-natural-router.ts";
 
 describe("Noctis Multi-Domain Neuro-Symbolic Verifier & Universal Formatter", () => {
   it("sanitizes raw LaTeX (\\mathbf, \\frac, \\text, \\rightarrow, \\ge) and table <br> tags while preserving <think> and code fences", () => {
@@ -102,5 +104,45 @@ describe("Noctis Multi-Domain Neuro-Symbolic Verifier & Universal Formatter", ()
     const selfTest = runMultiDomainVerifierSelfTest();
     assert.equal(selfTest.passed, selfTest.total);
     assert.equal(selfTest.total, 5);
+  });
+
+  it("infers specialist engines and 200-domain steps directly from everyday natural language without slash commands or acronyms", () => {
+    // 1. Everyday car symptom without OBD-II or P0171
+    const carIntent = classifyNoctisIntent(
+      "My 2018 SUV is shaking at traffic lights with a rough idle and burning extra gas — how should we test for a vacuum leak in the intake hose before buying parts?",
+    );
+    assert.equal(carIntent.routeId, "automotive");
+    assert.ok(carIntent.inferredTrainingDomains?.some((d) => d.step === 126 && d.domain === "AUTOMOTIVE_DIAGNOSTICS_OBD2_FAULT_TREE"));
+
+    // 2. Everyday business sales vs bank cash question without OCF or DSO
+    const finIntent = classifyNoctisIntent(
+      "Our company sales went up 25% this year but our bank cash went down because customers haven't paid their invoices and warehouse stock piled up — is that a red flag?",
+    );
+    assert.equal(finIntent.routeId, "invest");
+    assert.equal(finIntent.inferredEngineId, "noctis-invest-alpha");
+    assert.ok(finIntent.inferredTrainingDomains?.some((d) => d.step === 128 && d.domain === "INVESTMENT_VALUATION_AND_FINANCE_SUITE"));
+
+    // 3. Everyday security coding mistake without CWE-89 or CWE-798
+    const cyberIntent = classifyNoctisIntent(
+      "A developer put our secret signing key directly inside the source code and built a database query by joining strings together with user input — how do we fix this?",
+    );
+    assert.equal(cyberIntent.routeId, "cve_cyber");
+    assert.equal(cyberIntent.inferredEngineId, "noctis-cyber-dfir");
+    assert.ok(cyberIntent.inferredTrainingDomains?.some((d) => d.step === 124));
+
+    // 4. Everyday Bible question without chapter/verse numbers
+    const bibleIntent = classifyNoctisIntent(
+      "What does it mean that we are saved by grace through faith as God's workmanship, and how does Joseph's story in Egypt show God turning evil into good?",
+    );
+    assert.equal(bibleIntent.routeId, "bible");
+    assert.equal(bibleIntent.inferredEngineId, "noctis-theology-exegesis");
+    assert.ok(bibleIntent.inferredTrainingDomains?.some((d) => d.step === 127));
+
+    // 5. Direct 200-domain grounding context generation
+    const pgMatch = inferNaturalLanguage200Domains(
+      "Compare PostgreSQL row-level security policies vs schema-per-tenant isolation for multi-tenant SaaS tradeoffs",
+    );
+    assert.ok(pgMatch.matchedDomains.some((d) => d.step === 30 && d.domain === "IT_DATABASES_DATA_ENGINEERING"));
+    assert.ok(pgMatch.groundingSystemBlock.includes("STEP 030/200"));
   });
 });

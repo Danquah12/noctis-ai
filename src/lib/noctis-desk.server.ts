@@ -47,6 +47,7 @@ import {
   sanitizeUniversalNoctisMarkdown,
   verifyAndEnrichSpecialistDomainOutput,
 } from "./noctis-domain-verifier.server.ts";
+import { inferNaturalLanguage200Domains } from "./noctis-200d-natural-router.ts";
 
 export type VibeTurn = { role: "user" | "assistant"; content: string; images?: string[] };
 
@@ -1095,7 +1096,11 @@ async function executeVibeReply(
       : kept;
 
   const scenario = scenarioText(effectiveKept, effectiveLatest);
-  const activeEngine = resolveNoctisEngine(style.engine);
+  const useInferredEngine =
+    !style.engine || /^noctis[\s-]*ultra$/i.test(String(style.engine).trim());
+  const activeEngine = resolveNoctisEngine(
+    useInferredEngine && intent.inferredEngineId ? intent.inferredEngineId : style.engine,
+  );
   const shouldThink = style.think !== false;
   const wantsRawJson = /\b(?:return|output|respond)\s+(?:only|strictly)\s+(?:valid\s+)?json\b/i.test(effectiveLatest);
   const routeTracker: { routeId: NoctisRouteEngineId } = { routeId: intent.routeId };
@@ -2839,6 +2844,11 @@ async function composeVibeReply(
     return { text: await seal("Not in the record. No source was opened, so this was not guessed.") };
   }
   const persistedRules = storedRulesBlock();
+  const natural200dGrounding = inferNaturalLanguage200Domains(
+    retrievalQuery,
+    intentRoute || "general_chat",
+    3,
+  );
   const plain = !design && !resourcePlan(question) && !hasHardRows && !seeing && !strict && !fresh;
   if (!isClinicalCacheBypass && plain) {
     const directTrained = !followUp.isFollowUp ? recallTrainedAnswer(question) : null;
@@ -2856,6 +2866,9 @@ async function composeVibeReply(
     const taught: ChatMessage[] = [
       { role: "system", content: TEACH },
       { role: "system", content: `Active Engine Profile: ${activeEngine.name}.` },
+      ...(natural200dGrounding.groundingSystemBlock
+        ? [{ role: "system" as const, content: natural200dGrounding.groundingSystemBlock }]
+        : []),
       ...(shouldThink && !wantsRawJson ? [{ role: "system" as const, content: THINKING_DIRECTIVE }] : []),
       ...(followUp.systemContinuityDirective ? [{ role: "system" as const, content: followUp.systemContinuityDirective }] : []),
       ...(followUp.relation === "document_followup" && effectiveAttached

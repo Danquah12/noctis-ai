@@ -28,6 +28,10 @@ import { isLegalQuery } from "./noctis-legal-engine.ts";
 import { isCareerPathwayQuery } from "./noctis-career-query.ts";
 import { detectLifeDomain } from "./noctis-universal-life-router.ts";
 import { matchSovereignTool } from "./noctis-tool-orchestrator.ts";
+import {
+  inferNaturalLanguage200Domains,
+  type InferredTrainingDomainMatch,
+} from "./noctis-200d-natural-router.ts";
 
 export interface NoctisIntentDecision {
   routeId: NoctisRouteEngineId;
@@ -40,6 +44,9 @@ export interface NoctisIntentDecision {
   vetoedRoutes: Partial<Record<NoctisRouteEngineId, string>>;
   scores: Partial<Record<NoctisRouteEngineId, number>>;
   targetPanel: NoctisPanelId;
+  inferredEngineId?: string;
+  inferredEngineName?: string;
+  inferredTrainingDomains?: InferredTrainingDomainMatch[];
 }
 
 const ROUTE_LABELS: Record<NoctisRouteEngineId, { label: string; targetPanel: NoctisPanelId }> = {
@@ -635,6 +642,20 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     }
   }
 
+  let natural200d = inferNaturalLanguage200Domains(prompt || original, winningRoute, 3);
+  if (
+    winningRoute === "general_chat" &&
+    !hasBuildPair &&
+    !PURE_CODE_ALGO_EXCLUDE_RE.test(prompt) &&
+    natural200d.inferredRouteId
+  ) {
+    winningRoute = natural200d.inferredRouteId;
+    winningScore = Math.max(winningScore, natural200d.inferredRouteConfidence || 86);
+    scores[winningRoute] = winningScore;
+    matchedSignals.push(`natural-200d:${winningRoute}`);
+    natural200d = inferNaturalLanguage200Domains(prompt || original, winningRoute, 3);
+  }
+
   const meta = ROUTE_LABELS[winningRoute];
   const slashMeta = NOCTIS_SLASH_ROUTES.find((r) => r.routeId === winningRoute);
 
@@ -648,6 +669,9 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     vetoedRoutes,
     scores,
     targetPanel: slashMeta?.targetPanel || getPanelSpec(meta.targetPanel).id,
+    inferredEngineId: natural200d.inferredEngineProfile.id,
+    inferredEngineName: natural200d.inferredEngineProfile.name,
+    inferredTrainingDomains: natural200d.matchedDomains,
   };
 }
 

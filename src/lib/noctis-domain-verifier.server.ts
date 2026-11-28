@@ -23,6 +23,7 @@
 import type { NoctisRouteEngineId } from "./noctis-capability-registry.ts";
 import { PRIMARY_AUTHORITY_VAULT, verifyLegalCitation } from "./noctis-legal-engine.ts";
 import { parseWorkingCapitalDivergenceMetrics } from "./noctis-investment-engine.ts";
+import { inferNaturalLanguage200Domains } from "./noctis-200d-natural-router.ts";
 
 export interface DomainVerificationResult {
   routeId: NoctisRouteEngineId;
@@ -667,25 +668,33 @@ export function verifyAndEnrichSpecialistDomainOutput(
   prompt: string,
   draftMarkdown: string,
 ): DomainVerificationResult {
+  const natural200d = inferNaturalLanguage200Domains(prompt, routeId, 3);
+  const attach200dFooter = (res: DomainVerificationResult): DomainVerificationResult => ({
+    ...res,
+    verifiedMarkdown: natural200d.attributionFooter
+      ? `${res.verifiedMarkdown.trim()}${natural200d.attributionFooter}`
+      : res.verifiedMarkdown,
+  });
+
   switch (routeId) {
     case "legal":
-      return verifyAndEnrichLegalOutput(prompt, draftMarkdown);
+      return attach200dFooter(verifyAndEnrichLegalOutput(prompt, draftMarkdown));
     case "invest":
-      return verifyAndEnrichInvestmentOutput(prompt, draftMarkdown);
+      return attach200dFooter(verifyAndEnrichInvestmentOutput(prompt, draftMarkdown));
     case "cve_cyber":
-      return buildCyberSastAndDfirDossier(prompt, draftMarkdown);
+      return attach200dFooter(buildCyberSastAndDfirDossier(prompt, draftMarkdown));
     case "automotive":
-      return verifyAndEnrichAutomotiveOutput(prompt, draftMarkdown);
+      return attach200dFooter(verifyAndEnrichAutomotiveOutput(prompt, draftMarkdown));
     case "bible":
-      return verifyAndEnrichBibleOutput(prompt, draftMarkdown);
+      return attach200dFooter(verifyAndEnrichBibleOutput(prompt, draftMarkdown));
     default:
-      return {
+      return attach200dFooter({
         routeId,
         domainAuditId: `NOCTIS-${routeId.toUpperCase()}-VAL-001`,
         rulesEvaluated: 1,
         invariantsPassed: 1,
         verifiedMarkdown: sanitizeUniversalNoctisMarkdown(draftMarkdown),
-      };
+      });
   }
 }
 
