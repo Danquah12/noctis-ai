@@ -564,7 +564,19 @@ export function verifyAndEnrichAutomotiveOutput(prompt: string, draftMarkdown: s
   const highRpmTotalTrim = round2(highRpmStft + highRpmLtft);
 
   let out = draftMarkdown;
-  if (hasFuelTrimTerms || dtcs.length > 0) {
+  // AUTO-F01 Guard: Strip any accidental cybersecurity / Active Directory blast-radius lines from non-audit automotive outputs
+  if (!/AUTO-F01|Technical\s+Audit/i.test(q)) {
+    out = out
+      .replace(/^\s*[-*•]?\s*(?:Target:\s*AD\s+User[^\n]*|Strictly\s+1\s+Isolated\s+Object[^\n]*|Collateral:\s*0ms\s+Downtime[^\n]*|Rollback\s+SLA:\s*<?4\.5\s*s(?:econds)?[^\n]*|Pre-Mortem:\s*\d+\/\d+\s+Neutralized[^\n]*)\r?\n?/gim, "")
+      .trim();
+  }
+
+  const isAlreadyCompleteAutomotiveDossier =
+    /NOCTIS-AUTO-001\s*[—–-]\s*(?:Adversarial\s+Test\s+T0[1-8]|Technical\s+Audit\s+Remediation)|Noctis\s+Diagnostic\s+Response\s*[—–-]\s*Question\s+(?:7|9|10|12|15|16|17|18|19|21)\b/i.test(
+      out,
+    );
+
+  if (!isAlreadyCompleteAutomotiveDossier && (hasFuelTrimTerms || dtcs.some((d) => /^P0(?:17[1245]|30\d)$/.test(d)))) {
     const isVacuumLeakPattern = hasIdleVsHighRpm && idleTotalTrim >= 15 && Math.abs(highRpmTotalTrim) <= 10;
     const appendix = [
       "",

@@ -3630,7 +3630,186 @@ function ClinicalHandoffView({ data, rawJson }: { data: Record<string, unknown>;
   );
 }
 
+function buildExecutiveSummaryBullets(rawLesson: string): {
+  headline: string;
+  keyFindings: string[];
+  metricsAndVerdicts: string[];
+} {
+  const cleaned = (rawLesson || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/\r\n/g, "\n")
+    .trim();
+  const lines = cleaned
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const headingsOrBold: string[] = [];
+  const tableOrMetricLines: string[] = [];
+  const proseSentences: string[] = [];
+
+  for (const line of lines) {
+    if (/^[-|: ]+$/.test(line)) continue;
+    if (line.startsWith("|") && line.endsWith("|")) {
+      const cells = line
+        .slice(1, -1)
+        .split("|")
+        .map((c) => c.replace(/\*\*/g, "").replace(/`([^`]+)`/g, "$1").trim())
+        .filter(Boolean);
+      if (
+        cells.length >= 2 &&
+        !/^(?:id|item|metric|capability|finding|rank|test|component|domain|category|step|parameter)\b/i.test(cells[0] || "")
+      ) {
+        tableOrMetricLines.push(`${cells[0]}: ${cells.slice(1, 3).join(" — ")}`);
+      }
+      continue;
+    }
+    if (/^#{1,4}\s+/.test(line)) {
+      const h = line.replace(/^#{1,4}\s+/, "").replace(/\*\*/g, "").trim();
+      if (h.length > 4) headingsOrBold.push(h);
+      continue;
+    }
+    if (/^(?:[-*•]|\d+[.)])\s+/.test(line)) {
+      const b = line
+        .replace(/^(?:[-*•]|\d+[.)])\s+/, "")
+        .replace(/\*\*/g, "")
+        .replace(/`([^`]+)`/g, "$1")
+        .trim();
+      if (b.length > 14) headingsOrBold.push(b.slice(0, 220));
+      continue;
+    }
+    const cleanLine = line.replace(/\*\*/g, "").replace(/`([^`]+)`/g, "$1").trim();
+    if (cleanLine.length > 25) {
+      proseSentences.push(cleanLine);
+    }
+  }
+
+  const headline =
+    proseSentences[0]?.slice(0, 280) ||
+    headingsOrBold[0]?.slice(0, 280) ||
+    "Summary of key findings, verified conclusions, and recommended next actions.";
+
+  const keyFindings = headingsOrBold.slice(0, 5);
+  if (keyFindings.length === 0 && proseSentences.length > 1) {
+    keyFindings.push(...proseSentences.slice(1, 5).map((s) => s.slice(0, 220)));
+  }
+
+  const metricsAndVerdicts = tableOrMetricLines.slice(0, 5);
+  return { headline, keyFindings, metricsAndVerdicts };
+}
+
+function buildSimplifiedUserReplyPrompts(
+  rawLesson: string,
+  sourcePrompt = "",
+): Array<{ label: string; hint: string; prompt: string }> {
+  const combined = `${sourcePrompt}\n${rawLesson}`;
+  const contextual = buildContextualFollowUps(rawLesson, {
+    priorQuestion: sourcePrompt,
+    maxItems: 3,
+  });
+
+  const options: Array<{ label: string; hint: string; prompt: string }> = [];
+
+  if (/\b(?:NOCTIS-AUTO-001|OBD-?II|DTC\s+[PBCU]\d{4}|fuel\s+trim|cranking|voltage\s+drop|misfire|SPECIFICATION\s+NOT\s+VERIFIED|NOT\s+MEASURED)\b/i.test(combined)) {
+    options.push(
+      {
+        label: "Explain for Vehicle Owner",
+        hint: "Simple non-technical explanation of what is wrong and whether it is safe to drive",
+        prompt: "Explain this diagnosis in simple, everyday language for a vehicle owner: 1) Is it safe to drive right now? 2) What is the most likely problem in plain words? 3) What single test should the mechanic run first before replacing any parts?",
+      },
+      {
+        label: "Walk Through Test 1 Step-by-Step",
+        hint: "Simple pin-by-pin meter setup and pass/fail check for the top test",
+        prompt: "Walk me through the #1 recommended diagnostic test step-by-step in simple terms: where to place the meter leads, what settings to use, what reading means PASS vs. FAIL, and what to do next.",
+      },
+      {
+        label: "Provide Missing Vehicle / Scan Data",
+        hint: "Reply with your vehicle engine code or scan-tool measurements",
+        prompt: "Here are the additional vehicle and measurement details to update the diagnosis: Engine variant / VIN: [enter engine code], Measured values with units: [enter readings]. Please update the differential diagnosis.",
+      },
+      {
+        label: "Shortest Shop Action Checklist",
+        hint: "Condense into a 5-step technician bay checklist",
+        prompt: "Condense this entire automotive diagnostic report into a 5-step technician bay checklist with clear STOP conditions and zero unnecessary part replacements.",
+      },
+    );
+  } else if (/\b(?:Patient|ICU|sepsis|creatinine|hyperkalemia|troponin|vasopressor|norepinephrine|KDIGO|ARDS|mmHg|mmol\/L)\b/i.test(combined)) {
+    options.push(
+      {
+        label: "Bedside 5-Step Action Checklist",
+        hint: "Immediate prioritized clinical checklist with doses and monitoring",
+        prompt: "Summarize this clinical assessment into an immediate 5-step bedside action checklist with exact monitoring targets and red-flag safety holds.",
+      },
+      {
+        label: "Explain Simply for Patient / Family",
+        hint: "Everyday compassionate language without medical jargon",
+        prompt: "Explain this medical situation in clear, calm, everyday language for the patient and their family, covering what is happening, what tests we are running, and why.",
+      },
+      {
+        label: "Provide Updated Vitals / Lab Results",
+        hint: "Update the case with new bedside measurements",
+        prompt: "Here are the updated patient vitals and lab results: [enter updated BP, HR, SpO2, or labs]. How does this change the immediate management plan?",
+      },
+    );
+  } else if (/\b(?:NIST\s+SP\s*800-53|FedRAMP|RMF|DoDI\s*8510|ICD\s*503|POA&M|STIG|ATO|CNSSI\s*1253)\b/i.test(combined)) {
+    options.push(
+      {
+        label: "Give 30-Day Remediation Checklist",
+        hint: "Simple prioritized action list for engineering and ISSO teams",
+        prompt: "Turn these compliance findings into a simple, prioritized 30-day engineering remediation checklist showing exact artifacts to collect for the assessor.",
+      },
+      {
+        label: "Explain for Executive / Non-Technical Leader",
+        hint: "Plain-English risk summary for leadership sign-off",
+        prompt: "Summarize these compliance findings in 4 plain-English bullet points for a non-technical executive: what passed, what failed, the real operational risk, and what decision is needed.",
+      },
+      {
+        label: "Draft POA&M Milestones",
+        hint: "Ready-to-paste POA&M remediation milestones and verification proof",
+        prompt: "Draft the exact POA&M weakness descriptions, 30/60/90-day milestones, and required technical verification evidence for the failed controls above.",
+      },
+    );
+  } else {
+    options.push(
+      {
+        label: "Explain in 3 Simple Sentences",
+        hint: "Ultra-clear everyday summary with zero jargon",
+        prompt: "Summarize your answer in 3 simple everyday sentences and give me the single most important takeaway.",
+      },
+      {
+        label: "Give Me a Step-by-Step Action Checklist",
+        hint: "Turn this answer into a practical checklist I can follow right now",
+        prompt: "Turn this response into a simple, numbered step-by-step action checklist showing exactly what to do first, second, and third.",
+      },
+      {
+        label: "Show a Concrete Real-World Example",
+        hint: "Walk through a practical example applying this answer",
+        prompt: "Give me a concrete, easy-to-follow real-world example that shows how to apply this in practice.",
+      },
+    );
+  }
+
+  for (const item of contextual) {
+    if (options.length >= 6) break;
+    if (!options.some((o) => o.label.toLowerCase() === item.label.toLowerCase())) {
+      options.push({
+        label: item.label,
+        hint: item.ask,
+        prompt: item.ask,
+      });
+    }
+  }
+
+  return options.slice(0, 6);
+}
+
 function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { text: string; durationSeconds?: number; engineName?: string; sourcePrompt?: string }) {
+  const [activeResponseTab, setActiveResponseTab] = useState<"full" | "summary" | "simplify">("full");
+  const [quickReplyDraft, setQuickReplyDraft] = useState("");
+  const [aiPlainText, setAiPlainText] = useState("");
+  const [aiPlainLoading, setAiPlainLoading] = useState(false);
+
   const cut = text.search(/\n\s*Claim standing:/i);
   let lesson = (cut >= 0 ? text.slice(0, cut) : text).trim();
   const stamp = cut >= 0 ? text.slice(cut).trim() : "";
@@ -3644,17 +3823,259 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
   lesson = parseRouteStamp(lesson).cleanText;
 
   const clinicalJson = tryParseClinicalHandoffJson(lesson);
+  const showResponseTabs = lesson.length >= 140;
+  const execSummary = buildExecutiveSummaryBullets(lesson);
+  const deterministicPlain = buildDeterministicPlainLanguage(lesson);
+  const quickReplies = buildSimplifiedUserReplyPrompts(lesson, sourcePrompt);
+
+  const dispatchQuickReply = (promptToSend: string) => {
+    const clean = promptToSend.trim();
+    if (!clean || typeof window === "undefined") return;
+    window.dispatchEvent(new CustomEvent("noctis:ask", { detail: clean }));
+    setQuickReplyDraft("");
+  };
+
+  const handleLoadAiPlain = async () => {
+    if (aiPlainLoading || aiPlainText) return;
+    setAiPlainLoading(true);
+    try {
+      const next = await vibePlainLanguage(lesson);
+      setAiPlainText(next);
+    } finally {
+      setAiPlainLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-3">
       {rawThought ? (
         <NoctisThinkingAccordion rawThought={rawThought} durationSeconds={durationSeconds ?? 3} engineName={engineName} />
       ) : null}
-      {clinicalJson ? <ClinicalHandoffView data={clinicalJson} rawJson={lesson} /> : renderBlocks(lesson, sourcePrompt)}
-      {stamp ? (
-        <details className="rounded-2xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-zinc-400">
-          <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">Sources and check</summary>
-          <div className="mt-2 space-y-2">{renderBlocks(stamp)}</div>
-        </details>
+
+      {showResponseTabs ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#141821]/90 px-2.5 py-1.5"
+          data-testid="response-view-tabs"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="response-tab-full"
+              onClick={() => setActiveResponseTab("full")}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                activeResponseTab === "full"
+                  ? "bg-[#e4b86a] text-[#1a1408] shadow-sm"
+                  : "text-zinc-300 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              Full Response
+            </button>
+            <button
+              type="button"
+              data-testid="response-tab-summary"
+              onClick={() => setActiveResponseTab("summary")}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                activeResponseTab === "summary"
+                  ? "bg-[#e4b86a] text-[#1a1408] shadow-sm"
+                  : "text-zinc-300 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              Summary
+            </button>
+            <button
+              type="button"
+              data-testid="response-tab-simplify"
+              onClick={() => setActiveResponseTab("simplify")}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                activeResponseTab === "simplify"
+                  ? "bg-emerald-400 text-[#091510] shadow-sm"
+                  : "border border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+              }`}
+            >
+              <Sparkles className="size-3" />
+              Simplify &amp; Respond
+            </button>
+          </div>
+          <span className="text-[11px] text-zinc-400">
+            {activeResponseTab === "full"
+              ? "Complete verified output"
+              : activeResponseTab === "summary"
+                ? "Executive summary & key verdicts"
+                : "Plain-English guide & 1-click user replies"}
+          </span>
+        </div>
+      ) : null}
+
+      {activeResponseTab === "full" ? (
+        <>
+          {clinicalJson ? <ClinicalHandoffView data={clinicalJson} rawJson={lesson} /> : renderBlocks(lesson, sourcePrompt)}
+          {stamp ? (
+            <details className="rounded-2xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-zinc-400">
+              <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">Sources and check</summary>
+              <div className="mt-2 space-y-2">{renderBlocks(stamp)}</div>
+            </details>
+          ) : null}
+        </>
+      ) : null}
+
+      {activeResponseTab === "summary" ? (
+        <div
+          data-testid="response-summary-panel"
+          className="space-y-3 rounded-2xl border border-[#e4b86a]/35 bg-[#12151e] p-4 text-zinc-100"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#e4b86a]">
+                Executive Summary · Key Takeaways
+              </p>
+              <p className="text-xs text-zinc-400">Condensed overview of the main response</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveResponseTab("simplify")}
+              className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+            >
+              Open Simplify &amp; Respond →
+            </button>
+          </div>
+          <p className="text-sm font-medium leading-6 text-zinc-100">{execSummary.headline}</p>
+          {execSummary.keyFindings.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Core Findings &amp; Sections</p>
+              <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm leading-6 text-zinc-200">
+                {execSummary.keyFindings.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {execSummary.metricsAndVerdicts.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Key Verdicts &amp; Table Highlights</p>
+              <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm leading-6 text-zinc-200">
+                {execSummary.metricsAndVerdicts.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {activeResponseTab === "simplify" ? (
+        <div
+          data-testid="response-simplify-panel"
+          className="space-y-4 rounded-2xl border border-emerald-400/35 bg-[#0d1718] p-4 text-zinc-100"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-400/20 pb-2.5">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-300">
+                Simplified Explanation &amp; Quick User Response Studio
+              </p>
+              <p className="text-xs text-zinc-400">
+                Understand the main response in everyday words and pick or customize your next response below
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleLoadAiPlain()}
+              disabled={aiPlainLoading}
+              className="rounded-full border border-emerald-400/50 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+            >
+              {aiPlainLoading ? "Polishing..." : aiPlainText ? "Plain Rewrite Ready ✓" : "AI Polish Plain English"}
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-black/30 p-3.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300 mb-1.5">
+              1. What This Means in Simple Everyday Words
+            </p>
+            <p className="whitespace-pre-wrap text-xs sm:text-sm leading-6 text-zinc-100">
+              {aiPlainText || deterministicPlain}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              2. How Would You Like to Respond? (1-Click Send or Edit)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {quickReplies.map((item) => (
+                <div
+                  key={item.label}
+                  className="flex flex-col justify-between gap-2 rounded-xl border border-white/10 bg-[#131d1f] p-3 hover:border-emerald-400/40 transition"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-emerald-200">{item.label}</p>
+                    <p className="mt-0.5 text-[11px] text-zinc-400 line-clamp-2">{item.hint}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => dispatchQuickReply(item.prompt)}
+                      className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[11px] font-semibold text-[#08130e] hover:bg-emerald-300 transition"
+                    >
+                      Send Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuickReplyDraft(item.prompt)}
+                      className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10 transition"
+                    >
+                      Edit First
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-emerald-400/25 bg-black/35 p-3">
+            <p className="text-xs font-semibold text-emerald-200">
+              3. Write or Customize Your Response
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                "Make this even simpler",
+                "Give me only the final action table",
+                "Here are the missing details: ",
+                "Walk me through Step 1",
+              ].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setQuickReplyDraft(chip)}
+                  className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-emerald-400/40 hover:text-white"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={quickReplyDraft}
+                onChange={(e) => setQuickReplyDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && quickReplyDraft.trim()) {
+                    e.preventDefault();
+                    dispatchQuickReply(quickReplyDraft);
+                  }
+                }}
+                placeholder="Type a simple follow-up or click 'Edit First' on any card above..."
+                className="flex-1 rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!quickReplyDraft.trim()}
+                onClick={() => dispatchQuickReply(quickReplyDraft)}
+                className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-semibold text-[#08130e] hover:bg-emerald-300 disabled:opacity-40 transition"
+              >
+                Send Response
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -4474,7 +4895,17 @@ export function NoctisDesk() {
       /\b(python|java|c\+\+|c#|javascript|typescript|golang|rust|sql\s+injection|sqli|owasp|bola|bopla|bfla|ssrf|csrf|clickjacking|cors|xxe|ssti|smuggling|deserialization|websockets|cswsh|prototype\s+pollution|graphql|nosql|portswigger|etc\/passwd|win\.ini|php:\/\/filter|unit\s*test|unittest|pytest|junit|risk\s+management|risk\s+lifecycle|risk\s+intelligence|domain\s+certification|800-37|800-30|800-207|iso\s*31000|zero\s+trust|ztmm|cyber\s+ops|cyber\s+operations|red\s+team|blue\s+team|purple\s+team|penetration\s+test|pentest|offensive\s+security|40-specialist|20-core|specialist\s+domain|toctou|race\s+condition|double-spend|imds|cidr|subnet|jwt|cve-\d{4}|cisa\s+kev|header\s+audit|security\s+headers|sha-?256|polyglot)\b/i.test(askedText) ||
       /\b(write|create|generate|build|implement|train)\b[\s\S]{0,80}\b(code|script|program|function|class|test|tasks?|c\s+code|c\s+program|c\s+script)\b/i.test(askedText);
     const isTrainCmd = isCodeOrSecurity || /^(?:train(?:\s+vibe)?|teach\s+vibe|correction|rule|audit\s+headers|scan\s+headers|sha-?256|sha-?512|md5|base64\s+(?:encode|decode))\s*:/i.test(askedText.trim()) || /\b(?:training\s+(?:database\s+|memory\s+|store\s+|corpus\s+|live\s+)*(?:status|stats|report|memory|check)|check\s+[\s\S]*?training[\s\S]*?(?:status|database|memory)|cisa\s+kev|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,})\b/i.test(askedText.trim());
-    const wantsFile = !isTrainCmd && (/\b(download|pdf)\b/i.test(askedText) || /\b(for|on|to|via)\s+(linkedin|instagram|whatsapp|facebook)\b/i.test(askedText) || /\b(linkedin|instagram|whatsapp|facebook)\s+(post|card|version|caption)\b/i.test(askedText));
+    const trimmedAsked = askedText.trim();
+    const wantsFile =
+      !isTrainCmd &&
+      trimmedAsked.length <= 120 &&
+      (/^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:download|export|save)\s+(?:this|that|it|the\s+(?:lesson|answer|response|report|paper|chat))(?:\s+as\s+(?:a\s+)?pdf)?\b/i.test(
+        trimmedAsked,
+      ) ||
+        /\b(?:turn|convert|format|make|write|prepare)\s+(?:this|that|it|the\s+(?:lesson|answer|response))\s+(?:into|for|on|to|via)\s+(?:a\s+)?(linkedin|instagram|whatsapp|facebook)\b/i.test(
+          trimmedAsked,
+        ) ||
+        /^(?:please\s+)?(linkedin|instagram|whatsapp|facebook)\s+(post|card|version|caption)\b/i.test(trimmedAsked));
     if (wantsFile) {
       const { renderVibePaper, lessonToPaper, fitAsked } = await import("@/lib/paper-sheet");
       const fit = fitAsked(askedText) ?? "full";
@@ -5501,7 +5932,6 @@ export function NoctisDesk() {
     let useSkill: NoctisSkillId | "" = knowledgeSpeech || wantsCodeAsk ? "talk" : skillOverride !== undefined ? skillOverride : skill || named || fromFiles;
     if (wantsCodeAsk) {
       setDesk("chat");
-      setCode(true);
     }
     const leaveAlone =
       imagine ||
@@ -9219,7 +9649,14 @@ export function NoctisDesk() {
                             {/(?:autonomous\s+(?:react\s+loop|closed-loop|engineering|code\s+repair)|ratelimiter\.ts|zerodayradar)/i.test(cleanTurnContent) ? (
                               <NoctisAgentStepper />
                             ) : null}
-                            {/```|powershell|bash|terraform|set-aduser|remediation|dispatch|klist|audit passport|invariant|spoilage/i.test(cleanTurnContent) ? (
+                            {(parsedRoute.stamp?.routeId === "secops_suite" ||
+                              (parsedRoute.stamp?.routeId === "cve_cyber" &&
+                                /\b(?:set-aduser|disable-adaccount|klist\s+purge|terraform|wafv2|ipset|audit\s+passport)\b/i.test(
+                                  cleanTurnContent,
+                                ))) &&
+                            !/NOCTIS-AUTO-001|Automotive Diagnostic|Patient Diagnostic|NOCTIS-ICU-CRIT|NOCTIS-LEGAL-001|NOCTIS-INVEST-001|NOCTIS-BIBLE-001|NOCTIS-ARCH-001/i.test(
+                              cleanTurnContent,
+                            ) ? (
                               <NoctisBlastRadiusStrip
                                 content={cleanTurnContent}
                                 title="Sovereign Execution Artifact"

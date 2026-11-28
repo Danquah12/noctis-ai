@@ -247,9 +247,13 @@ export function detectFollowUpIntent(question: string): { intent: FollowUpIntent
   if (/^(?:inspect\s+and\s+expand\s+diagram\s+component|explore\s+component|inspect\s+component)\s*:/i.test(q)) {
     return { intent: "inspect-component", pointIndex: null };
   }
+  const nonEmptyLines = q.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+  if (q.length >= 180 || nonEmptyLines >= 2) {
+    return { intent: "none", pointIndex: null };
+  }
   const pointMatch = q.match(
     /\b(?:expand|elaborate\s+on|explain|detail|unpack|more\s+on|dive\s+into)\s+(?:on\s+)?(?:point|step|item|section|phase|layer|stage|option|recommendation|#)?\s*(one|two|three|four|five|six|seven|first|second|third|fourth|fifth|sixth|seventh|\d+(?:st|nd|rd|th)?)\b/i
-  ) || q.match(/\b(?:point|step|item|section|phase|option)\s+(one|two|three|four|five|six|seven|\d+)\b/i);
+  );
 
   if (pointMatch) {
     const key = pointMatch[1].toLowerCase();

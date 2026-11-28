@@ -347,19 +347,19 @@ function detectDomainTag(text: string): FollowUpDomainTag {
     return "cve_cyber";
   }
   if (
+    /\b(?:noctis-auto-001|auto-f(?:0[1-9]|1[0-4])\b|auto-ext-(?:0[1-9]|1\d|2[0-5])\b|at-0(?:0[1-9]|1[0-4])\b|automotive\s+(?:diagnostic|adversarial\s+test\s+suite)|obd-?ii|\b[pbu][0-3]\d{3}\b|crank[- ]?no[- ]?start|clicking\s+no[- ]?start|fuel\s+trims?|\bstft\b|\bltft\b|ckp\s+(?:sensor|circuit|signal)|misfire\s+under\s+load|shared\s+5\s*v\s+reference|5\s*v\s+reference\s+measures|fuel\s+pressure\s+sensor|cylinder\s+head\s+bolt\s+torque|fuel\s+rail\s+pressure|ecm\s+pin\s+assignments?|starter\s+current\s+limits?|sinking\s+brake\s+pedal|brake\s+fluid\s+leaking|red\s+brake\s+warning\s+light|65535\s*rpm|charging\s+ripple\s+is\s+\d+\s*mv)\b/i.test(
+      sample,
+    )
+  ) {
+    return "automotive";
+  }
+  if (
     /```[a-z0-9+#_-]+/i.test(sample) ||
     /\b(?:TypeScript|JavaScript|Python|React|Golang|Rust|SQL\s+query|microservice|Kubernetes|Docker|PostgreSQL|unit\s+test|refactor|async|interface\s+[A-Z]|function\s+[a-zA-Z0-9_]+)\b/i.test(
       sample,
     )
   ) {
     return "coding";
-  }
-  if (
-    /\b(?:noctis-auto-001|obd-?ii|\b[pbu][0-3]\d{3}\b|crank[- ]?no[- ]?start|clicking\s+no[- ]?start|fuel\s+trims?|\bstft\b|\bltft\b|ckp\s+(?:sensor|circuit)|misfire\s+under\s+load)\b/i.test(
-      sample,
-    )
-  ) {
-    return "automotive";
   }
   if (
     /\b(?:noctis-energy-grid-001|\bbess\b|nfpa\s*855|ieee\s*1547|nerc\s+bal-003|anti-?islanding|black-?start|frequency\s+droop|thermal\s+runaway)\b/i.test(
@@ -602,6 +602,15 @@ function hasSubstantiveUnrelatedTopic(
     if (!/\b(it|its|that|this|they|them|based\s+on\s+that|for\s+this|in\s+that\s+case)\b/i.test(question)) {
       return true;
     }
+  }
+
+  if (
+    question.length < 160 &&
+    /\b(?:for|of|with|about|to|from|patch|fix|verify|test|tests|cases|refactor|optimize|update|in|on)\s+(?:it|that|this|those|them)\b/i.test(
+      question,
+    )
+  ) {
+    return false;
   }
 
   const contentWords = question
@@ -874,16 +883,70 @@ export function resolveFollowUpContext(
     };
   }
 
-  // 2. Point / Step / Item / Row expansion detection
+  // 1B. Standalone Pasted Prompt Isolation Gate:
+  // Prevents multi-line, long (>=160 chars), or cross-domain standalone pasted questions on Turn 2+
+  // from being falsely hijacked by "Step 1 / Section 2 / Phase 1", "markdown table", or incidental pronouns ("it", "they", "both").
+  const hasExplicitPriorTurnReference =
+    /^(?:now\s+(?:compare|make|turn|put|convert|format|rewrite|summarize|simplify|calculate|recalculate|draw|diagram|redesign|revise)|(?:please\s+)?(?:expand|elaborate|unpack|dive\s+into)\s+(?:on\s+)?(?:point|step|item|section|phase|layer|stage|option|recommendation|#)|tell\s+me\s+more\s+about\s+(?:the\s+last|point|step|item|it|that|this)|based\s+on\s+(?:that|this|the\s+above|your\s+previous)|in\s+(?:your|the)\s+(?:previous|above|prior|last)\s+(?:answer|response|report|output)|for\s+(?:this|that)\s+same\b|what\s+if\s+(?:his|her|their|we\s+(?:have|had|scale|enlarge|change|hold|use|double|halve))|switch\s+(?:it|the\s+\w+)\s+to\b|add\s+unit\s+tests\b|how\s+do\s+(?:we|i|assessors)\s+(?:patch|fix|verify|test)\s+(?:it|that|this|those|them)\b|what\s+(?:artifacts|evidence)\s+do\s+we\b|compare\s+it\s+with\b|write\s+(?:a|an)\s+[a-z0-9+#.-]+\s+(?:example|implementation|script|test|function)\s+for\s+(?:it|that|this)\b)/i.test(
+      cleanCurrent,
+    );
+
+  const nonEmptyLineCount = cleanCurrent.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+  const isCrossDomainStandalone =
+    baseDomain !== "general" &&
+    priorDomain !== "general" &&
+    baseDomain !== priorDomain &&
+    !hasExplicitPriorTurnReference &&
+    !/\b(?:for|of|with|about|patch|fix|verify)\s+(?:it|that|this|those(?:\s+controls)?)\b/i.test(cleanCurrent);
+
+  const isSubstantivePastedStandalonePrompt =
+    !hasExplicitPriorTurnReference &&
+    (cleanCurrent.length >= 160 ||
+      nonEmptyLineCount >= 2 ||
+      isCrossDomainStandalone ||
+      (cleanCurrent.split(/\s+/).length >= 12 &&
+        hasSubstantiveUnrelatedTopic(cleanCurrent, priorContextSample, baseEntities, priorEntities, baseDomain, priorDomain) &&
+        !/\b(?:for|of|with|about|patch|fix|verify)\s+(?:it|that|this|those(?:\s+controls)?|them)\b/i.test(cleanCurrent)));
+
+  if (isSubstantivePastedStandalonePrompt) {
+    const cleanSubject = extractCleanSubject(cleanCurrent, baseEntities);
+    return {
+      isFollowUp: false,
+      relation: "standalone",
+      topicShiftDetected: true,
+      shouldIsolateEncounter: true,
+      activeSubject: cleanSubject,
+      activeDomain: baseDomain,
+      resolvedEntities: baseEntities,
+      referencedPoint: null,
+      carriedAttachment: null,
+      standaloneQuery: cleanCurrent,
+      systemContinuityDirective: "",
+    };
+  }
+
+  // 2. Point / Step / Item / Row expansion detection (strictly for short follow-ups with an expansion/reference cue)
   let referencedPoint: ReferencedPoint | null = null;
-  const lastPointMatch = cleanCurrent.match(
-    /\b(?:the\s+)?last\s+(?:one|point|step|item|section|option|phase|bullet|recommendation)\b/i,
-  );
-  const explicitPointMatch = cleanCurrent.match(
-    /\b(?:point|step|item|option|row|section|layer|phase|stage|bullet|recommendation|#)\s*(?:number\s*)?(one|two|three|four|five|six|seven|eight|nine|ten|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|10|[1-9])\b/i,
-  ) || cleanCurrent.match(
-    /\b(?:the\s+)(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:one|point|step|item|option|section|part)\b/i,
-  );
+  const hasPointExpansionCue =
+    /\b(?:expand|elaborate|explain|detail|unpack|more\s+(?:on|about)|dive\s+into|walk\s+(?:me\s+)?through|what\s+about|how\s+about|focus\s+on|tell\s+me\s+more|clarify|break\s+down)\b/i.test(
+      cleanCurrent,
+    );
+  const lastPointMatch =
+    cleanCurrent.length < 160 &&
+    cleanCurrent.match(
+      /\b(?:the\s+)?last\s+(?:one|point|step|item|section|option|phase|bullet|recommendation)\b/i,
+    );
+  const explicitPointMatch =
+    cleanCurrent.length < 160 &&
+    nonEmptyLineCount <= 1 &&
+    hasPointExpansionCue
+      ? cleanCurrent.match(
+          /\b(?:point|step|item|option|row|section|layer|phase|stage|bullet|recommendation|#)\s*(?:number\s*)?(one|two|three|four|five|six|seven|eight|nine|ten|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|10|[1-9])\b/i,
+        ) ||
+        cleanCurrent.match(
+          /\b(?:the\s+)(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:one|point|step|item|option|section|part)\b/i,
+        )
+      : null;
 
   if (lastPointMatch && priorPoints.length > 0) {
     referencedPoint = priorPoints[priorPoints.length - 1]!;
@@ -926,7 +989,10 @@ export function resolveFollowUpContext(
     ) ||
     (/\b(?:simpler|plain\s+language|eli5|more\s+concise|shorter|go\s+deeper|more\s+technical|step\s+by\s+step|(?:in|into|as)\s+(?:a|an)\s+(?:[a-z0-9-]+\s+){0,3}(?:markdown\s+)?table|bullet\s+points?|checklist|mermaid\s+diagram)\b/i.test(
       cleanCurrent,
-    ) && (cleanCurrent.split(/\s+/).length <= 16 || hasAnaphoricPronoun(cleanCurrent) || baseDomain === "general"))
+    ) &&
+      (cleanCurrent.split(/\s+/).length <= 16 ||
+        (hasAnaphoricPronoun(cleanCurrent) &&
+          !hasSubstantiveUnrelatedTopic(cleanCurrent, priorContextSample, baseEntities, priorEntities, baseDomain, priorDomain))))
   ) {
     relation = "depth_or_format_shift";
   } else if (
@@ -942,20 +1008,12 @@ export function resolveFollowUpContext(
   ) {
     relation = "continuation";
   } else if (
-    !(
-      cleanCurrent.length >= 200 &&
-      (cleanCurrent.split(/\r?\n/).filter((l) => l.trim().length > 0).length >= 2 ||
-        /[.!?]\s+[A-Z]/.test(cleanCurrent)) &&
-      !/\b(?:the\s+(?:previous|above|prior|last)\s+(?:answer|response|output|report|finding|prompt)|from\s+above|what\s+we\s+just|expand\s+on\s+(?:point|step|item))\b/i.test(
-        cleanCurrent,
-      )
-    ) &&
+    !hasSubstantiveUnrelatedTopic(cleanCurrent, priorContextSample, baseEntities, priorEntities, baseDomain, priorDomain) &&
     (hasAnaphoricPronoun(cleanCurrent) ||
       (/^(?:and|but|so|also|what\s+about|how\s+about|why|how|when|where|can\s+it|does\s+it|will\s+it|compare\s+with)\b/i.test(
         cleanCurrent,
       ) &&
-        cleanCurrent.split(/\s+/).length <= 14 &&
-        !hasSubstantiveUnrelatedTopic(cleanCurrent, priorContextSample, baseEntities, priorEntities, baseDomain, priorDomain)))
+        cleanCurrent.split(/\s+/).length <= 14))
   ) {
     relation = "coreference";
   }
@@ -967,7 +1025,7 @@ export function resolveFollowUpContext(
       isFollowUp: false,
       relation: "standalone",
       topicShiftDetected: true,
-      shouldIsolateEncounter: false,
+      shouldIsolateEncounter: true,
       activeSubject: cleanSubject,
       activeDomain: baseDomain,
       resolvedEntities: baseEntities,

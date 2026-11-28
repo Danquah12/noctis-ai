@@ -1095,7 +1095,14 @@ async function executeVibeReply(
         )
       : kept;
 
-  const scenario = scenarioText(effectiveKept, effectiveLatest);
+  const followUpPre = resolveFollowUpContext(effectiveKept, effectiveLatest);
+  const explicitRecoverPre = /\b(?:recover the original (?:source|scenario)|from the (?:earlier|previous|supplied|original) scenario)\b/i.test(
+    effectiveLatest,
+  );
+  const scenario =
+    followUpPre.isFollowUp || explicitRecoverPre
+      ? scenarioText(effectiveKept, effectiveLatest)
+      : effectiveLatest;
   const useInferredEngine =
     !style.engine || /^noctis[\s-]*ultra$/i.test(String(style.engine).trim());
   const activeEngine = resolveNoctisEngine(
@@ -1989,6 +1996,7 @@ async function executeVibeReply(
 
   const reply = await composeVibeReply(effectiveKept, keyOverride, {
     ...style,
+    engine: activeEngine.id,
     _intentDecision: intent,
     _routeTracker: routeTracker,
     _skipAutoSpecialists: intent.override && intent.routeId === "general_chat",
@@ -2136,8 +2144,14 @@ async function composeVibeReply(
   const skill = noctisSkill(style.skill || "talk");
   const last = [...turns].reverse().find((turn) => turn.role === "user");
   const question = (last?.content || "").replace(/\n--- [^\n]+ ---\n[\s\S]*$/g, "").replace(/\[Image:[^\]]*\]/g, "").trim();
-  const scenario = scenarioText(turns, question);
   const followUp = resolveFollowUpContext(turns, question);
+  const explicitRecover = /\b(?:recover the original (?:source|scenario)|from the (?:earlier|previous|supplied|original) scenario)\b/i.test(
+    question,
+  );
+  const scenario =
+    followUp.isFollowUp || explicitRecover
+      ? scenarioText(turns, question)
+      : question;
   const retrievalQuery = followUp.isFollowUp ? followUp.standaloneQuery : question;
   const activeEngine = resolveNoctisEngine(style.engine);
   if (style._plainRewrite && last?.content) {
@@ -2412,7 +2426,7 @@ async function composeVibeReply(
       !isUniversalClinicalQuestion(fullQuestion)
     ) {
       const dodIcOut = await executeDodIcReasoning(followUp.isFollowUp ? followUp.standaloneQuery : fullQuestion, {
-        turns: cleanTurnsForHistory(turns),
+        turns: followUp.isFollowUp ? cleanTurnsForHistory(turns) : [],
         brain: style.brain,
         engineName: activeEngine.name,
         language: languageNow(question, style.language || ""),
@@ -2433,7 +2447,7 @@ async function composeVibeReply(
     ) {
       const { executeUniversalRmfReasoning } = await import("@/lib/noctis-rmf-reasoning.server");
       const rmfOut = await executeUniversalRmfReasoning(followUp.isFollowUp ? followUp.standaloneQuery : fullQuestion, {
-        turns: cleanTurnsForHistory(turns),
+        turns: followUp.isFollowUp ? cleanTurnsForHistory(turns) : [],
         brain: style.brain,
         engineName: activeEngine.name,
         language: languageNow(question, style.language || ""),
@@ -2889,7 +2903,11 @@ async function composeVibeReply(
       ...(notes && !wantsCode
         ? [{ role: "system" as const, content: `Background, if it helps this question. Ignore a page about a different subject. Do not let it replace the answer.\n\n${notes.slice(0, 4000)}` }]
         : []),
-      ...mapHistoryForModel(turns.slice(-24)),
+      ...mapHistoryForModel(
+        (!followUp.isFollowUp || followUp.topicShiftDetected || followUp.shouldIsolateEncounter) && last
+          ? [last]
+          : turns.slice(-24),
+      ),
     ];
     const { modelChat } = await import("@/lib/video-mind.server");
     const result = await modelChat(
@@ -2953,7 +2971,10 @@ async function composeVibeReply(
     .filter(Boolean)
     .join(" ");
   const pipe = runPipeline(question);
-  const isolatedTurns = (followUp.shouldIsolateEncounter || (hasHardRows && scenario === question)) && last ? [last] : turns.slice(-24);
+  const isolatedTurns =
+    (!followUp.isFollowUp || followUp.topicShiftDetected || followUp.shouldIsolateEncounter || (hasHardRows && scenario === question)) && last
+      ? [last]
+      : turns.slice(-24);
   const earlier = isolatedTurns.slice(0, -1).filter((turn) => turn.role === "user").map((turn) => turn.content).join("\n");
   const packet = [growthSheet(scenario), hourlyGrid(scenario), optimizeOptions(scenario), executionSheet(scenario), ledgerSheet(scenario), strategySheet(scenario), domainRules(question), vocabularyLine(question), authorityLine(question), memoryLines(question, style.context || ""), statedRules(isolatedTurns), persistedRules, rulesFromContext(style.context || ""), graphFromNotes(notes), uncertaintyLine(question), predictionLine(question), shockLine(question), decisionLine(question), optimizeLine(question), causalLine(question), askLine(question), consistencyLine(question, earlier), stakesLine(question), needsCurrent(question) ? "This can go out of date. Use a page opened for this message. If none was opened, say the current fact was not retrieved. Do not supply it from memory." : ""].filter(Boolean).join("\n\n");
   const { buildSovereignSystemPromptContext } = await import("@/lib/noctis-sovereign-grounding");

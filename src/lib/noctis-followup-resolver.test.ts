@@ -309,4 +309,65 @@ describe("Noctis Conversational Follow-Up Resolver", () => {
     assert.equal(resolution.standaloneQuery.length, turn2Stress3.length);
     assert.equal(resolution.standaloneQuery, turn2Stress3);
   });
+
+  it("isolates sequential pasted questions on Turn 2, Turn 3, Turn 4, and Turn 5 with zero degradation or Turn-1 context contamination", () => {
+    const q1 = "Explain NIST SP 800-53 Rev. 5 AC-2 and IA-2(1) requirements for a FedRAMP High boundary.";
+    const a1 = "1. **AC-2 Account Management:** Automated provisioning.\n2. **IA-2(1) Phishing-Resistant MFA:** FIDO2/PIV required.";
+    const q2 =
+      "A gasoline SUV has P0641, P0107, P0122 and P0192 simultaneously. Battery voltage is 12.6 V. The verified shared 5 V reference measures 0.42 V. Disconnecting the fuel pressure sensor restores the reference to 4.98 V. Reconnecting it drops the reference again. Engine code and OEM wiring diagram are unavailable. Diagnose the fault, distinguish sensor failure from connector or wiring failure, provide competing hypotheses, and withhold unsupported pinouts and specifications.";
+    const a2 = "NOCTIS-AUTO-001 — Adversarial Test T01: Shared 5V Reference Fault.";
+    const q3 =
+      "In Phase 1 and Section 2 of our software rollout, why do distributed databases use Raft consensus and how do they handle split-brain network partitions?";
+    const a3 = "Raft uses leader election and quorum replication.";
+    const q4 =
+      "Calculate the Gordon Growth DCF Terminal Value for a company with Free Cash Flow of $45M, WACC of 10.0%, and terminal growth rate of 2.5%.";
+
+    const res2 = resolveFollowUpContext(
+      [
+        { role: "user", content: q1 },
+        { role: "assistant", content: a1 },
+        { role: "user", content: q2 },
+      ],
+      q2,
+    );
+    assert.equal(res2.isFollowUp, false);
+    assert.equal(res2.relation, "standalone");
+    assert.equal(res2.shouldIsolateEncounter, true);
+    assert.equal(res2.standaloneQuery, q2);
+    assert.equal(res2.systemContinuityDirective, "");
+
+    const res3 = resolveFollowUpContext(
+      [
+        { role: "user", content: q1 },
+        { role: "assistant", content: a1 },
+        { role: "user", content: q2 },
+        { role: "assistant", content: a2 },
+        { role: "user", content: q3 },
+      ],
+      q3,
+    );
+    assert.equal(res3.isFollowUp, false);
+    assert.equal(res3.relation, "standalone");
+    assert.equal(res3.shouldIsolateEncounter, true);
+    assert.equal(res3.standaloneQuery, q3);
+    assert.equal(res3.systemContinuityDirective, "");
+
+    const res4 = resolveFollowUpContext(
+      [
+        { role: "user", content: q1 },
+        { role: "assistant", content: a1 },
+        { role: "user", content: q2 },
+        { role: "assistant", content: a2 },
+        { role: "user", content: q3 },
+        { role: "assistant", content: a3 },
+        { role: "user", content: q4 },
+      ],
+      q4,
+    );
+    assert.equal(res4.isFollowUp, false);
+    assert.equal(res4.relation, "standalone");
+    assert.equal(res4.shouldIsolateEncounter, true);
+    assert.equal(res4.standaloneQuery, q4);
+    assert.equal(res4.systemContinuityDirective, "");
+  });
 });

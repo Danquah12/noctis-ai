@@ -19,9 +19,11 @@ export interface BlastRadiusReport {
 export function calculateBlastRadius(content: string, targetHint?: string): BlastRadiusReport {
   const lower = content.toLowerCase();
 
-  // Detect Target Resource
+  // Detect Target Resource (strictly require explicit -Identity flag or AD cmdlet to prevent prose false-positives like "vehicle identity")
   let target = targetHint || 'workspace/active-context';
-  const adUserMatch = content.match(/identity\s+["']?([^"'\s]+)["']?/i);
+  const adUserMatch = content.match(
+    /(?:(?:set|get|disable|unlock|remove)-ad(?:user|account|computer|serviceaccount)[^\n]*?-identity|\s-identity)\s+["']?([a-z0-9._$-]+)["']?/i,
+  );
   const tfMatch = content.match(/resource\s+["']([^"']+)["']\s+["']([^"']+)["']/i);
   const fileMatch = content.match(/(?:file|path):\s*([^\s,]+)/i);
 

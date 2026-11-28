@@ -20,7 +20,7 @@ const isRemote = args.includes("--remote");
 const isOnce = args.includes("--once");
 const isLoop = args.includes("--loop") || !isOnce;
 const intervalArgIdx = args.indexOf("--interval");
-const intervalSec = intervalArgIdx !== -1 && args[intervalArgIdx + 1] ? parseFloat(args[intervalArgIdx + 1]) : 30;
+const intervalSec = intervalArgIdx !== -1 && args[intervalArgIdx + 1] ? parseFloat(args[intervalArgIdx + 1]) : 10;
 const batchArgIdx = args.indexOf("--batch");
 const batchSize = batchArgIdx !== -1 && args[batchArgIdx + 1] ? parseInt(args[batchArgIdx + 1], 10) : 1;
 const isQuiet = args.includes("--quiet") || batchSize > 1;
