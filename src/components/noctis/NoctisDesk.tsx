@@ -187,7 +187,8 @@ type Thread = { id: string; title: string; turns: Turn[]; temp?: boolean };
 type Upload = { id: string; name: string; kind: "text" | "image"; text?: string; dataUrl?: string };
 
 function stripThinkBlock(text: string): string {
-  const withoutThink = (text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const safeText = typeof text === "string" ? text : String(text ?? "");
+  const withoutThink = safeText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   return parseRouteStamp(withoutThink).cleanText;
 }
 
@@ -3635,7 +3636,8 @@ function buildExecutiveSummaryBullets(rawLesson: string): {
   keyFindings: string[];
   metricsAndVerdicts: string[];
 } {
-  const cleaned = (rawLesson || "")
+  const safeLesson = typeof rawLesson === "string" ? rawLesson : String(rawLesson ?? "");
+  const cleaned = safeLesson
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/\r\n/g, "\n")
@@ -3703,11 +3705,18 @@ function buildSimplifiedUserReplyPrompts(
   rawLesson: string,
   sourcePrompt = "",
 ): Array<{ label: string; hint: string; prompt: string }> {
-  const combined = `${sourcePrompt}\n${rawLesson}`;
-  const contextual = buildContextualFollowUps(rawLesson, {
-    priorQuestion: sourcePrompt,
-    maxItems: 3,
-  });
+  const safeLesson = typeof rawLesson === "string" ? rawLesson : String(rawLesson ?? "");
+  const safePrompt = typeof sourcePrompt === "string" ? sourcePrompt : String(sourcePrompt ?? "");
+  const combined = `${safePrompt}\n${safeLesson}`;
+  let contextual: Array<{ label: string; ask: string }> = [];
+  try {
+    contextual = buildContextualFollowUps(safePrompt, safeLesson, {
+      priorQuestion: safePrompt,
+      maxItems: 3,
+    });
+  } catch {
+    contextual = [];
+  }
 
   const options: Array<{ label: string; hint: string; prompt: string }> = [];
 
@@ -3810,9 +3819,11 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
   const [aiPlainText, setAiPlainText] = useState("");
   const [aiPlainLoading, setAiPlainLoading] = useState(false);
 
-  const cut = text.search(/\n\s*Claim standing:/i);
-  let lesson = (cut >= 0 ? text.slice(0, cut) : text).trim();
-  const stamp = cut >= 0 ? text.slice(cut).trim() : "";
+  const safeText = typeof text === "string" ? text : String(text ?? "");
+  const safeSourcePrompt = typeof sourcePrompt === "string" ? sourcePrompt : String(sourcePrompt ?? "");
+  const cut = safeText.search(/\n\s*Claim standing:/i);
+  let lesson = (cut >= 0 ? safeText.slice(0, cut) : safeText).trim();
+  const stamp = cut >= 0 ? safeText.slice(cut).trim() : "";
 
   let rawThought = "";
   const thinkMatch = lesson.match(/<think>([\s\S]*?)<\/think>/i);
@@ -3825,8 +3836,13 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
   const clinicalJson = tryParseClinicalHandoffJson(lesson);
   const showResponseTabs = lesson.length >= 140;
   const execSummary = buildExecutiveSummaryBullets(lesson);
-  const deterministicPlain = buildDeterministicPlainLanguage(lesson);
-  const quickReplies = buildSimplifiedUserReplyPrompts(lesson, sourcePrompt);
+  let deterministicPlain = "";
+  try {
+    deterministicPlain = buildDeterministicPlainLanguage(lesson);
+  } catch {
+    deterministicPlain = execSummary.headline;
+  }
+  const quickReplies = buildSimplifiedUserReplyPrompts(lesson, safeSourcePrompt);
 
   const dispatchQuickReply = (promptToSend: string) => {
     const clean = promptToSend.trim();

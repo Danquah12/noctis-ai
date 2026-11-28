@@ -242,8 +242,8 @@ const DOMAIN_PATTERNS: Record<Exclude<FollowUpDomain, "general">, RegExp[]> = {
   ],
 };
 
-function cleanQuestion(raw: string): string {
-  return (raw || "")
+function cleanQuestion(raw: unknown): string {
+  return (typeof raw === "string" ? raw : "")
     .replace(/\n?\s*---\s+[^\n]+---\s*\n[\s\S]*$/g, "")
     .replace(/\s*---[\s\S]*$/g, "")
     .replace(/\[Image:[^\]]*\]/gi, " ")
@@ -252,8 +252,8 @@ function cleanQuestion(raw: string): string {
     .trim();
 }
 
-function cleanAnswer(raw: string): string {
-  return (raw || "")
+function cleanAnswer(raw: unknown): string {
+  return (typeof raw === "string" ? raw : "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<think>[\s\S]*$/gi, "")
     .split(
@@ -703,12 +703,22 @@ function isEchoOfQuestion(pill: ContextualFollowUp, cleanedQuestion: string): bo
 
 export function buildContextualFollowUps(
   question: string,
-  answer: string,
+  answer: string | FollowUpOptions,
   options?: FollowUpOptions,
 ): ContextualFollowUp[] {
-  const maxItems = Math.max(1, Math.min(6, options?.maxItems ?? 5));
-  const cleanedQ = cleanQuestion(question);
-  const cleanedA = cleanAnswer(answer);
+  let resolvedQuestion: string = typeof question === "string" ? question : "";
+  let resolvedAnswer: string = typeof answer === "string" ? answer : "";
+  let resolvedOptions: FollowUpOptions | undefined = options;
+
+  if (typeof answer === "object" && answer !== null && options === undefined) {
+    resolvedOptions = answer;
+    resolvedAnswer = typeof question === "string" ? question : "";
+    resolvedQuestion = typeof answer.priorQuestion === "string" ? answer.priorQuestion : "";
+  }
+
+  const maxItems = Math.max(1, Math.min(6, resolvedOptions?.maxItems ?? 5));
+  const cleanedQ = cleanQuestion(resolvedQuestion);
+  const cleanedA = cleanAnswer(resolvedAnswer);
 
   if (!cleanedA || cleanedA.length < 20 || ERROR_ANSWER_RE.test(cleanedA)) {
     return [];

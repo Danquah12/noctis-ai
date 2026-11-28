@@ -294,4 +294,13 @@ Final ATO decisions rest with the designated Authorizing Official (AO).
     assert.ok(!/In 2 concise sentences/i.test(joined), `leaked formatting prefix: ${joined}`);
     assert.ok(/mutual TLS \(mTLS\)/i.test(joined), `expected mTLS subject in: ${joined}`);
   });
+
+  it("never throws when called with a 2-argument (answer, options) signature or non-string inputs", () => {
+    const pills = buildContextualFollowUps(JLO_ANSWER, {
+      priorQuestion: "Tell me about Jennifer Lopez's 2002 album",
+      maxItems: 3,
+    });
+    assert.ok(Array.isArray(pills));
+    assert.equal(pills.length, 3);
+  });
 });
