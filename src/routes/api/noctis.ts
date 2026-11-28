@@ -110,12 +110,14 @@ export const Route = createFileRoute("/api/noctis")({
           const { handleNaturalLegalQuery, buildGeneralLegalAssessment, resolveJurisdiction } = await import(
             "@/lib/noctis-legal-engine"
           );
+          const { verifyAndEnrichSpecialistDomainOutput } = await import("@/lib/noctis-domain-verifier.server");
           const q =
             url.searchParams.get("q") ||
             (legalParam === "1"
               ? "Analyze federal government contract breach remedies under FAR Part 49"
               : legalParam);
-          const markdown = handleNaturalLegalQuery(q) || buildGeneralLegalAssessment(q, resolveJurisdiction(q));
+          const rawMd = handleNaturalLegalQuery(q) || buildGeneralLegalAssessment(q, resolveJurisdiction(q));
+          const markdown = verifyAndEnrichSpecialistDomainOutput("legal", q, rawMd).verifiedMarkdown;
           return Response.json({ ok: true, routeId: "legal", query: q, markdown }, { headers: CORS_HEADERS });
         }
         const investParam = url.searchParams.get("invest");
@@ -123,12 +125,14 @@ export const Route = createFileRoute("/api/noctis")({
           const { handleNaturalInvestmentQuery, buildDynamicFinancialScenarioResponse } = await import(
             "@/lib/noctis-investment-engine"
           );
+          const { verifyAndEnrichSpecialistDomainOutput } = await import("@/lib/noctis-domain-verifier.server");
           const q =
             url.searchParams.get("q") ||
             (investParam === "1"
               ? "Analyze operating cash flow vs rising receivables working-capital divergence"
               : investParam);
-          const markdown = handleNaturalInvestmentQuery(q) || buildDynamicFinancialScenarioResponse(q);
+          const rawMd = handleNaturalInvestmentQuery(q) || buildDynamicFinancialScenarioResponse(q);
+          const markdown = verifyAndEnrichSpecialistDomainOutput("invest", q, rawMd).verifiedMarkdown;
           return Response.json({ ok: true, routeId: "invest", query: q, markdown }, { headers: CORS_HEADERS });
         }
         const autoParam = url.searchParams.get("auto");
@@ -136,12 +140,14 @@ export const Route = createFileRoute("/api/noctis")({
           const { automotiveDiagnosticGadget, buildAutomotiveDiagnosticIntelligenceReport } = await import(
             "@/lib/noctis-automotive-engine"
           );
+          const { verifyAndEnrichSpecialistDomainOutput } = await import("@/lib/noctis-domain-verifier.server");
           const q =
             url.searchParams.get("q") ||
             (autoParam === "1"
               ? "Diagnose OBD-II P0302 misfire under load with LTFT +18% fuel trim"
               : autoParam);
-          const markdown = automotiveDiagnosticGadget(q) || buildAutomotiveDiagnosticIntelligenceReport(q);
+          const rawMd = automotiveDiagnosticGadget(q) || buildAutomotiveDiagnosticIntelligenceReport(q);
+          const markdown = verifyAndEnrichSpecialistDomainOutput("automotive", q, rawMd).verifiedMarkdown;
           return Response.json({ ok: true, routeId: "automotive", query: q, markdown }, { headers: CORS_HEADERS });
         }
         const bibleParam = url.searchParams.get("bible");
@@ -149,10 +155,12 @@ export const Route = createFileRoute("/api/noctis")({
           const { handleNaturalBibleQuery, buildDynamicBibleQueryResponse } = await import(
             "@/lib/noctis-bible-engine"
           );
+          const { verifyAndEnrichSpecialistDomainOutput } = await import("@/lib/noctis-domain-verifier.server");
           const q =
             url.searchParams.get("q") ||
             (bibleParam === "1" ? "Prepare a structured Bible study on Romans 8 and Psalm 23" : bibleParam);
-          const markdown = handleNaturalBibleQuery(q) || buildDynamicBibleQueryResponse(q);
+          const rawMd = handleNaturalBibleQuery(q) || buildDynamicBibleQueryResponse(q);
+          const markdown = verifyAndEnrichSpecialistDomainOutput("bible", q, rawMd).verifiedMarkdown;
           return Response.json({ ok: true, routeId: "bible", query: q, markdown }, { headers: CORS_HEADERS });
         }
         const energyParam = url.searchParams.get("energy");

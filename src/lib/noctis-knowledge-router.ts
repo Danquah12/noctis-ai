@@ -81,6 +81,7 @@ export interface ExternalDomainSummaryInput {
   scenariosCount: number;
   invariantsPassed: number;
   status: string;
+  detail?: string;
 }
 
 export const EMBEDDING_DIM = 256;
@@ -526,12 +527,22 @@ export function scoreExternalDomainSummaries(
   const tokens = tokenizeKnowledgeQuery(normalized || query);
   const limit = Math.max(1, Math.min(30, opts.limit ?? 6));
   const out: KnowledgeRecord[] = [];
+  const asksAll200Domains =
+    /\b(?:200\s+domains?|all\s+(?:200\s+)?(?:trained\s+|training\s+)?domains?|continuous\s+training\s+domains?)\b/i.test(
+      query,
+    );
 
   for (let i = 0; i < domains.length; i += 1) {
     const d = domains[i]!;
-    const res =
-      tokens.length > 0
-        ? scoreTextFields(normalized || query, tokens, [{ text: d.domain, weight: 2.8 }])
+    const readableDomain = d.domain.replace(/_/g, " ");
+    const res = asksAll200Domains
+      ? { score: 24 - i * 0.05, matchedTerms: ["200-domains"] }
+      : tokens.length > 0
+        ? scoreTextFields(normalized || query, tokens, [
+            { text: readableDomain, weight: 3.0 },
+            { text: d.domain, weight: 2.8 },
+            { text: d.detail || "", weight: 2.2 },
+          ])
         : { score: 5, matchedTerms: [] };
 
     if (res.score <= 0) continue;
@@ -541,8 +552,8 @@ export function scoreExternalDomainSummaries(
       source: "training_domain",
       domain: "continuous-training",
       title: d.domain,
-      summary: `${d.scenariosCount} scenarios audited · ${d.invariantsPassed} invariants verified · Gate: ${d.status}`,
-      content: `### Continuous Training Subsystem: ${d.domain}\n- **Scenarios Audited:** ${d.scenariosCount}\n- **Invariants Verified:** ${d.invariantsPassed}\n- **Gate Status:** ${d.status}`,
+      summary: `${d.scenariosCount} scenarios audited · ${d.invariantsPassed} invariants verified · Gate: ${d.status}${d.detail ? ` · ${d.detail}` : ""}`,
+      content: `### Continuous Training Subsystem: ${d.domain}\n- **Scenarios Audited:** ${d.scenariosCount}\n- **Invariants Verified:** ${d.invariantsPassed}\n- **Gate Status:** ${d.status}${d.detail ? `\n- **Coverage Detail:** ${d.detail}` : ""}`,
       standards: ["NOCTIS-CONT-TRAIN-001 (200-Domain Zero-Violation Audit)"],
       invariants: [`${d.invariantsPassed}/${d.scenariosCount} invariants verified (${d.status})`],
       score: res.score,

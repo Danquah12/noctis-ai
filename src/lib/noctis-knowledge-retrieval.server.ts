@@ -351,7 +351,9 @@ export async function retrieveNoctisKnowledge(
 
   const contStatus = getContinuousTrainingStatus();
   const latestEpoch = contStatus.history[0];
-  const domainBreakdown = latestEpoch?.domainBreakdown || [];
+  const domainBreakdown = latestEpoch?.verboseEvents?.length
+    ? latestEpoch.verboseEvents
+    : latestEpoch?.domainBreakdown || [];
   const curriculumStats = getOpenCurriculumStats();
 
   const [dbHits, trainStats, pdfChunkHits] = await Promise.all([
