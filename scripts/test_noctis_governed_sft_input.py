@@ -9,7 +9,8 @@ import tempfile
 import unittest
 
 from noctis_governed_sft_input import InputBlocked, load_governed_export
-from noctis_sft_job_binding import prepare_job, canonical, prepare_finite_sft_datasets
+from noctis_sft_job_binding import (prepare_job, canonical, prepare_finite_sft_datasets,
+                                     verify_completion_only_batch)
 
 
 def sha(data):
@@ -284,6 +285,68 @@ class GovernedInputTests(unittest.TestCase):
         with self.assertRaisesRegex(InputBlocked, "unexpected_export_files"):
             self.finite(factory=lambda rows: calls.append(rows) or rows)
         self.assertEqual(calls, [])
+
+
+class CompletionMaskTests(unittest.TestCase):
+    def setUp(self):
+        self.refs = [{"input_ids": [1, 5, 2, 6, 9], "prompt_token_count": 3},
+                     {"input_ids": [1, 2, 7, 9], "prompt_token_count": 2}]
+        # EOS is also padding ID: real EOS remains supervised.
+        self.batch = {"input_ids": [[1, 5, 2, 6, 9], [1, 2, 7, 9, 9]],
+                      "attention_mask": [[1, 1, 1, 1, 1], [1, 1, 1, 1, 0]],
+                      "labels": [[-100, -100, -100, 6, 9], [-100, -100, 7, 9, -100]]}
+
+    def verify(self):
+        return verify_completion_only_batch(self.refs, self.batch, pad_token_id=9,
+                                            max_sequence_length=64)
+
+    def test_valid_batch(self):
+        result = self.verify()
+        self.assertEqual(result["rows_checked"], 2)
+        self.assertEqual(result["supervised_tokens"], 4)
+        self.assertFalse(result["training_executed"])
+        self.assertFalse(result["trainer_compatibility_verified"])
+        self.assertNotIn("input_ids", result)
+
+    def test_prompt_leak(self):
+        self.batch["labels"][0][1] = 5
+        with self.assertRaisesRegex(InputBlocked, "batch_completion_loss_mask_mismatch"):
+            self.verify()
+
+    def test_dropped_completion(self):
+        self.batch["labels"][1][3] = -100
+        with self.assertRaisesRegex(InputBlocked, "batch_completion_loss_mask_mismatch"):
+            self.verify()
+
+    def test_supervised_padding(self):
+        self.batch["labels"][1][-1] = 9
+        with self.assertRaisesRegex(InputBlocked, "batch_completion_loss_mask_mismatch"):
+            self.verify()
+
+    def test_token_mismatch(self):
+        self.batch["input_ids"][0][0] = 2
+        with self.assertRaisesRegex(InputBlocked, "batch_token_mismatch"):
+            self.verify()
+
+    def test_attention_mismatch(self):
+        self.batch["attention_mask"][1][-1] = 1
+        with self.assertRaisesRegex(InputBlocked, "batch_attention_mismatch"):
+            self.verify()
+
+    def test_truncation(self):
+        for key in self.batch:
+            self.batch[key] = [row[:-1] for row in self.batch[key]]
+        with self.assertRaisesRegex(InputBlocked, "batch_shape_mismatch"):
+            self.verify()
+
+    def test_boolean_mask_and_missing_rows(self):
+        self.batch["attention_mask"][0][0] = True
+        with self.assertRaisesRegex(InputBlocked, "invalid_batch_row"):
+            self.verify()
+        self.batch["attention_mask"][0][0] = 1
+        self.batch["labels"].pop()
+        with self.assertRaisesRegex(InputBlocked, "batch_count_mismatch"):
+            self.verify()
 
 
 if __name__ == "__main__":

@@ -141,6 +141,55 @@ def prepare_finite_sft_datasets(export_dir, config_bytes, expected_config_sha256
     }
 
 
+def verify_completion_only_batch(references, batch, *, pad_token_id, max_sequence_length):
+    """Audit supplied post-collation CPU lists for unpacked, right-padded SFT.
+
+    Each reference must come from the exact governed example and approved
+    tokenizer in batch order, independently of the collator output. Reference
+    input_ids are the full chat template tokens and prompt_token_count is the
+    length of its verified generation-prompt prefix. Keep tokens private.
+    This does not establish tokenizer identity or actual trainer compatibility.
+    """
+    require(type(pad_token_id) is int and pad_token_id >= 0, "invalid_pad_token")
+    require(type(max_sequence_length) is int and max_sequence_length > 0,
+            "invalid_sequence_limit")
+    require(type(references) is list and len(references) > 0, "missing_batch_references")
+    require(isinstance(batch, dict) and set(batch) == {"input_ids", "attention_mask", "labels"},
+            "invalid_batch_fields")
+    require(all(type(batch[key]) is list and len(batch[key]) == len(references)
+                for key in batch), "batch_count_mismatch")
+    width = None
+    supervised = 0
+    for index, ref in enumerate(references):
+        require(isinstance(ref, dict) and set(ref) == {"input_ids", "prompt_token_count"},
+                "invalid_batch_reference")
+        expected = ref["input_ids"]
+        boundary = ref["prompt_token_count"]
+        require(type(expected) is list and all(type(x) is int and x >= 0 for x in expected)
+                and type(boundary) is int and 0 < boundary < len(expected)
+                <= max_sequence_length, "invalid_batch_reference")
+        ids, attention, labels = (batch[key][index] for key in
+                                  ("input_ids", "attention_mask", "labels"))
+        require(all(type(seq) is list and all(type(x) is int for x in seq)
+                    for seq in (ids, attention, labels)), "invalid_batch_row")
+        if width is None:
+            width = len(ids)
+        require(len(expected) <= width <= max_sequence_length
+                and len(ids) == len(attention) == len(labels) == width,
+                "batch_shape_mismatch")
+        padding = width - len(expected)
+        require(ids == expected + [pad_token_id] * padding, "batch_token_mismatch")
+        require(attention == [1] * len(expected) + [0] * padding, "batch_attention_mismatch")
+        require(labels == [-100] * boundary + expected[boundary:] + [-100] * padding,
+                "batch_completion_loss_mask_mismatch")
+        supervised += len(expected) - boundary
+    return {"outcome": "supplied_batch_completion_mask_verified_only",
+            "rows_checked": len(references), "supervised_tokens": supervised,
+            "padded_sequence_length": width, "training_executed": False,
+            "trainer_compatibility_verified": False,
+            "tokenizer_identity_verified": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", required=True)
