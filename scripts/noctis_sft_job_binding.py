@@ -75,13 +75,15 @@ def prepare_job(export_dir, config_bytes, expected_config_sha256):
 
 
 def prepare_finite_sft_datasets(export_dir, config_bytes, expected_config_sha256,
-                                *, tokenizer, dataset_from_list):
+                                *, tokenizer, dataset_from_list, tokenized=False):
     """Prepare finite conversational prompt/completion datasets for a future TRL caller.
 
     The caller supplies an already-approved local tokenizer and Dataset.from_list
     (or equivalent). This function does not establish their identities, download
     models, start optimization, or guarantee TRL's actual loss-mask behavior.
     Only train/development rows from the verified in-memory export are consumed.
+    With tokenized=True the factory receives exact token IDs and prompt boundaries
+    for the offline completion collator; no re-tokenization is necessary.
     Reject rather than truncate examples or accept a non-prefix chat template.
     """
     train, dev, record = prepare_job(export_dir, config_bytes, expected_config_sha256)
@@ -89,6 +91,7 @@ def prepare_finite_sft_datasets(export_dir, config_bytes, expected_config_sha256
     require(callable(getattr(tokenizer, "apply_chat_template", None)),
             "chat_template_required")
     require(callable(dataset_from_list), "finite_dataset_factory_required")
+    require(type(tokenized) is bool, "invalid_tokenized_option")
 
     def tokens(messages, generation):
         try:
@@ -116,7 +119,10 @@ def prepare_finite_sft_datasets(export_dir, config_bytes, expected_config_sha256
             require(len(full) <= limit, "example_exceeds_sequence_limit")
             require(len(prefix) < len(full) and full[:len(prefix)] == prefix,
                     "chat_template_completion_boundary_mismatch")
-            converted.append({"prompt": prompt, "completion": completion})
+            if tokenized:
+                converted.append({"input_ids": list(full), "prompt_token_count": len(prefix)})
+            else:
+                converted.append({"prompt": prompt, "completion": completion})
             max_tokens = max(max_tokens, len(full))
         return converted, max_tokens
 
@@ -130,7 +136,8 @@ def prepare_finite_sft_datasets(export_dir, config_bytes, expected_config_sha256
     return train_dataset, dev_dataset, {
         **record,
         "outcome": "finite_sft_dataset_prepared_only",
-        "dataset_format": "conversational_prompt_completion",
+        "dataset_format": ("pretokenized_completion_reference" if tokenized
+                           else "conversational_prompt_completion"),
         "train_max_template_tokens": train_max,
         "development_max_template_tokens": dev_max,
         "heldout_contents_loaded": False,
@@ -188,6 +195,38 @@ def verify_completion_only_batch(references, batch, *, pad_token_id, max_sequenc
             "padded_sequence_length": width, "training_executed": False,
             "trainer_compatibility_verified": False,
             "tokenizer_identity_verified": False}
+
+
+def build_completion_only_batch(references, *, pad_token_id, max_sequence_length):
+    """Construct and verify a right-padded, unpacked causal-LM batch.
+
+    References must be the trusted pretokenized train/development records from
+    prepare_finite_sft_datasets(tokenized=True), in sampler order. This is an
+    offline collator core: no model loading, no tensors, no optimizer and no
+    claim that a particular Trainer preserves these records or labels.
+    """
+    require(type(pad_token_id) is int and pad_token_id >= 0, "invalid_pad_token")
+    require(type(max_sequence_length) is int and max_sequence_length > 0,
+            "invalid_sequence_limit")
+    require(type(references) is list and len(references) > 0, "missing_batch_references")
+    for ref in references:
+        require(isinstance(ref, dict) and set(ref) == {"input_ids", "prompt_token_count"},
+                "invalid_batch_reference")
+        ids, boundary = ref["input_ids"], ref["prompt_token_count"]
+        require(type(ids) is list and all(type(x) is int and x >= 0 for x in ids)
+                and type(boundary) is int and 0 < boundary < len(ids)
+                <= max_sequence_length, "invalid_batch_reference")
+    width = max(len(ref["input_ids"]) for ref in references)
+    batch = {"input_ids": [], "attention_mask": [], "labels": []}
+    for ref in references:
+        ids, boundary = ref["input_ids"], ref["prompt_token_count"]
+        padding = width - len(ids)
+        batch["input_ids"].append(ids + [pad_token_id] * padding)
+        batch["attention_mask"].append([1] * len(ids) + [0] * padding)
+        batch["labels"].append([-100] * boundary + ids[boundary:] + [-100] * padding)
+    audit = verify_completion_only_batch(references, batch, pad_token_id=pad_token_id,
+                                         max_sequence_length=max_sequence_length)
+    return batch, audit
 
 
 def main():
