@@ -65,11 +65,11 @@ export function NoctisTrainingTab({ onSendToChat, onClose }: NoctisTrainingTabPr
   const [summary, setSummary] = useState<ContinuousTrainingEpochSummary | null>(null);
   const [filterCategory, setFilterCategory] = useState<"ALL" | "IT" | "FRONTIER" | "CLINICAL" | "GLOBAL">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const [selectedEvent, setSelectedEvent] = useState<VerboseEpochEvent | null>(null);
   const [copiedLog, setCopiedLog] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(12);
-  const [showStream, setShowStream] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(200);
+  const [showStream, setShowStream] = useState(true);
   const [hudView, setHudView] = useState<"daemon" | "knowledge">("daemon");
   const [ingestLoading, setIngestLoading] = useState(false);
   const [knowledgeStatus, setKnowledgeStatus] = useState<{
@@ -160,7 +160,7 @@ export function NoctisTrainingTab({ onSendToChat, onClose }: NoctisTrainingTabPr
   }, [hudView]);
 
   useEffect(() => {
-    setVisibleCount(12);
+    setVisibleCount(200);
   }, [filterCategory]);
 
   const fetchStatus = async (runNewEpoch = false) => {

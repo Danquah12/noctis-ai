@@ -347,7 +347,7 @@ function detectDomainTag(text: string): FollowUpDomainTag {
     return "cve_cyber";
   }
   if (
-    /\b(?:noctis-auto-001|auto-f(?:0[1-9]|1[0-4])\b|auto-ext-(?:0[1-9]|1\d|2[0-5])\b|at-0(?:0[1-9]|1[0-4])\b|automotive\s+(?:diagnostic|adversarial\s+test\s+suite)|obd-?ii|\b[pbu][0-3]\d{3}\b|crank[- ]?no[- ]?start|clicking\s+no[- ]?start|fuel\s+trims?|\bstft\b|\bltft\b|ckp\s+(?:sensor|circuit|signal)|misfire\s+under\s+load|shared\s+5\s*v\s+reference|5\s*v\s+reference\s+measures|fuel\s+pressure\s+sensor|cylinder\s+head\s+bolt\s+torque|fuel\s+rail\s+pressure|ecm\s+pin\s+assignments?|starter\s+current\s+limits?|sinking\s+brake\s+pedal|brake\s+fluid\s+leaking|red\s+brake\s+warning\s+light|65535\s*rpm|charging\s+ripple\s+is\s+\d+\s*mv)\b/i.test(
+    /\b(?:noctis-auto-001|auto-f(?:0[1-9]|1[0-4])\b|auto-ext-(?:0[1-9]|1\d|2[0-5])\b|at-0(?:0[1-9]|1[0-4])\b|automotive\s+(?:diagnostic|adversarial\s+test\s+suite)|obd-?ii|\b[pbu][0-3]\d{3}\b|crank[- ]?no[- ]?start|clicking\s+no[- ]?start|fuel\s+trims?|\bstft\b|\bltft\b|ckp\s+(?:sensor|circuit|signal)|misfire\s+under\s+load|shared\s+5\s*v\s+reference|5\s*v\s+reference|fuel\s+pressure\s+sensor|cylinder\s+head\s+bolt\s+torque|fuel\s+rail\s+pressure|ecm\s+pin\s+assignments?|starter\s+current\s+limits?|(?:sinking\s+)?brake\s+pedal(?:\s+goes\s+to\s+the\s+floor)?|brake\s+fluid\s+leaking|red\s+brake\s+warning\s+(?:light|lamp)|wheel\s+speed\s+sensor|map\s+sensor|65535\s*rpm|charging\s+ripple\s+is\s+\d+\s*mv)\b/i.test(
       sample,
     )
   ) {
@@ -816,7 +816,11 @@ export function resolveFollowUpContext(
   const anchorUserText = (() => {
     for (let i = priorUserTurns.length - 1; i >= 0; i--) {
       const candidate = stripAttachmentBlock(priorUserTurns[i]!.content);
-      if (candidate.length >= 16 && !hasAnaphoricPronoun(candidate)) {
+      if (
+        candidate.length >= 120 ||
+        detectDomainTag(candidate) !== "general" ||
+        (candidate.length >= 16 && !hasAnaphoricPronoun(candidate))
+      ) {
         return candidate;
       }
     }
@@ -850,36 +854,6 @@ export function resolveFollowUpContext(
       carriedAttachment: null,
       standaloneQuery: cleanCurrent,
       systemContinuityDirective: "",
-    };
-  }
-
-  if (
-    isPriorClinical &&
-    (/\b(his|her|their|this\s+patient|the\s+patient|same\s+patient|if\s+(?:potassium|k\+|creatinine|bp|hr|rr|spo2|lactate|troponin|sodium)|should\s+we\s+(?:hold|give|start|stop|continue|intubate|dialyze)|next\s+step|differential|what\s+if)\b/i.test(
-      cleanCurrent,
-    ) ||
-      hasAnaphoricPronoun(cleanCurrent))
-  ) {
-    const mergedEntities = [...new Set([...priorEntities, ...baseEntities])].slice(0, 8);
-    return {
-      isFollowUp: true,
-      relation: "same_patient_followup",
-      topicShiftDetected: false,
-      shouldIsolateEncounter: false,
-      activeSubject: priorSubject,
-      activeDomain: "clinical",
-      resolvedEntities: mergedEntities,
-      referencedPoint: null,
-      carriedAttachment: null,
-      standaloneQuery: buildStandaloneQuery(cleanCurrent, priorSubject, null, priorEntities),
-      systemContinuityDirective: buildContinuityDirective({
-        relation: "same_patient_followup",
-        activeSubject: priorSubject,
-        activeDomain: "clinical",
-        resolvedEntities: mergedEntities,
-        referencedPoint: null,
-        carriedAttachment: null,
-      }),
     };
   }
 
@@ -922,6 +896,37 @@ export function resolveFollowUpContext(
       carriedAttachment: null,
       standaloneQuery: cleanCurrent,
       systemContinuityDirective: "",
+    };
+  }
+
+  if (
+    isPriorClinical &&
+    (baseDomain === "clinical" || baseDomain === "general") &&
+    (/\b(his|her|their|this\s+patient|the\s+patient|same\s+patient|if\s+(?:potassium|k\+|creatinine|bp|hr|rr|spo2|lactate|troponin|sodium)|should\s+we\s+(?:hold|give|start|stop|continue|intubate|dialyze)|next\s+step|differential|what\s+if)\b/i.test(
+      cleanCurrent,
+    ) ||
+      hasAnaphoricPronoun(cleanCurrent))
+  ) {
+    const mergedEntities = [...new Set([...priorEntities, ...baseEntities])].slice(0, 8);
+    return {
+      isFollowUp: true,
+      relation: "same_patient_followup",
+      topicShiftDetected: false,
+      shouldIsolateEncounter: false,
+      activeSubject: priorSubject,
+      activeDomain: "clinical",
+      resolvedEntities: mergedEntities,
+      referencedPoint: null,
+      carriedAttachment: null,
+      standaloneQuery: buildStandaloneQuery(cleanCurrent, priorSubject, null, priorEntities),
+      systemContinuityDirective: buildContinuityDirective({
+        relation: "same_patient_followup",
+        activeSubject: priorSubject,
+        activeDomain: "clinical",
+        resolvedEntities: mergedEntities,
+        referencedPoint: null,
+        carriedAttachment: null,
+      }),
     };
   }
 

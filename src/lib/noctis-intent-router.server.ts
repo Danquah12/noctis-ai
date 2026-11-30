@@ -181,7 +181,7 @@ const INVEST_EXPLICIT_RE =
   /\b(?:noctis-invest-001|noctis\s+research\s*(?:&|and)\s*investment|main\s+street\s+and\s+wall\s+street|working[-\s]capital\s+divergence|earnings[-\s]quality|channel\s+stuffing|dcf\s+(?:model|valuation|sensitivity)|wacc\b|ev\/ebitda|enterprise\s+value|free\s+cash\s+flow|\bfcf\b|sec\s+(?:10-k|10-q|edgar|filing)|saas\s+(?:arr|nrr|cac|ltv)|equity\s+valuation|investment\s+(?:memo|thesis|dossier))\b|\b(?:operating\s+cash\s+flow|\bocf\b)\b[\s\S]{0,140}\b(?:receivables?|dso\b|dio\b|inventor(?:y|ies)|working\s+capital|revenue\s+growth)\b/i;
 
 const AUTOMOTIVE_EXPLICIT_RE =
-  /\b(?:noctis-auto-001|auto-f(?:0[1-9]|1[0-4])\b|auto-ext-(?:0[1-9]|1\d|2[0-5])\b|auto-ac-\d+|auto-trap-\d+|at-0(?:0[1-9]|1[0-4])\b|automotive\s+(?:diagnostic|adversarial\s+test\s+suite)|obd-?ii|\b[pbu][0-3]\d{3}\b|crank[- ]?no[- ]?start|clicking\s+no[- ]?start|fuel\s+trims?|\bstft\b|\bltft\b|ckp\s+(?:sensor|circuit|signal)|misfire\s+under\s+load|cylinder\s+\d+\s+misfire|catalytic\s+converter|ignition\s+coil|spark\s+plugs?|freeze[-\s]frame|scan[-\s]tool\s+disagreement|shared\s+5\s*v\s+reference|5\s*v\s+reference\s+measures|fuel\s+pressure\s+sensor|cylinder\s+head\s+bolt\s+torque|fuel\s+rail\s+pressure|ecm\s+pin\s+assignments?|starter\s+current\s+limits?|sinking\s+brake\s+pedal|brake\s+fluid\s+leaking|red\s+brake\s+warning\s+light|65535\s*rpm|charging\s+ripple\s+is\s+\d+\s*mv)\b/i;
+  /\b(?:noctis-auto-001|auto-f(?:0[1-9]|1[0-4])\b|auto-ext-(?:0[1-9]|1\d|2[0-5])\b|auto-ac-\d+|auto-trap-\d+|at-0(?:0[1-9]|1[0-4])\b|automotive\s+(?:diagnostic|adversarial\s+test\s+suite)|obd-?ii|\b[pbu][0-3]\d{3}\b|crank[- ]?no[- ]?start|clicking\s+no[- ]?start|fuel\s+trims?|\bstft\b|\bltft\b|ckp\s+(?:sensor|circuit|signal)|misfire\s+under\s+load|cylinder\s+\d+\s+misfire|catalytic\s+converter|ignition\s+coil|spark\s+plugs?|freeze[-\s]frame|scan[-\s]tool\s+disagreement|shared\s+5\s*v\s+reference|5\s*v\s+reference|fuel\s+pressure\s+sensor|cylinder\s+head\s+bolt\s+torque|fuel\s+rail\s+pressure|ecm\s+pin\s+assignments?|starter\s+current\s+limits?|(?:sinking\s+)?brake\s+pedal(?:\s+goes\s+to\s+the\s+floor)?|brake\s+fluid\s+leaking|red\s+brake\s+warning\s+(?:light|lamp)|wheel\s+speed\s+sensor|map\s+sensor|65535\s*rpm|charging\s+ripple\s+is\s+\d+\s*mv)\b/i;
 
 const BIBLE_EXPLICIT_RE =
   /\b(?:noctis-bible-001|noctis\s+bible|genesis\s+to\s+revelation|bible\s+study|sunday\s+school|sermon\s+on\b|prepare\s+a\s+[\w\s-]{0,30}sermon|preach\s+on\b|biblical\s+exegesis|koine\s+greek|hebrew\s+term\s+hesed|old\s+testament|new\s+testament|scripture\s+(?:study|exegesis|commentary)|(?:genesis|exodus|psalms?|proverbs|isaiah|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|hebrews|james|revelation)\s+\d+(?::\d+)?)\b/i;
@@ -783,7 +783,12 @@ export function classifyMultiTurnIntent(
         priorRoute === "predictive" ||
         priorRoute === "secops_suite" ||
         priorRoute === "knowledge_library") &&
-        (followUp.relation === "coreference" || followUp.relation === "what_if_parameter_shift" || followUp.relation === "continuation"))
+        (followUp.relation === "coreference" ||
+          followUp.relation === "point_expansion" ||
+          followUp.relation === "depth_or_format_shift" ||
+          followUp.relation === "verification_or_challenge" ||
+          followUp.relation === "what_if_parameter_shift" ||
+          followUp.relation === "continuation"))
     ) {
       const meta = ROUTE_LABELS[priorRoute];
       const slashMeta = NOCTIS_SLASH_ROUTES.find((r) => r.routeId === priorRoute);
