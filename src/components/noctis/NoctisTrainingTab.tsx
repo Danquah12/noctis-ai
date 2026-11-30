@@ -302,14 +302,14 @@ export function NoctisTrainingTab({ onSendToChat, onClose }: NoctisTrainingTabPr
           <div>
             <div className="flex items-center gap-2">
               <h2 className="font-display text-base font-semibold tracking-tight text-white sm:text-lg">
-                Continuous Training & Invariant Telemetry HUD
+                Noctis Continuous Intelligence Verification Engine (NCIVE)
               </h2>
               <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-400 border border-emerald-500/25">
-                NOCTIS-CONT-TRAIN-001
+                NCIVE-001 · REGRESSION & INVARIANTS
               </span>
             </div>
             <p className="text-xs text-zinc-400">
-              Zero-human-intervention self-play & multi-physics invariant verification daemon
+              Deterministic 200-domain mathematical, clinical & regulatory invariant regression engine (distinct from GPU QLoRA neural weight training)
             </p>
           </div>
         </div>

@@ -193,6 +193,65 @@ async function createPgliteSql(): Promise<Sql> {
   });
 }
 
+export interface DatabaseGovernancePolicyStatus {
+  activeBackend: DbSource;
+  storageClassification:
+    | "PERSISTENT_MANAGED_POSTGRES"
+    | "EMBEDDED_PGLITE_DEV_FALLBACK (EPHEMERAL_NON_REGULATED)";
+  strictProductionEnforced: boolean;
+  fallbackPermittedByPolicy: boolean;
+  unauthorizedFallbackBlocked: boolean;
+  controls: {
+    dataPersistenceAndRecovery: string;
+    tenantIsolation: string;
+    auditRecordIntegrity: string;
+    concurrentAccessMode: string;
+  };
+}
+
+export function evaluateDatabaseFallbackPolicy(options?: {
+  strictProductionOverride?: boolean;
+  hasDatabaseUrlOverride?: boolean;
+}): DatabaseGovernancePolicyStatus {
+  const strictEnv =
+    typeof process !== "undefined" &&
+    /^(1|true|yes|strict)$/i.test((process.env.NOCTIS_DB_STRICT_PRODUCTION || "").trim());
+  const strictProductionEnforced = options?.strictProductionOverride ?? strictEnv;
+  const hasUrl = options?.hasDatabaseUrlOverride ?? Boolean(databaseUrl);
+  const activeBackend: DbSource = hasUrl ? "neon" : "pglite";
+  const fallbackPermittedByPolicy = !strictProductionEnforced;
+  const unauthorizedFallbackBlocked = strictProductionEnforced && !hasUrl;
+
+  return {
+    activeBackend,
+    storageClassification:
+      activeBackend === "neon"
+        ? "PERSISTENT_MANAGED_POSTGRES"
+        : "EMBEDDED_PGLITE_DEV_FALLBACK (EPHEMERAL_NON_REGULATED)",
+    strictProductionEnforced,
+    fallbackPermittedByPolicy,
+    unauthorizedFallbackBlocked,
+    controls: {
+      dataPersistenceAndRecovery:
+        activeBackend === "neon"
+          ? "Managed Neon PostgreSQL WAL with PITR & automated snapshots"
+          : "Ephemeral in-process PGLite WASM instance (resets on cold start; NOT for regulated production persistence)",
+      tenantIsolation:
+        activeBackend === "neon"
+          ? "PostgreSQL Row-Level Security (RLS) + tenant_id scoping"
+          : "Single-process development sandbox",
+      auditRecordIntegrity:
+        activeBackend === "neon"
+          ? "SHA-256 hash-chained verification ledger persisted in durable SQL"
+          : "In-memory / /tmp PGLite ledger (development/preview only)",
+      concurrentAccessMode:
+        activeBackend === "neon"
+          ? "Connection-pooled node-postgres (pg.Pool)"
+          : "Serialized single-instance WASM mutex",
+    },
+  };
+}
+
 let sqlPromise: Promise<Sql> | null = null;
 
 async function createSql(): Promise<Sql> {
@@ -200,6 +259,12 @@ async function createSql(): Promise<Sql> {
     throw new Error(
       "@/lib/db is server-only — call getSql() from a createServerFn handler " +
         "or a server route loader, never from client code.",
+    );
+  }
+  const policy = evaluateDatabaseFallbackPolicy();
+  if (policy.unauthorizedFallbackBlocked) {
+    throw new Error(
+      "DATABASE_FALLBACK_PROHIBITED_IN_STRICT_MODE (Finding 006): Embedded PGLite fallback is prohibited when NOCTIS_DB_STRICT_PRODUCTION=true and DATABASE_URL is unset.",
     );
   }
   return dbSource === "neon" ? createNeonSql() : createPgliteSql();

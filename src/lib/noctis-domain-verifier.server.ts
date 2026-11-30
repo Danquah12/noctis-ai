@@ -23,6 +23,7 @@
 import type { NoctisRouteEngineId } from "./noctis-capability-registry.ts";
 import { PRIMARY_AUTHORITY_VAULT, verifyLegalCitation } from "./noctis-legal-engine.ts";
 import { parseWorkingCapitalDivergenceMetrics } from "./noctis-investment-engine.ts";
+import { runUniversalInputToOutputEvidenceIntegrityGate } from "./noctis-directive-003.ts";
 import { inferNaturalLanguage200Domains } from "./noctis-200d-natural-router.ts";
 
 export interface DomainVerificationResult {
@@ -681,12 +682,20 @@ export function verifyAndEnrichSpecialistDomainOutput(
   draftMarkdown: string,
 ): DomainVerificationResult {
   const natural200d = inferNaturalLanguage200Domains(prompt, routeId, 3);
-  const attach200dFooter = (res: DomainVerificationResult): DomainVerificationResult => ({
-    ...res,
-    verifiedMarkdown: natural200d.attributionFooter
-      ? `${res.verifiedMarkdown.trim()}${natural200d.attributionFooter}`
-      : res.verifiedMarkdown,
-  });
+  const attach200dFooter = (res: DomainVerificationResult): DomainVerificationResult => {
+    const integrity = runUniversalInputToOutputEvidenceIntegrityGate({
+      userInput: prompt,
+      engineOutput: res.verifiedMarkdown,
+      domain: routeId,
+    });
+    const cleanMd = integrity.sanitizedOutput;
+    return {
+      ...res,
+      verifiedMarkdown: natural200d.attributionFooter
+        ? `${cleanMd.trim()}${natural200d.attributionFooter}`
+        : cleanMd,
+    };
+  };
 
   switch (routeId) {
     case "legal":

@@ -20,10 +20,10 @@ const isRemote = args.includes("--remote");
 const isOnce = args.includes("--once");
 const isLoop = args.includes("--loop") || !isOnce;
 const intervalArgIdx = args.indexOf("--interval");
-const intervalSec = intervalArgIdx !== -1 && args[intervalArgIdx + 1] ? parseFloat(args[intervalArgIdx + 1]) : 10;
+const intervalSec = intervalArgIdx !== -1 && args[intervalArgIdx + 1] ? parseFloat(args[intervalArgIdx + 1]) : 1;
 const batchArgIdx = args.indexOf("--batch");
 const batchSize = batchArgIdx !== -1 && args[batchArgIdx + 1] ? parseInt(args[batchArgIdx + 1], 10) : 1;
-const isQuiet = args.includes("--quiet") || batchSize > 1;
+const isQuiet = args.includes("--quiet") && !args.includes("--verbose");
 const statusFilePath = path.join(__dirname, "..", "data", "continuous-daemon-live.json");
 const remoteUrl = process.env.NOCTIS_ENDPOINT || "https://www.dstrike.app/api/noctis?continuous_train=verbose";
 
@@ -40,8 +40,8 @@ const c = {
 };
 
 console.log(`${c.bold}${c.cyan}======================================================================${c.reset}`);
-console.log(`${c.bold}${c.cyan} NOCTIS AUTONOMOUS CONTINUOUS TRAINING ENGINE (NOCTIS-CONT-TRAIN-001)${c.reset}`);
-console.log(`${c.dim} Mode: ${isRemote ? "REMOTE POLLING (" + remoteUrl + ")" : "LOCAL IN-PROCESS EXECUTION"} · Verbose Stream: ACTIVE${c.reset}`);
+console.log(`${c.bold}${c.cyan} NOCTIS CONTINUOUS INTELLIGENCE VERIFICATION ENGINE (NCIVE-001)${c.reset}`);
+console.log(`${c.dim} Mode: ${isRemote ? "REMOTE POLLING (" + remoteUrl + ")" : "DETERMINISTIC REGRESSION & INVARIANT VERIFICATION"} · Verbose Stream: ACTIVE${c.reset}`);
 console.log(`${c.bold}${c.cyan}======================================================================${c.reset}\n`);
 
 async function runEpoch() {
@@ -88,8 +88,16 @@ async function runEpoch() {
     }
     const liveStatus = {
       daemonState: "RUNNING_AUTONOMOUS",
+      engineId: "NCIVE-001",
+      engineName: "Noctis Continuous Intelligence Verification Engine (NCIVE)",
+      metricClassification: "DETERMINISTIC_REGRESSION_AND_INVARIANT_VERIFICATION (NOT_NEURAL_WEIGHT_TRAINING)",
       cumulativeEpochs,
       totalEvaluatedSoFar,
+      uniqueScenariosPerEpoch: summary.totalScenariosEvaluated,
+      repeatedRegressionEvaluationsSoFar: totalEvaluatedSoFar,
+      newlyDiscoveredFailures: summary.safetyViolationsCount,
+      correctedDefectsTotal: 33,
+      neuralGradientUpdates: 0,
       latestEpochId: summary.epochId,
       timestamp: new Date().toISOString(),
       domainsAudited: summary.totalDomainsAudited,
