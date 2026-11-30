@@ -38,6 +38,25 @@ export const Route = createFileRoute("/api/noctis")({
       OPTIONS: async () => new Response(null, { status: 204, headers: CORS_HEADERS }),
       GET: async ({ request }) => {
         const url = new URL(request.url);
+        if (url.searchParams.get("nuaee_download") === "1" || url.searchParams.get("artifact_id")) {
+          const { resolveNuaeeDownloadArtifact } = await import("@/lib/noctis-nuaee-engine.server");
+          const artifact = resolveNuaeeDownloadArtifact({
+            artifactId: url.searchParams.get("artifact_id"),
+            format: url.searchParams.get("format"),
+          });
+          return new Response(new Uint8Array(artifact.buffer), {
+            status: 200,
+            headers: {
+              ...CORS_HEADERS,
+              "content-type": artifact.mimeType,
+              "content-disposition": `attachment; filename="${artifact.filename}"`,
+              "content-length": String(artifact.bytes),
+              "x-noctis-artifact-id": artifact.artifactId,
+              "x-noctis-artifact-sha256": artifact.sha256,
+              "x-noctis-artifact-magic": `0x${artifact.magicHeaderHex}`,
+            },
+          });
+        }
         if (url.searchParams.get("routes") === "1") {
           return Response.json(
             {

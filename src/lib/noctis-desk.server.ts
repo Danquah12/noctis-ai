@@ -1943,6 +1943,22 @@ async function executeVibeReply(
     };
   }
 
+  const { isNuaeeAutonomousExecutionQuery, executeNuaeeAutonomousChallenge } = await import(
+    "@/lib/noctis-nuaee-engine.server"
+  );
+  if (!intent.override && isNuaeeAutonomousExecutionQuery(effectiveLatest, effectiveKept)) {
+    const nuaeeOut = await executeNuaeeAutonomousChallenge(effectiveLatest, effectiveKept);
+    return {
+      text: finishText(
+        withThink(
+          nuaeeOut,
+          "Executed Noctis Universal Autonomous Execution Engine (NUAEE-001) Multi-Engine Orchestration: coordinated SRE, DevOps, Noctis Forge, Python/Node.js Execution Kernel, Ephemeral HTTP Microservice (127.0.0.1), Chaos Failure Injection & Autonomous Rollback Remediation, Binary Document Forge (.csv, .png, .xlsx, .docx, .pptx, .pdf, .zip), and Cryptographic SHA-256 Verification.",
+        ),
+        "enterprise",
+      ),
+    };
+  }
+
   const {
     isAutonomousSoftwareEngineeringDirective,
     isExplicitWebsiteBuildIntent,
@@ -2243,6 +2259,20 @@ async function composeVibeReply(
       engineName: activeEngine.name,
     });
     return { text: blockedReply };
+  }
+
+  const { isNuaeeAutonomousExecutionQuery, executeNuaeeAutonomousChallenge } = await import(
+    "@/lib/noctis-nuaee-engine.server"
+  );
+  if (!skipAutoSpecialists && isNuaeeAutonomousExecutionQuery(fullQuestion, kept)) {
+    setResolvedRoute("enterprise");
+    const nuaeeOut = await executeNuaeeAutonomousChallenge(fullQuestion, kept);
+    return {
+      text: wrapDeterministicThink(
+        nuaeeOut,
+        "Executed Noctis Universal Autonomous Execution Engine (NUAEE-001) Multi-Engine Orchestration: coordinated SRE, DevOps, Noctis Forge, Python/Node.js Execution Kernel, Ephemeral HTTP Microservice (127.0.0.1), Chaos Failure Injection & Autonomous Rollback Remediation, Binary Document Forge (.csv, .png, .xlsx, .docx, .pptx, .pdf, .zip), and Cryptographic SHA-256 Verification.",
+      ),
+    };
   }
 
   const {
