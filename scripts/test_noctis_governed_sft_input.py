@@ -10,7 +10,7 @@ import unittest
 
 from noctis_governed_sft_input import InputBlocked, load_governed_export
 from noctis_sft_job_binding import (prepare_job, canonical, prepare_finite_sft_datasets,
-                                     verify_completion_only_batch)
+                                     verify_completion_only_batch, build_completion_only_batch)
 
 
 def sha(data):
@@ -216,7 +216,7 @@ class GovernedInputTests(unittest.TestCase):
             prepare_job(self.root, raw, sha(raw))
 
 
-    def finite(self, tokenizer=None, factory=list, config=None):
+    def finite(self, tokenizer=None, factory=list, config=None, tokenized=False):
         class LocalTemplateStub:
             def apply_chat_template(self, messages, **kwargs):
                 if kwargs != {"tokenize": True, "add_generation_prompt": len(messages) == 1,
@@ -229,7 +229,7 @@ class GovernedInputTests(unittest.TestCase):
         raw = canonical(self.job_config() if config is None else config)
         return prepare_finite_sft_datasets(self.root, raw, sha(raw),
                                            tokenizer=tokenizer or LocalTemplateStub(),
-                                           dataset_from_list=factory)
+                                           dataset_from_list=factory, tokenized=tokenized)
 
     def test_finite_partitions_preserve_prompt_completion_and_no_training_claim(self):
         train, dev, record = self.finite()
@@ -242,6 +242,27 @@ class GovernedInputTests(unittest.TestCase):
                     "completion_loss_mask_verified", "trainer_compatibility_verified",
                     "training_executed", "execution_authorized"):
             self.assertFalse(record[key])
+
+    def test_tokenized_partitions_to_verified_batches(self):
+        train, dev, record = self.finite(tokenized=True)
+        self.assertEqual(record["dataset_format"], "pretokenized_completion_reference")
+        self.assertEqual(train[0], {
+            "input_ids": [1] + list(b"What is 2 + 3?") + [2, 53, 3],
+            "prompt_token_count": 16,
+        })
+        for rows in (train, dev):
+            batch, audit = build_completion_only_batch(
+                rows, pad_token_id=3, max_sequence_length=64)
+            expected = rows[0]["input_ids"]
+            boundary = rows[0]["prompt_token_count"]
+            self.assertEqual(batch["labels"], [[-100] * boundary + expected[boundary:]])
+            self.assertEqual(audit["rows_checked"], 1)
+            self.assertFalse(audit["training_executed"])
+        self.assertFalse(record["heldout_contents_loaded"])
+
+    def test_invalid_tokenized_option(self):
+        with self.assertRaisesRegex(InputBlocked, "invalid_tokenized_option"):
+            self.finite(tokenized="true")
 
     def test_finite_rejects_long_development_example_before_factory(self):
         self.write_split("development", [row("New question", "A" * 100)])
@@ -307,6 +328,36 @@ class CompletionMaskTests(unittest.TestCase):
         self.assertFalse(result["training_executed"])
         self.assertFalse(result["trainer_compatibility_verified"])
         self.assertNotIn("input_ids", result)
+
+    def test_construct_matches_independent_expected_batch(self):
+        batch, audit = build_completion_only_batch(self.refs, pad_token_id=9,
+                                                   max_sequence_length=64)
+        self.assertEqual(batch, self.batch)
+        self.assertEqual(audit["supervised_tokens"], 4)
+
+    def test_construct_preserves_sampler_order_and_repeated_rows(self):
+        refs = [self.refs[1], self.refs[0], self.refs[1]]
+        batch, audit = build_completion_only_batch(refs, pad_token_id=9,
+                                                   max_sequence_length=64)
+        self.assertEqual(batch["input_ids"],
+                         [self.batch["input_ids"][1], self.batch["input_ids"][0],
+                          self.batch["input_ids"][1]])
+        self.assertEqual(audit["rows_checked"], 3)
+        self.assertEqual(audit["supervised_tokens"], 6)
+
+    def test_construct_output_does_not_mutate_reference(self):
+        batch, _ = build_completion_only_batch(self.refs, pad_token_id=9,
+                                                max_sequence_length=64)
+        batch["input_ids"][0][0] = 99
+        self.assertEqual(self.refs[0]["input_ids"][0], 1)
+
+    def test_construct_refuses_invalid_rows_and_bounds(self):
+        for refs in ([], [{"input_ids": [1, 2], "prompt_token_count": 2}],
+                     [{"input_ids": [True, 2], "prompt_token_count": 1}],
+                     [{"input_ids": [1, 2], "prompt_token_count": 1, "labels": [1, 2]}],
+                     [{"input_ids": [1, 2, 3, 4, 5, 6], "prompt_token_count": 1}]):
+            with self.subTest(refs=refs), self.assertRaises(InputBlocked):
+                build_completion_only_batch(refs, pad_token_id=9, max_sequence_length=5)
 
     def test_prompt_leak(self):
         self.batch["labels"][0][1] = 5
