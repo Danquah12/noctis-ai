@@ -263,25 +263,100 @@ export function runEngineeringDimensionalAudit(prompt: string): EngineeringDimen
 }
 
 /**
+ * Converts LaTeX fragments into crisp, publication-grade Unicode math so
+ * Noctis's Markdown UI never leaks raw `\int`, `\left[`, or `$...$` tokens
+ * and never splits Markdown table columns on literal `|` pipes.
+ */
+function toReadableMath(raw: string): string {
+  let s = String(raw || "");
+  s = s.replace(/\$\$([^$]+)\$\$/g, "$1").replace(/\$([^$]+)\$/g, "$1");
+  s = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)");
+  s = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)");
+  s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, "√($1)");
+  s = s.replace(/\\begin\{pmatrix\}([\s\S]*?)\\end\{pmatrix\}/g, (_, body: string) => {
+    const rows = body.trim().split(/\\\\/).map((r) => `[${r.replace(/&/g, ", ").replace(/\s+/g, " ").trim()}]`);
+    return `[${rows.join(", ")}]`;
+  });
+  s = s
+    .replace(/\\int_\{([^}]+)\}\^\{([^}]+)\}/g, "∫[$1 to $2]")
+    .replace(/\\int_([^\s^]+)\^([^\s]+)/g, "∫[$1 to $2]")
+    .replace(/\\iint_\{([^}]+)\}/g, "∬[$1]")
+    .replace(/\\sum_\{([^}]+)\}\^\{([^}]+)\}/g, "∑($1 to $2)")
+    .replace(/\\prod_\{([^}]+)\}\^\{([^}]+)\}/g, "∏($1 to $2)")
+    .replace(/\\lim_\{([^}]+)\}/g, "lim($1)")
+    .replace(/\\int\b/g, "∫")
+    .replace(/\\infty\b/g, "∞")
+    .replace(/\\to\b/g, "→")
+    .replace(/\\implies\b/g, "⇒")
+    .replace(/\\cdot\b/g, "·")
+    .replace(/\\pm\b/g, "±")
+    .replace(/\\neq\b/g, "≠")
+    .replace(/\\in\b/g, "∈")
+    .replace(/\\cdots\b/g, "⋯")
+    .replace(/\\pi\b/g, "π")
+    .replace(/\\alpha\b/g, "α")
+    .replace(/\\beta\b/g, "β")
+    .replace(/\\varepsilon\b/g, "ε")
+    .replace(/\\delta\b/g, "δ")
+    .replace(/\\Delta\b/g, "Δ")
+    .replace(/\\lambda\b/g, "λ")
+    .replace(/\\theta\b/g, "θ")
+    .replace(/\\mathbb\{R\}/g, "ℝ")
+    .replace(/\\operatorname\{([^}]+)\}/g, "$1")
+    .replace(/\\text\{([^}]+)\}/g, "$1")
+    .replace(/\\left\s*/g, "")
+    .replace(/\\right\s*/g, "")
+    .replace(/\\(sin|cos|tan|arctan|ln|log|det|min|max|exp)\b/g, "$1")
+    .replace(/\\[,;!]|\\quad\b|\\qquad\b/g, " ")
+    .replace(/√\(π\)/g, "√π")
+    .replace(/e\^\{([^}]+)\}/g, "e^($1)")
+    .replace(/C_1/g, "C₁")
+    .replace(/C_2/g, "C₂")
+    .replace(/r_1/g, "r₁")
+    .replace(/r_2/g, "r₂")
+    .replace(/λ_1/g, "λ₁")
+    .replace(/λ_2/g, "λ₂")
+    .replace(/v_1/g, "v₁")
+    .replace(/v_2/g, "v₂")
+    .replace(/\{([^{}]+)\}/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return s;
+}
+
+function escapeTableCell(raw: string): string {
+  return toReadableMath(raw).replace(/\|/g, "│");
+}
+
+/**
  * Formats a fast, mathematically rigorous derivation directly from the
  * Deterministic Symbolic & Numerical Engine (zero LLM latency, < 10 ms).
  */
 function buildDeterministicInterpretation(sol: DeterministicMathSolution): string {
+  const exactReadable = toReadableMath(sol.exactAnswerLatex);
+  const showPlainAlt =
+    sol.exactAnswerPlain &&
+    exactReadable.replace(/\s+/g, "").toLowerCase() !== sol.exactAnswerPlain.replace(/\s+/g, "").toLowerCase();
+
   const lines: string[] = [
     `### Problem & Method`,
-    `- **Problem:** $$${sol.problemStatement}$$`,
-    `- **Method:** ${sol.methodSummary}`,
+    `- **Problem:** \`${toReadableMath(sol.problemStatement)}\``,
+    `- **Method:** ${toReadableMath(sol.methodSummary)}`,
     "",
     `### Step-by-Step Analytical Derivation`,
-    ...sol.derivationSteps.map((s, idx) => `${idx + 1}. ${s}`),
+    ...sol.derivationSteps.map((s, idx) => `${idx + 1}. ${toReadableMath(s)}`),
     "",
     `### Final Verified Answer`,
   ];
 
   if (sol.antiderivativeLatex) {
-    lines.push(`- **Antiderivative:** $$${sol.antiderivativeLatex}$$`);
+    lines.push(`- **Antiderivative:** **\`${toReadableMath(sol.antiderivativeLatex)}\`**`);
   }
-  lines.push(`- **Exact Answer:** $$${sol.exactAnswerLatex}$$ (\`${sol.exactAnswerPlain}\`)`);
+  lines.push(
+    showPlainAlt
+      ? `- **Exact Answer:** **\`${exactReadable}\`** (\`${sol.exactAnswerPlain}\`)`
+      : `- **Exact Answer:** **\`${exactReadable}\`**`,
+  );
   if (sol.numericalAnswer !== null) {
     lines.push(`- **Numerical Value:** **\`${sol.numericalAnswer}\`**`);
   }
@@ -294,12 +369,12 @@ function buildDeterministicInterpretation(sol: DeterministicMathSolution): strin
   );
   if (sol.antiderivativeCheck) {
     lines.push(
-      `| **Antiderivative Differentiation** | ${sol.antiderivativeCheck.method} | \`${sol.antiderivativeCheck.independentValue}\` | \`${sol.antiderivativeCheck.passed ? "PASS" : "WARN"}\` |`,
+      `| **Antiderivative Differentiation** | ${escapeTableCell(sol.antiderivativeCheck.method)} | \`${escapeTableCell(sol.antiderivativeCheck.independentValue)}\` | \`${sol.antiderivativeCheck.passed ? "PASS" : "WARN"}\` |`,
     );
   }
   lines.push(
-    `| **Independent Numerical Cross-Check** | ${sol.independentNumericCheck.method} | \`${sol.independentNumericCheck.independentValue}\` | \`${sol.independentNumericCheck.passed ? "PASS" : "WARN"}\` |`,
-    `| **Boundary / Convergence Analysis** | Domain & limit check | ${sol.boundaryOrLimitNote} | \`PASS\` |`,
+    `| **Independent Numerical Cross-Check** | ${escapeTableCell(sol.independentNumericCheck.method)} | \`${escapeTableCell(sol.independentNumericCheck.independentValue)}\` | \`${sol.independentNumericCheck.passed ? "PASS" : "WARN"}\` |`,
+    `| **Boundary / Convergence Analysis** | Domain & limit check | ${escapeTableCell(sol.boundaryOrLimitNote)} | \`PASS\` |`,
   );
 
   return lines.join("\n");

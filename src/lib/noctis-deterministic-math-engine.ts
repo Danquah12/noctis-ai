@@ -95,7 +95,7 @@ export function verifyAntiderivativeNumerically(
   const passed = Number.isFinite(maxErr) && maxErr < 1e-6;
   return {
     method: `Central Finite-Difference Differentiation (h = ${h.toExponential(0)}, ${samplePoints.length} interior points)`,
-    independentValue: `max |F'(x) - f(x)| / max(1, |f(x)|) = ${maxErr.toExponential(2)}`,
+    independentValue: `max rel err = ${maxErr.toExponential(2)}`,
     maxResidualError: maxErr,
     passed,
     notes: passed
@@ -816,7 +816,7 @@ function trySolveSecondOrderOde(q: string, t0: number): DeterministicMathSolutio
     numericalAnswer: null,
     independentNumericCheck: {
       method: "Finite-Difference ODE Residual Verification (C1 = 1.3, C2 = -0.7 at 5 points)",
-      independentValue: `max |a*y'' + b*y' + c*y| / max(1, |y|) = ${maxRes.toExponential(2)}`,
+      independentValue: `max normalized ODE residual = ${maxRes.toExponential(2)}`,
       maxResidualError: maxRes,
       passed: maxRes < 1e-5,
       notes: "Confirmed general solution satisfies the differential equation across all sampled points.",
@@ -934,8 +934,8 @@ function trySolveMatrixEigenvalues2x2(q: string, t0: number): DeterministicMathS
     exactAnswerPlain: `${l1Str}, ${l2Str}`,
     numericalAnswer: `${l1Str}, ${l2Str}`,
     independentNumericCheck: {
-      method: "Characteristic Determinant, Trace/Det Invariants & Direct A*v = lambda*v Residual Check",
-      independentValue: `max(|det(A - lambda*I)|, ||A*v - lambda*v||) = ${maxRes.toExponential(2)}`,
+      method: "Characteristic Determinant, Trace/Det Invariants & Direct Av = λv Residual Check",
+      independentValue: `max eigen-residual = ${maxRes.toExponential(2)}`,
       maxResidualError: maxRes,
       passed: maxRes < 1e-10,
       notes: `Verified both eigenvalues (${l1Str}, ${l2Str}) and eigenvectors directly against matrix A.`,
