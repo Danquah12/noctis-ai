@@ -59,46 +59,48 @@ async function queryOpenAiCompatible(
   family: ModelVoteResult["family"],
   url: string,
   apiKey: string,
-  modelId: string,
+  modelIds: string | string[],
   question: string,
 ): Promise<ModelVoteResult> {
+  const candidates = Array.isArray(modelIds) ? modelIds : [modelIds];
   if (!apiKey) {
-    return { family, modelId, status: "SKIPPED_NO_KEY", latencyMs: 0, answer: "" };
+    return { family, modelId: candidates[0] || "unknown", status: "SKIPPED_NO_KEY", latencyMs: 0, answer: "" };
   }
-  const t0 = performance.now();
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: modelId,
-        temperature: 0.1,
-        max_tokens: 320,
-        messages: [
-          { role: "system", content: VOTE_SYSTEM },
-          { role: "user", content: question },
-        ],
-      }),
-      signal: AbortSignal.timeout(12_000),
-    });
-    const latencyMs = Math.round((performance.now() - t0) * 100) / 100;
-    if (!res.ok) {
-      return { family, modelId, status: "ERROR", latencyMs, answer: "", error: `HTTP ${res.status}` };
+  let lastErr = "HTTP error";
+  let lastLatency = 0;
+  for (const modelId of candidates) {
+    const t0 = performance.now();
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: modelId,
+          temperature: 0.1,
+          max_tokens: 320,
+          messages: [
+            { role: "system", content: VOTE_SYSTEM },
+            { role: "user", content: question },
+          ],
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      lastLatency = Math.round((performance.now() - t0) * 100) / 100;
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const answer = data.choices?.[0]?.message?.content?.trim() || "";
+        if (answer) return { family, modelId, status: "RESPONDED", latencyMs: lastLatency, answer };
+        lastErr = "Empty response";
+      } else {
+        lastErr = `HTTP ${res.status}`;
+        if (res.status !== 404 && res.status !== 400) break;
+      }
+    } catch (err) {
+      lastLatency = Math.round((performance.now() - t0) * 100) / 100;
+      lastErr = err instanceof Error ? err.message : String(err);
     }
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    const answer = data.choices?.[0]?.message?.content?.trim() || "";
-    if (!answer) return { family, modelId, status: "ERROR", latencyMs, answer: "", error: "Empty response" };
-    return { family, modelId, status: "RESPONDED", latencyMs, answer };
-  } catch (err) {
-    return {
-      family,
-      modelId,
-      status: "ERROR",
-      latencyMs: Math.round((performance.now() - t0) * 100) / 100,
-      answer: "",
-      error: err instanceof Error ? err.message : String(err),
-    };
   }
+  return { family, modelId: candidates[0] || "unknown", status: "ERROR", latencyMs: lastLatency, answer: "", error: lastErr };
 }
 
 async function queryGeminiVote(apiKey: string, question: string): Promise<ModelVoteResult> {
@@ -162,7 +164,7 @@ export async function executeMultiModelConsensus(rawPrompt: string): Promise<Mul
       "Meta Llama-3.3-70B (Open-Weights)",
       "https://api.groq.com/openai/v1/chat/completions",
       groqKey,
-      "llama-3.3-70b-versatile",
+      ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "qwen/qwen3-32b", "llama-3.1-8b-instant"],
       question,
     ),
     queryGeminiVote(geminiKey, question),
