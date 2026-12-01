@@ -31,7 +31,7 @@ export function detectEvidenceGuardSignals(prompt: string): EvidenceGuardSignal[
 
   // 1. Clean dashboard / zero alerts during missing/offline telemetry window
   const hasZeroAlerts = /\b(?:no\s+alerts?|zero\s+alerts?|clean\s+dashboard|green\s+(?:dashboard|scanner)|no\s+incidents?\s+(?:logged|shown|detected))\b/i.test(q);
-  const hasTelemetryGap = /\b(?:telemetry\s+(?:(?:was|were)\s+)?(?:missing|offline|disabled|unavailable|down)|sensors?\s+(?:(?:was|were)\s+)?(?:offline|down|disabled)|logging\s+(?:(?:was|were)\s+)?(?:off|disabled|paused|missing)|edr\s+(?:(?:was|were)\s+)?(?:offline|uninstalled|down)|blind\s*spot|gap\s+in\s+(?:logs?|telemetry))\b/i.test(q);
+  const hasTelemetryGap = /\b(?:(?:telemetry|siem|edr|logging|log|sensor|endpoint)(?:\s+(?:collectors?|agents?|sensors?|pipelines?|ingestion|feeds?|nodes?))?\s+(?:(?:was|were|are|is)\s+)?(?:missing|offline|disabled|unavailable|down|off|paused|uninstalled)|blind\s*spot|gap\s+in\s+(?:logs?|telemetry))\b/i.test(q);
   if (hasZeroAlerts && hasTelemetryGap) {
     signals.push({
       ruleId: "TELEMETRY_BLIND_SPOT",

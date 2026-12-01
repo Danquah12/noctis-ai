@@ -448,7 +448,7 @@ export async function executeSymbolicMathCommand(
       isEngineering
         ? "3. Check dimensional consistency & units explicitly in stdout. If any engineering parameter is missing (efficiency, DoD, reserve), compute the exact unadjusted baseline first and report parameterized symbolic formulas."
         : "3. This is a PURE MATHEMATICAL problem. Do NOT add engineering design disclaimers or unit sizing templates.",
-      "4. CRITICAL OUTPUT PATH RULE: `NOCTIS_OUT_DIR` is a DIRECTORY path, NEVER a file path. NEVER call `open(os.environ['NOCTIS_OUT_DIR'], 'w')`. Print your JSON result to `stdout` FIRST, then optionally serialize to `Path(os.environ['NOCTIS_OUT_DIR']) / 'result.json'` inside an isolated `try/except Exception as e:` block so a filesystem write error NEVER fails the computation.",
+      "4. CRITICAL OUTPUT & JSON RULE: `NOCTIS_OUT_DIR` is a DIRECTORY path, NEVER a file path. NEVER call `open(os.environ['NOCTIS_OUT_DIR'], 'w')`. ALWAYS pass `default=str` in `json.dumps(output, default=str)` and `json.dump(output, f, indent=2, default=str)` so SymPy `Matrix`/`Expr`/`Rational` objects NEVER raise `TypeError: not JSON serializable`. Print your JSON result to `stdout` FIRST, then optionally serialize to `Path(os.environ['NOCTIS_OUT_DIR']) / 'result.json'` inside an isolated `try/except Exception as e:` block.",
       "5. Output ONLY `PACKAGES: sympy` and one ```python ... ``` block.",
     ].join("\n");
 
@@ -571,7 +571,7 @@ export async function executeSymbolicMathCommand(
     dimensionalAudit.isEnergyPowerProblem
       ? `USER PROBLEM: ${question}\nDIMENSIONAL AUDIT: ${JSON.stringify(dimensionalAudit)}`
       : question,
-    { temperature: 0.08, maxTokens: 1000, timeoutMs: 12_000 },
+    { temperature: 0.08, maxTokens: 1000, timeoutMs: 18_000 },
   );
 
   const fallbackText = fallbackLlm?.content?.trim();

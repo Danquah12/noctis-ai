@@ -363,6 +363,20 @@ export function sanitizeNoctisOutDirUsage(rawCode: string): {
     }
   }
 
+  // 4. When SymPy is imported, ensure json.dump/json.dumps include default=str so
+  //    SymPy Matrix/Expr/Rational objects never crash with TypeError during serialization.
+  if (/\bsympy\b/.test(code) && /\bjson\.dumps?\s*\(/.test(code)) {
+    const before = code;
+    code = code.replace(
+      /\bjson\.(dumps?)\s*\(([^()\n]+)\)/g,
+      (full, fnName: string, args: string) =>
+        /\bdefault\s*=/.test(args) ? full : `json.${fnName}(${args}, default=str)`,
+    );
+    if (code !== before) {
+      notes.push("Added default=str to json.dump/json.dumps calls in SymPy script to prevent Matrix/Expr serialization TypeError.");
+    }
+  }
+
   return { code, patched: notes.length > 0, notes };
 }
 
