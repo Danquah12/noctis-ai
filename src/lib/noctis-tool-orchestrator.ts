@@ -167,8 +167,15 @@ export function extractToolParameters(tool: SovereignToolDefinition, query: stri
       if (match && match[1] !== undefined) {
         if (spec.type === "number") {
           const cleanNum = match[1].replace(/,/g, "");
-          const val = parseFloat(cleanNum);
+          let val = parseFloat(cleanNum);
           if (!isNaN(val)) {
+            const matchedText = match[0] || "";
+            const isFractionParam =
+              /\(0(?:\.0)?\s*to\s*1(?:\.0)?\)/i.test(spec.description || "") ||
+              spec.name === "stateOfChargeSoc";
+            if (isFractionParam && (matchedText.includes("%") || val > 1)) {
+              val = val / 100;
+            }
             extractedValue = val;
             break;
           }

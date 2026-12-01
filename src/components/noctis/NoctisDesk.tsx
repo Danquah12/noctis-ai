@@ -3666,17 +3666,20 @@ function extractInteractiveHtmlOrSvgArtifact(markdown: string): ExtractedInterac
   if (htmlMatch?.[1]) {
     const raw = htmlMatch[1].trim();
     const isFullDoc = /<!doctype\s+html|<html[\s>]/i.test(raw);
-    const titleMatch = raw.match(/<title[^>]*>([^<]{2,80})<\/title>/i);
-    const srcDoc = isFullDoc
-      ? raw
-      : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#e5e7eb;}</style></head><body>${raw}</body></html>`;
-    return {
-      kind: "html",
-      title: titleMatch?.[1]?.trim() || "Interactive HTML Artifact",
-      srcDoc,
-      rawCode: raw,
-      filename: "noctis-interactive-artifact.html",
-    };
+    // Full HTML documents already render in the richer Live Web Page Preview card inside renderBlocks()
+    // (with desktop/tablet/mobile switcher, Builder Studio handoff, Open Full Page, and Download .html).
+    // Render this card only for inline HTML widget snippets so we never stack two duplicate iframes.
+    if (!isFullDoc) {
+      const titleMatch = raw.match(/<title[^>]*>([^<]{2,80})<\/title>/i);
+      const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#e5e7eb;}</style></head><body>${raw}</body></html>`;
+      return {
+        kind: "html",
+        title: titleMatch?.[1]?.trim() || "Interactive HTML Artifact",
+        srcDoc,
+        rawCode: raw,
+        filename: "noctis-interactive-artifact.html",
+      };
+    }
   }
 
   const svgMatch = markdown.match(/```svg\s*\n(<svg[\s\S]{60,}?<\/svg>)\s*```/i);

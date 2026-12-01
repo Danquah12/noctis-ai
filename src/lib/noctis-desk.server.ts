@@ -3295,7 +3295,7 @@ async function composeVibeReply(
   }));
   const result = await modelChat(flat, {
     temperature: seeing ? 0.2 : ground || fact || precise || hasHardRows ? 0 : 0.4,
-    maxTokens: seeing ? 2048 : engineeringDesign(question) || hasHardRows ? 8000 : shouldThink ? 4096 : 2048,
+    maxTokens: seeing ? 2048 : engineeringDesign(question) || hasHardRows || wantsCode ? 8192 : shouldThink ? 4096 : 2048,
     thinkingLevel: shouldThink ? "high" : "medium",
     brain: style.brain,
     preferredProvider: activeEngine.preferredProviderHint,

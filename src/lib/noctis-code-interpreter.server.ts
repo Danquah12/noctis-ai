@@ -386,6 +386,102 @@ function buildDeterministicFallbackPython(prompt: string, inputFiles: Array<{ fi
   ].join("\n");
 }
 
+const NOCTIS_PLOT_HELPER_PY = `import math, os, struct, zlib
+
+def _encode_png(w, h, rgb_bytes):
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\\x00" + bytes(rgb_bytes[y * w * 3 : (y + 1) * w * 3]) for y in range(h))
+    return (
+        b"\\x89PNG\\r\\n\\x1a\\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 6))
+        + chunk(b"IEND", b"")
+    )
+
+def _canvas(w=640, h=360, bg=(15, 23, 42)):
+    return bytearray(list(bg) * (w * h))
+
+def _px(img, w, h, x, y, col):
+    if 0 <= x < w and 0 <= y < h:
+        i = (y * w + x) * 3
+        img[i : i + 3] = bytes(col)
+
+def _rect(img, w, h, x0, y0, x1, y1, col):
+    for y in range(max(0, int(y0)), min(h, int(y1))):
+        for x in range(max(0, int(x0)), min(w, int(x1))):
+            _px(img, w, h, x, y, col)
+
+def _line(img, w, h, x0, y0, x1, y1, col, thick=2):
+    steps = max(1, int(max(abs(x1 - x0), abs(y1 - y0))))
+    for s in range(steps + 1):
+        cx = int(round(x0 + (x1 - x0) * s / steps))
+        cy = int(round(y0 + (y1 - y0) * s / steps))
+        for dy in range(-thick // 2, thick // 2 + 1):
+            for dx in range(-thick // 2, thick // 2 + 1):
+                _px(img, w, h, cx + dx, cy + dy, col)
+
+def _grid(img, w, h, pad=44):
+    for g in range(5):
+        gy = int(pad + (h - 2 * pad) * g / 4)
+        _line(img, w, h, pad, gy, w - pad, gy, (38, 52, 74), 1)
+    _line(img, w, h, pad, pad, pad, h - pad, (148, 163, 184), 1)
+    _line(img, w, h, pad, h - pad, w - pad, h - pad, (148, 163, 184), 1)
+
+def save_line_chart(path, xs, ys, title="", color=(56, 189, 248)):
+    w, h, pad = 640, 360, 44
+    img = _canvas(w, h)
+    _grid(img, w, h, pad)
+    ys = [float(v) for v in ys]
+    n = len(ys)
+    if n >= 1:
+        ymin, ymax = min(ys), max(ys)
+        span = max(1e-9, ymax - ymin)
+        pts = []
+        for i, y in enumerate(ys):
+            px = int(pad + (w - 2 * pad) * (i / max(1, n - 1)))
+            py = int((h - pad) - (h - 2 * pad) * ((y - ymin) / span))
+            pts.append((px, py))
+        for i in range(len(pts) - 1):
+            _line(img, w, h, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], color, 2)
+        for px, py in pts:
+            _rect(img, w, h, px - 2, py - 2, px + 3, py + 3, (228, 184, 106))
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(_encode_png(w, h, img))
+    return path
+
+def save_bar_chart(path, labels, values, title="", color=(56, 189, 248)):
+    w, h, pad = 640, 360, 44
+    img = _canvas(w, h)
+    _grid(img, w, h, pad)
+    vals = [float(v) for v in values]
+    n = max(1, len(vals))
+    vmax = max([abs(v) for v in vals] + [1e-9])
+    bw = max(4, int((w - 2 * pad) / n * 0.72))
+    step = (w - 2 * pad) / n
+    for i, v in enumerate(vals):
+        bh = int((h - 2 * pad) * (max(0.0, v) / vmax))
+        x0 = int(pad + i * step + (step - bw) / 2)
+        _rect(img, w, h, x0, h - pad - bh, x0 + bw, h - pad, color)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(_encode_png(w, h, img))
+    return path
+
+def save_histogram(path, values, bins=20, title="", color=(228, 184, 106)):
+    vals = [float(v) for v in values]
+    if not vals:
+        return save_bar_chart(path, [], [], title=title, color=color)
+    lo, hi = min(vals), max(vals)
+    span = max(1e-9, hi - lo)
+    counts = [0] * max(1, int(bins))
+    for v in vals:
+        idx = min(len(counts) - 1, int((v - lo) / span * len(counts)))
+        counts[idx] += 1
+    return save_bar_chart(path, [str(i) for i in range(len(counts))], counts, title=title, color=color)
+`;
+
 function hasVercelSandboxCreds(): boolean {
   return Boolean(
     process.env.VERCEL_OIDC_TOKEN ||
@@ -421,10 +517,10 @@ export async function runAutonomousCodeInterpreterLoop(
       "You are the Noctis Autonomous Code Interpreter.",
       "Write a clean, self-contained Python 3 script that solves the user's request.",
       "STRICT RULES:",
-      "1. USE PYTHON STANDARD LIBRARY ONLY (`csv`, `json`, `math`, `statistics`, `os`, `collections`, `datetime`, `struct`, `zlib`). NEVER import `pandas`, `numpy`, `matplotlib`, or `scipy` unless the user explicitly asks for them AND you declare `PACKAGES: <pkg>` at the top — otherwise `ModuleNotFoundError` will occur because default egress is `deny-all`.",
+      "1. USE PYTHON STANDARD LIBRARY ONLY (`csv`, `json`, `math`, `statistics`, `random`, `os`, `collections`, `datetime`, `struct`, `zlib`) PLUS the pre-installed helper module `import noctis_plot`! NEVER import `matplotlib`, `pandas`, `numpy`, or `scipy` (they are NOT installed in deny-all mode). For ANY requested PNG chart/plot/histogram, call `noctis_plot.save_line_chart(out_path, xs, ys, title=...)`, `noctis_plot.save_bar_chart(out_path, labels, values, title=...)`, or `noctis_plot.save_histogram(out_path, values, bins=24, title=...)` to write a real, valid PNG image into `NOCTIS_OUT_DIR`.",
       "2. ALWAYS read attached input files from `os.path.join(os.environ.get('NOCTIS_IN_DIR', '/vercel/sandbox/input'), '<exact_filename>')`. NEVER use placeholder paths like 'path_to_your_csv_file.csv'.",
-      "3. Write ALL requested output files (CSV, JSON, PNG, TXT, SVG, HTML) into `os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out')` (call `os.makedirs(out_dir, exist_ok=True)`).",
-      "4. Print clear, concise numerical results and verification summaries to stdout.",
+      "3. Write ALL requested output files (CSV, JSON, PNG, TXT, SVG, HTML) into `os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out')` (call `os.makedirs(out_dir, exist_ok=True)`). When the user asks for a `.png`, ALWAYS write a real `.png` via `noctis_plot` — never substitute `.txt`.",
+      "4. Print clear, concise numerical results and verification summaries to stdout (e.g., for Fibonacci(n), compute F(n) where F(0)=0, F(1)=1, ..., F(20)=6765).",
       "5. Output ONLY a single ```python ... ``` block (and optional `PACKAGES: none` line before it).",
     ].join("\n");
 
@@ -525,21 +621,23 @@ export async function runAutonomousCodeInterpreterLoop(
       runtimeTier = "VERCEL_FIRECRACKER_MICROVM";
       sandboxName = sandbox.name;
 
-      // Prepare clean per-execution output directory + persistent workspace + mounted inputs
+      // Prepare clean per-execution output directory + persistent workspace + pre-installed noctis_plot helper
       const outDir = `/vercel/sandbox/out/${executionId}`;
       const inDir = `/vercel/sandbox/input`;
       await sandbox.runCommand("bash", ["-c", `mkdir -p "${outDir}" "${inDir}" /vercel/sandbox/workspace`], {
         timeoutMs: 8_000,
       });
 
-      if (inputFiles.length > 0) {
-        await sandbox.writeFiles(
-          inputFiles.map((f) => ({
-            path: `${inDir}/${f.filename}`,
-            content: Buffer.from(f.content, "utf8"),
-          })),
-        );
-      }
+      await sandbox.writeFiles([
+        {
+          path: "/vercel/sandbox/workspace/noctis_plot.py",
+          content: Buffer.from(NOCTIS_PLOT_HELPER_PY, "utf8"),
+        },
+        ...inputFiles.map((f) => ({
+          path: `${inDir}/${f.filename}`,
+          content: Buffer.from(f.content, "utf8"),
+        })),
+      ]);
 
       const [uRes, pRes] = await Promise.all([
         sandbox.runCommand("uname", ["-srm"], { timeoutMs: 5_000 }),
@@ -663,6 +761,7 @@ export async function runAutonomousCodeInterpreterLoop(
     const outDir = path.join(workRoot, "out");
     fs.mkdirSync(inDir, { recursive: true });
     fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(workRoot, "noctis_plot.py"), NOCTIS_PLOT_HELPER_PY, "utf8");
 
     for (const f of inputFiles) {
       fs.writeFileSync(path.join(inDir, f.filename), f.content, "utf8");

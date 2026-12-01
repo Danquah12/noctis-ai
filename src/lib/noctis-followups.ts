@@ -179,7 +179,11 @@ const CODE_LANG_DISPLAY: Record<string, string> = {
   css: "CSS",
 };
 
-const TRIVIAL_QUOTES = new Set(["yes", "no", "true", "false", "example", "note", "none", "ok", "n/a", "high", "low"]);
+const TRIVIAL_QUOTES = new Set([
+  "yes", "no", "true", "false", "example", "note", "none", "ok", "n/a", "high", "low",
+  "utf-8", "utf8", "viewport", "en", "text/html", "text/css", "application/json",
+  "stylesheet", "button", "submit", "hidden", "number", "range", "canvas", "svg",
+]);
 
 const ERROR_ANSWER_RE =
   /^(?:noctis did not get an answer|the document was read, but no answer came back|write a question first|could not finish that answer|that recording could not be read|your learning record was not attached)/i;
@@ -323,9 +327,13 @@ function extractQuotedTerms(answerNoCode: string): string[] {
   const re = /"([^"\n]{3,55})"|“([^”\n]{3,55})”/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(answerNoCode)) !== null) {
+    // Reject HTML/XML/JSON attribute values immediately preceded by `=` or `:` (e.g. charset="UTF-8", lang="en")
+    const prevChar = match.index > 0 ? answerNoCode[match.index - 1] : "";
+    if (prevChar === "=" || prevChar === ":") continue;
     const candidate = (match[1] || match[2] || "").replace(/[.,;:!?]+$/, "").replace(/\s+/g, " ").trim();
     if (candidate.length < 3 || candidate.length > 45) continue;
     if (candidate.split(/\s+/).length > 7) continue;
+    if (/[<>{}=/#\\]/.test(candidate)) continue;
     const norm = candidate.toLowerCase();
     if (TRIVIAL_QUOTES.has(norm) || seen.has(norm)) continue;
     seen.add(norm);
@@ -725,7 +733,11 @@ export function buildContextualFollowUps(
   }
 
   const codeLangs = extractCodeLangs(cleanedA);
-  const answerNoCode = cleanedA.replace(/```[\s\S]*?```/g, "\n").trim();
+  const answerNoCode = cleanedA
+    .replace(/```[\s\S]*?```/g, "\n")
+    .replace(/```[\s\S]*$/g, "\n")
+    .replace(/<[^>]{1,220}>/g, " ")
+    .trim();
   const plainBody = stripInlineMarkdown(answerNoCode.replace(/\|/g, " "));
   if (plainBody.length < 20 && codeLangs.length === 0) {
     return [];

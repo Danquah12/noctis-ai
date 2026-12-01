@@ -190,53 +190,30 @@ export function cryptoGadget(question: string): string | null {
 }
 
 export async function cveAndKevGadget(question: string): Promise<string | null> {
-  const cveMatch = question.match(/\b(CVE-\d{4}-\d{4,7})\b/i);
+  const cveIds = Array.from(
+    new Set(Array.from(question.matchAll(/\b(CVE-\d{4}-\d{4,7})\b/gi)).map((m) => m[1]!.toUpperCase())),
+  ).slice(0, 5);
   const asksKev = /\b(cisa\s+kev|known\s+exploited\s+vulnerabilit|latest\s+exploited\s+cve)\b/i.test(question);
-  if (!cveMatch && !asksKev) return null;
+  if (cveIds.length === 0 && !asksKev) return null;
 
-  if (cveMatch) {
-    const cveId = cveMatch[1].toUpperCase();
+  if (cveIds.length > 0) {
     try {
-      const [nvdRes, kevRes] = await Promise.all([
-        fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cveId)}`, {
-          headers: { "user-agent": "Noctis-Security-Gadget" },
-          signal: AbortSignal.timeout(8000),
-        }).catch(() => null),
+      const [kevRes, epssRes, ...nvdResponses] = await Promise.all([
         fetch("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", {
           headers: { "user-agent": "Noctis-Security-Gadget" },
           signal: AbortSignal.timeout(8000),
         }).catch(() => null),
+        fetch(`https://api.first.org/data/v1/epss?cve=${encodeURIComponent(cveIds.join(","))}`, {
+          headers: { "user-agent": "Noctis-Security-Gadget" },
+          signal: AbortSignal.timeout(6000),
+        }).catch(() => null),
+        ...cveIds.map((id) =>
+          fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(id)}`, {
+            headers: { "user-agent": "Noctis-Security-Gadget" },
+            signal: AbortSignal.timeout(8000),
+          }).catch(() => null),
+        ),
       ]);
-
-      let description = "";
-      let score = "Unknown";
-      let severity = "Unknown";
-      let vector = "Not listed";
-      let cwes: string[] = [];
-
-      if (nvdRes?.ok) {
-        const nvdData = (await nvdRes.json()) as {
-          vulnerabilities?: {
-            cve?: {
-              descriptions?: { lang?: string; value?: string }[];
-              metrics?: {
-                cvssMetricV31?: { cvssData?: { baseScore?: number; baseSeverity?: string; vectorString?: string } }[];
-                cvssMetricV40?: { cvssData?: { baseScore?: number; baseSeverity?: string; vectorString?: string } }[];
-              };
-              weaknesses?: { description?: { value?: string }[] }[];
-            };
-          }[];
-        };
-        const cve = nvdData.vulnerabilities?.[0]?.cve;
-        description = cve?.descriptions?.find((d) => d.lang === "en")?.value || "";
-        const m31 = cve?.metrics?.cvssMetricV31?.[0]?.cvssData;
-        const m40 = cve?.metrics?.cvssMetricV40?.[0]?.cvssData;
-        const m = m31 || m40;
-        if (m?.baseScore !== undefined) score = String(m.baseScore);
-        if (m?.baseSeverity) severity = m.baseSeverity;
-        if (m?.vectorString) vector = m.vectorString;
-        cwes = Array.from(new Set((cve?.weaknesses || []).flatMap((w) => (w.description || []).map((d) => d.value || "")).filter(Boolean)));
-      }
 
       type KevEntry = {
         cveID?: string;
@@ -249,40 +226,128 @@ export async function cveAndKevGadget(question: string): Promise<string | null> 
         dueDate?: string;
         knownRansomwareCampaignUse?: string;
       };
-      let kevEntry: KevEntry | null = null;
-
+      const kevMap = new Map<string, KevEntry>();
       if (kevRes?.ok) {
         const kevData = (await kevRes.json()) as { vulnerabilities?: KevEntry[] };
-        kevEntry = kevData.vulnerabilities?.find((v) => v?.cveID?.toUpperCase() === cveId) || null;
+        for (const v of kevData.vulnerabilities || []) {
+          if (v?.cveID) kevMap.set(v.cveID.toUpperCase(), v);
+        }
       }
 
-      if (!description && !kevEntry) return null;
+      const epssMap = new Map<string, { epss: string; percentile: string }>();
+      if (epssRes?.ok) {
+        const epssData = (await epssRes.json()) as { data?: Array<{ cve?: string; epss?: string; percentile?: string }> };
+        for (const row of epssData.data || []) {
+          if (row?.cve && row.epss) {
+            const pct = (Number(row.epss) * 100).toFixed(2) + "%";
+            const pctl = row.percentile ? `${(Number(row.percentile) * 100).toFixed(1)}th pct` : "n/a";
+            epssMap.set(row.cve.toUpperCase(), { epss: pct, percentile: pctl });
+          }
+        }
+      }
 
-      const table = [
-        `| Attribute | Live Record |`,
-        `| --- | --- |`,
-        `| **CVE ID** | \`${cveId}\` |`,
-        `| **CVSS Base Score** | **${score}** (${severity}) |`,
-        `| **CVSS Vector** | \`${vector}\` |`,
-        `| **CWE Classification** | ${cwes.length ? cwes.join(", ") : "Not specified"} |`,
-        `| **CISA KEV Status** | ${kevEntry ? `**ACTIVELY EXPLOITED IN THE WILD** (Added ${kevEntry.dateAdded})` : "Not currently listed on CISA KEV"} |`,
-        ...(kevEntry
-          ? [
-              `| **Affected Vendor / Product** | ${kevEntry.vendorProject} — ${kevEntry.product} |`,
-              `| **Ransomware Campaign Use** | **${kevEntry.knownRansomwareCampaignUse || "Unknown"}** |`,
-              `| **CISA Required Action** | ${kevEntry.requiredAction || "Apply vendor patch immediately."} (Due: ${kevEntry.dueDate || "Immediate"}) |`,
-            ]
-          : []),
+      const records: Array<{
+        cveId: string;
+        description: string;
+        score: string;
+        severity: string;
+        vector: string;
+        cwes: string[];
+        kevEntry: KevEntry | null;
+        epss: { epss: string; percentile: string } | null;
+      }> = [];
+
+      for (let i = 0; i < cveIds.length; i++) {
+        const cveId = cveIds[i]!;
+        const nvdRes = nvdResponses[i];
+        let description = "";
+        let score = "Unknown";
+        let severity = "Unknown";
+        let vector = "Not listed";
+        let cwes: string[] = [];
+
+        if (nvdRes?.ok) {
+          const nvdData = (await nvdRes.json()) as {
+            vulnerabilities?: {
+              cve?: {
+                descriptions?: { lang?: string; value?: string }[];
+                metrics?: {
+                  cvssMetricV31?: { cvssData?: { baseScore?: number; baseSeverity?: string; vectorString?: string } }[];
+                  cvssMetricV40?: { cvssData?: { baseScore?: number; baseSeverity?: string; vectorString?: string } }[];
+                };
+                weaknesses?: { description?: { value?: string }[] }[];
+              };
+            }[];
+          };
+          const cve = nvdData.vulnerabilities?.[0]?.cve;
+          description = cve?.descriptions?.find((d) => d.lang === "en")?.value || "";
+          const m31 = cve?.metrics?.cvssMetricV31?.[0]?.cvssData;
+          const m40 = cve?.metrics?.cvssMetricV40?.[0]?.cvssData;
+          const m = m31 || m40;
+          if (m?.baseScore !== undefined) score = String(m.baseScore);
+          if (m?.baseSeverity) severity = m.baseSeverity;
+          if (m?.vectorString) vector = m.vectorString;
+          cwes = Array.from(new Set((cve?.weaknesses || []).flatMap((w) => (w.description || []).map((d) => d.value || "")).filter(Boolean)));
+        }
+
+        const kevEntry = kevMap.get(cveId) || null;
+        const epss = epssMap.get(cveId) || null;
+        if (description || kevEntry || epss) {
+          records.push({ cveId, description, score, severity, vector, cwes, kevEntry, epss });
+        }
+      }
+
+      if (records.length === 0) return null;
+
+      if (records.length === 1) {
+        const r = records[0]!;
+        const table = [
+          `| Attribute | Live Record |`,
+          `| --- | --- |`,
+          `| **CVE ID** | \`${r.cveId}\` |`,
+          `| **CVSS Base Score** | **${r.score}** (${r.severity}) |`,
+          `| **CVSS Vector** | \`${r.vector}\` |`,
+          `| **FIRST EPSS Probability** | ${r.epss ? `**${r.epss.epss}** (${r.epss.percentile})` : "Not listed"} |`,
+          `| **CWE Classification** | ${r.cwes.length ? r.cwes.join(", ") : "Not specified"} |`,
+          `| **CISA KEV Status** | ${r.kevEntry ? `**ACTIVELY EXPLOITED IN THE WILD** (Added ${r.kevEntry.dateAdded})` : "Not currently listed on CISA KEV"} |`,
+          ...(r.kevEntry
+            ? [
+                `| **Affected Vendor / Product** | ${r.kevEntry.vendorProject} — ${r.kevEntry.product} |`,
+                `| **Ransomware Campaign Use** | **${r.kevEntry.knownRansomwareCampaignUse || "Unknown"}** |`,
+                `| **CISA Required Action** | ${r.kevEntry.requiredAction || "Apply vendor patch immediately."} (Due: ${r.kevEntry.dueDate || "Immediate"}) |`,
+              ]
+            : []),
+        ].join("\n");
+
+        return [
+          `## Noctis Live CVE, CISA KEV & EPSS Intelligence: \`${r.cveId}\``,
+          r.description || r.kevEntry?.shortDescription || "",
+          table,
+          `**Primary Sources:** [NIST NVD (${r.cveId})](https://nvd.nist.gov/vuln/detail/${r.cveId}) · [CISA KEV Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) · [FIRST EPSS API](https://api.first.org/data/v1/epss?cve=${r.cveId})`,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+      }
+
+      const multiTable = [
+        `| CVE ID | CVSS Score | FIRST EPSS (30-Day Exploit Prob.) | CISA KEV Status | Ransomware Use | Required Action |`,
+        `| --- | --- | --- | --- | --- | --- |`,
+        ...records.map(
+          (r) =>
+            `| \`${r.cveId}\` | **${r.score}** (${r.severity}) | ${r.epss ? `**${r.epss.epss}** (${r.epss.percentile})` : "n/a"} | ${r.kevEntry ? `**ACTIVELY EXPLOITED** (${r.kevEntry.dateAdded})` : "Not on KEV"} | ${r.kevEntry?.knownRansomwareCampaignUse || "Not listed"} | ${r.kevEntry?.requiredAction || "Review NVD advisory & patch affected versions."} |`,
+        ),
       ].join("\n");
 
+      const summaries = records
+        .map((r) => `- **\`${r.cveId}\`**: ${(r.description || r.kevEntry?.shortDescription || "See NVD advisory.").slice(0, 260)}`)
+        .join("\n");
+
       return [
-        `## Vibe Live CVE & CISA KEV Intelligence: \`${cveId}\``,
-        description || kevEntry?.shortDescription || "",
-        table,
-        `**Primary Sources:** [NIST NVD (${cveId})](https://nvd.nist.gov/vuln/detail/${cveId}) · [CISA KEV Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)`,
-      ]
-        .filter(Boolean)
-        .join("\n\n");
+        `## Noctis Multi-CVE Live Intelligence (${records.map((r) => `\`${r.cveId}\``).join(" · ")})`,
+        multiTable,
+        `### Technical Advisories\n${summaries}`,
+        `**Primary Sources:** ${records.map((r) => `[NVD ${r.cveId}](https://nvd.nist.gov/vuln/detail/${r.cveId})`).join(" · ")} · [CISA KEV Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) · [FIRST EPSS](https://www.first.org/epss/)`,
+      ].join("\n\n");
     } catch {
       return null;
     }
