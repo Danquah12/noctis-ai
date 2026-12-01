@@ -43,6 +43,7 @@ export interface DeterministicMathSolution {
     | "INTEGRAL_GAUSSIAN"
     | "ODE_SECOND_ORDER_CONST"
     | "MATRIX_EIGENVALUES_2X2"
+    | "MATRIX_EIGENVALUES_3X3"
     | "INFINITE_SERIES"
     | "SINGULAR_IMPROPER_CAUCHY_PV"
     | "INTEGRAL_DIRICHLET"
@@ -950,6 +951,145 @@ function trySolveMatrixEigenvalues2x2(q: string, t0: number): DeterministicMathS
 }
 
 // ---------------------------------------------------------------------------
+// Solver 6B: 3x3 Real Symmetric Matrix Eigenvalues, Eigenvectors & Determinant
+// ---------------------------------------------------------------------------
+function trySolveMatrixEigenvalues3x3(q: string, t0: number): DeterministicMathSolution | null {
+  if (!/\b(?:eigenvalues?|determinant)\b/i.test(q)) return null;
+  const normalized = q.replace(/−/g, "-");
+  const numRx = "(-?\\d+(?:\\.\\d+)?)";
+  const rowRx = `\\[\\s*${numRx}\\s*[,\\s]+\\s*${numRx}\\s*[,\\s]+\\s*${numRx}\\s*\\]`;
+  const m = normalized.match(new RegExp(`\\[\\s*${rowRx}\\s*[,;\\s]+\\s*${rowRx}\\s*[,;\\s]+\\s*${rowRx}\\s*\\]`));
+  if (!m) return null;
+
+  const vals = m.slice(1, 10).map((s) => parseFloat(s!));
+  if (vals.length !== 9 || vals.some((v) => !Number.isFinite(v))) return null;
+  const [a, b, c, d, e, f, g, h, i] = vals as [
+    number, number, number, number, number, number, number, number, number,
+  ];
+  // Require real symmetric matrix so all 3 eigenvalues are guaranteed real via Viète trigonometric cubic
+  if (Math.abs(b - d) > 1e-10 || Math.abs(c - g) > 1e-10 || Math.abs(f - h) > 1e-10) return null;
+
+  const tr = a + e + i;
+  const s2 = a * e - b * d + (a * i - c * g) + (e * i - f * h);
+  const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+
+  // Trigonometric solution for symmetric 3x3 eigenvalues (Smith 1961)
+  const p1 = b * b + c * c + f * f;
+  let l1: number, l2: number, l3: number;
+  if (p1 < 1e-24) {
+    [l1, l2, l3] = [a, e, i].sort((x, y) => y - x) as [number, number, number];
+  } else {
+    const qMean = tr / 3;
+    const p2 = (a - qMean) ** 2 + (e - qMean) ** 2 + (i - qMean) ** 2 + 2 * p1;
+    const p = Math.sqrt(p2 / 6);
+    const invP = 1 / p;
+    const b00 = (a - qMean) * invP, b01 = b * invP, b02 = c * invP;
+    const b11 = (e - qMean) * invP, b12 = f * invP, b22 = (i - qMean) * invP;
+    const detB =
+      b00 * (b11 * b22 - b12 * b12) -
+      b01 * (b01 * b22 - b12 * b02) +
+      b02 * (b01 * b12 - b11 * b02);
+    const r = Math.max(-1, Math.min(1, detB / 2));
+    const phi = Math.acos(r) / 3;
+    l1 = qMean + 2 * p * Math.cos(phi);
+    l3 = qMean + 2 * p * Math.cos(phi + (2 * Math.PI) / 3);
+    l2 = tr - l1 - l3;
+  }
+  const lambdas = [l1, l2, l3].sort((x, y) => y - x);
+
+  // Detect clean symbolic radical form m ± √k for small integers
+  const formatExactLam = (v: number): { latex: string; plain: string } => {
+    const nearInt = Math.round(v);
+    if (Math.abs(v - nearInt) < 1e-10) return { latex: String(nearInt), plain: String(nearInt) };
+    for (let mInt = -10; mInt <= 10; mInt++) {
+      const diff = v - mInt;
+      const sq = diff * diff;
+      const nearSq = Math.round(sq);
+      if (nearSq >= 2 && nearSq <= 50 && Math.abs(sq - nearSq) < 1e-9) {
+        const sign = diff > 0 ? "+" : "-";
+        const prefix = mInt === 0 ? (diff < 0 ? "-" : "") : `${mInt} ${sign} `;
+        return { latex: `${prefix}\\sqrt{${nearSq}}`, plain: `${prefix}sqrt(${nearSq})` };
+      }
+    }
+    return { latex: formatNum(v, 12), plain: formatNum(v, 12) };
+  };
+
+  // Compute nullspace eigenvector for each eigenvalue via cross products of rows of (A - lam I)
+  const cross = (u: [number, number, number], v: [number, number, number]): [number, number, number] => [
+    u[1] * v[2] - u[2] * v[1],
+    u[2] * v[0] - u[0] * v[2],
+    u[0] * v[1] - u[1] * v[0],
+  ];
+  const getEigenvector3 = (lam: number): [number, number, number] => {
+    const r0: [number, number, number] = [a - lam, b, c];
+    const r1: [number, number, number] = [d, e - lam, f];
+    const r2: [number, number, number] = [g, h, i - lam];
+    const cands = [cross(r0, r1), cross(r0, r2), cross(r1, r2)];
+    let best = cands[0]!;
+    let bestNorm = Math.hypot(best[0], best[1], best[2]);
+    for (const v of cands.slice(1)) {
+      const nrm = Math.hypot(v[0], v[1], v[2]);
+      if (nrm > bestNorm) {
+        best = v;
+        bestNorm = nrm;
+      }
+    }
+    if (bestNorm < 1e-12) return [1, 0, 0];
+    // Normalize so the largest-magnitude component has clean unit/positive sign
+    const scale = best[0] < -1e-9 ? -bestNorm : bestNorm;
+    return [best[0] / scale, best[1] / scale, best[2] / scale];
+  };
+
+  const vecs = lambdas.map(getEigenvector3);
+  let maxRes = Math.max(
+    Math.abs(lambdas[0]! + lambdas[1]! + lambdas[2]! - tr),
+    Math.abs(lambdas[0]! * lambdas[1]! * lambdas[2]! - det),
+  );
+  for (let idx = 0; idx < 3; idx++) {
+    const lam = lambdas[idx]!;
+    const v = vecs[idx]!;
+    const detM =
+      (a - lam) * ((e - lam) * (i - lam) - f * h) -
+      b * (d * (i - lam) - f * g) +
+      c * (d * h - (e - lam) * g);
+    const av0 = a * v[0] + b * v[1] + c * v[2];
+    const av1 = d * v[0] + e * v[1] + f * v[2];
+    const av2 = g * v[0] + h * v[1] + i * v[2];
+    const vecErr = Math.hypot(av0 - lam * v[0], av1 - lam * v[1], av2 - lam * v[2]);
+    maxRes = Math.max(maxRes, Math.abs(detM), vecErr);
+  }
+
+  const exactForms = lambdas.map(formatExactLam);
+  const detStr = formatNum(det, 12);
+
+  return {
+    problemClass: "MATRIX_EIGENVALUES_3X3",
+    problemStatement: `A = [[${a}, ${b}, ${c}], [${d}, ${e}, ${f}], [${g}, ${h}, ${i}]]`,
+    methodSummary: "Characteristic Cubic Polynomial det(A - λI) = 0 + Spectral Decomposition (Real Symmetric 3×3)",
+    derivationSteps: [
+      `Compute invariants of symmetric 3×3 matrix A: trace tr(A) = ${formatNum(tr, 10)}, sum of 2×2 principal minors S₂ = ${formatNum(s2, 10)}, and determinant det(A) = ${detStr}.`,
+      `Form the characteristic polynomial: det(A - λI) = -λ³ + ${formatNum(tr, 10)}λ² - ${formatNum(s2, 10)}λ + ${detStr} = 0.`,
+      `Solve the cubic analytically (real symmetric guarantee ⇒ all 3 eigenvalues are real): λ₁ = ${exactForms[0]!.plain} (≈ ${formatNum(lambdas[0]!, 12)}), λ₂ = ${exactForms[1]!.plain} (≈ ${formatNum(lambdas[1]!, 12)}), λ₃ = ${exactForms[2]!.plain} (≈ ${formatNum(lambdas[2]!, 12)}).`,
+      `Verify invariants: λ₁ + λ₂ + λ₃ = ${formatNum(lambdas[0]! + lambdas[1]! + lambdas[2]!, 12)} = tr(A) and λ₁·λ₂·λ₃ = ${formatNum(lambdas[0]! * lambdas[1]! * lambdas[2]!, 12)} = det(A) = ${detStr}.`,
+      `Unit eigenvectors: v₁ = (${vecs[0]!.map((x) => formatNum(x, 6)).join(", ")})^T, v₂ = (${vecs[1]!.map((x) => formatNum(x, 6)).join(", ")})^T, v₃ = (${vecs[2]!.map((x) => formatNum(x, 6)).join(", ")})^T.`,
+    ],
+    exactAnswerLatex: `\\lambda = ${exactForms.map((x) => x.latex).join(",\\; ")};\\quad \\det(A) = ${detStr}`,
+    exactAnswerPlain: `Eigenvalues: ${exactForms.map((x) => x.plain).join(", ")} ; det(A) = ${detStr}`,
+    numericalAnswer: `λ ≈ ${lambdas.map((x) => formatNum(x, 12)).join(", ")} ; det(A) = ${detStr}`,
+    independentNumericCheck: {
+      method: "Characteristic Determinant det(A - λI), Trace/Det Invariants & Direct Av = λv Residual Check (All 3 Eigenpairs)",
+      independentValue: `max eigen-residual = ${maxRes.toExponential(2)}`,
+      maxResidualError: maxRes,
+      passed: maxRes < 1e-9,
+      notes: "Confirmed all 3 eigenvalues, unit eigenvectors, trace, and determinant directly against matrix A.",
+    },
+    boundaryOrLimitNote: "Real symmetric matrix is orthogonally diagonalizable by the Spectral Theorem (all eigenvalues real, eigenvectors mutually orthogonal).",
+    verificationState: maxRes < 1e-9 ? "VERIFIED_DETERMINISTIC_AND_NUMERIC" : "INDEPENDENTLY_CHECKED_FALLBACK",
+    durationMs: Math.round((performance.now() - t0) * 100) / 100,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Solver 7: Infinite Series — Basel Problem / p-Series / Geometric (MATH-008)
 // ---------------------------------------------------------------------------
 function trySolveInfiniteSeries(q: string, t0: number): DeterministicMathSolution | null {
@@ -1215,6 +1355,7 @@ export function runDeterministicMathSolver(question: string): DeterministicMathS
     trySolvePolyExpIntegral(q, t0) ||
     trySolveSymbolicLimit(q, t0) ||
     trySolveSecondOrderOde(q, t0) ||
+    trySolveMatrixEigenvalues3x3(q, t0) ||
     trySolveMatrixEigenvalues2x2(q, t0) ||
     trySolveInfiniteSeries(q, t0)
   );

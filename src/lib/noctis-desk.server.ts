@@ -3425,6 +3425,12 @@ async function composeVibeReply(
           : turns.slice(-24),
       ),
     ];
+    const { buildEvidenceGuardSystemAddendum: buildTeachEvGuard, enforceEvidenceGuardPostAudit: enforceTeachEvGuard } =
+      await import("@/lib/noctis-evidence-guard.server");
+    const teachEvAddendum = buildTeachEvGuard(question);
+    if (teachEvAddendum) {
+      taught.splice(1, 0, { role: "system" as const, content: teachEvAddendum });
+    }
     const { modelChat } = await import("@/lib/video-mind.server");
     const result = await modelChat(
       taught.map((message) => ({ role: message.role, content: message.content })),
@@ -3441,7 +3447,10 @@ async function composeVibeReply(
       ? `\n\n---\n**NDKRS Verified Knowledge Grounding** · Citations: ${ndkrsHits.map((h) => `\`${h.citationLabel}\``).join(", ")} · SHA-256: \`${ndkrsHits[0].sha256.slice(0, 12)}\``
       : "";
     const parsedTeach = parseThinkEnvelope(result.text);
-    const cleanedTeachBody = parsedTeach.thought ? parsedTeach.body : result.text;
+    const rawTeachBody = parsedTeach.thought ? parsedTeach.body : result.text;
+    const cleanedTeachBody = !wantsRawJson && !rawTeachBody.trim().startsWith("{")
+      ? enforceTeachEvGuard(question, rawTeachBody)
+      : rawTeachBody;
     const followUpTrace = followUp.isFollowUp
       ? `Resolved follow-up (${followUp.relation}) on "${followUp.activeSubject}"${followUp.referencedPoint ? ` targeting #${followUp.referencedPoint.index} "${followUp.referencedPoint.title}"` : ""} and executed `
       : "Executed ";
