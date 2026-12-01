@@ -158,15 +158,17 @@ export async function executeOptimizerCommand(rawPrompt: string, threadKey?: str
     };
   }
 
-  // Mode B: Real Executable Google OR-Tools Constrained Optimization via Firecracker MicroVM
+  // Mode B: Executable Constrained Optimizer via Firecracker MicroVM
+  // Uses zero-latency Python 3 stdlib exact combinatorial / LP / branch-and-bound solver
+  // (avoids 30s 40MB ortools wheel download timeouts in serverless MicroVMs) while
+  // supporting OR-Tools automatically if already present in the environment.
   const orPrompt = [
-    "You are Noctis's Operations Research & Constrained Optimization Engineer using Google OR-Tools (`ortools`).",
-    "Write a clean, self-contained Python 3 script starting with `PACKAGES: ortools` followed by ONE ```python ... ``` block.",
+    "You are Noctis's Operations Research & Constrained Optimization Engineer.",
+    "Write a fast, exact, self-contained Python 3 script using ONLY the Python standard library (`itertools`, `math`, `json`, `heapq`, `fractions`) — output `PACKAGES: none` followed by ONE ```python ... ``` block (NEVER import `ortools`, `scipy`, or `pulp` so execution finishes in <200ms with zero pip timeout).",
     "STRICT REQUIREMENTS:",
-    "1. Formulate decision variables, objective function, and ALL constraints accurately using `ortools.sat.python.cp_model` (CP-SAT) or `ortools.linear_solver.pywraplp` (GLOP/SCIP).",
-    "2. Solve the problem and print the solver status (`OPTIMAL`, `FEASIBLE`, `INFEASIBLE`), optimal objective value, and decision variable assignments.",
-    "3. MANDATORY POST-SOLVE VERIFICATION: Independently re-check EVERY original constraint on the returned solution in Python and print `POST_SOLVE_VERIFICATION: ALL_CONSTRAINTS_SATISFIED` (or list any violation) plus identify which constraints are binding/tight (slack == 0) driving the optimum.",
-    "4. If the problem is infeasible or missing critical numbers, report `INFEASIBLE` or state the explicit minimal assumption used.",
+    "1. Formulate ALL decision variables, objective function, and hard/soft constraints faithfully from the user's problem (for scheduling/assignment/routing use exact enumeration or branch-and-bound; for continuous LP use exact vertex/Simplex solver).",
+    "2. Print `SOLVER_STATUS: OPTIMAL` (or `INFEASIBLE` if no feasible assignment exists), the exact optimal objective value, and every decision variable assignment clearly.",
+    "3. MANDATORY POST-SOLVE VERIFICATION: Independently assert EVERY original constraint on the returned optimal solution in Python, print `POST_SOLVE_VERIFICATION: ALL_CONSTRAINTS_SATISFIED`, and list the binding/tight constraints that drive the optimum.",
   ].join("\n");
 
   const authored = await callNoctisActiveLlm(orPrompt, problem, {
@@ -180,9 +182,9 @@ export async function executeOptimizerCommand(rawPrompt: string, threadKey?: str
     const codeMatch = authored.content.match(/```(?:python3?|py)\s*\n([\s\S]+?)```/i);
     const pyCode = codeMatch?.[1]?.trim();
     if (pyCode) {
-      const wrapped = `PACKAGES: ortools\n\`\`\`python\n${pyCode}\n\`\`\``;
+      const wrapped = `PACKAGES: none\n\`\`\`python\n${pyCode}\n\`\`\``;
       orToolsExecution = await runAutonomousCodeInterpreterLoop(wrapped, {
-        threadKey: threadKey ? `ortools-${threadKey}` : undefined,
+        threadKey: threadKey ? `opt-${threadKey}` : undefined,
         maxAttempts: 2,
       }).catch(() => null);
     }

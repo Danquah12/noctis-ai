@@ -1677,7 +1677,13 @@ async function executeVibeReply(
     };
   }
 
-  if (!intent.override && intent.routeId === "cve_cyber") {
+  const { detectEvidenceGuardSignals } = await import("@/lib/noctis-evidence-guard.server");
+  const preEvidenceSignals = detectEvidenceGuardSignals(effectiveLatest);
+  const bypassStaticCyberTemplate = preEvidenceSignals.some(
+    (s) => s.ruleId === "TELEMETRY_BLIND_SPOT" || s.ruleId === "MULTI_CASE_ISOLATION",
+  );
+
+  if (!intent.override && intent.routeId === "cve_cyber" && !bypassStaticCyberTemplate) {
     const cveMatch = effectiveLatest.match(/\b(CVE-\d{4}-\d{4,7})\b/i);
     if (cveMatch) {
       const { resolveCveIntelligenceLive, formatCveResponse } = await import("@/lib/noctis-cve-knowledge");
