@@ -1683,6 +1683,16 @@ async function executeVibeReply(
     (s) => s.ruleId === "TELEMETRY_BLIND_SPOT" || s.ruleId === "MULTI_CASE_ISOLATION",
   );
 
+  if (!intent.override && bypassStaticCyberTemplate && !isExplicitFrontierSlash) {
+    const guardedOut = await composeVibeReply(effectiveKept, keyOverride, {
+      ...style,
+      _skipAutoSpecialists: true,
+      _routeTracker: routeTracker,
+    });
+    if ("error" in guardedOut) return guardedOut;
+    return { text: finishText(guardedOut.text, "general_chat") };
+  }
+
   if (!intent.override && intent.routeId === "cve_cyber" && !bypassStaticCyberTemplate) {
     const cveMatch = effectiveLatest.match(/\b(CVE-\d{4}-\d{4,7})\b/i);
     if (cveMatch) {

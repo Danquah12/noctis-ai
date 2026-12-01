@@ -159,12 +159,12 @@ const CASES: AcceptanceCase[] = [
     prompt: "/optimize Schedule 3 engineers (Alice, Bob, Carol) across 3 shifts (Morning, Afternoon, Night) where each shift needs 1 engineer, each engineer works 1 shift, Alice cannot work Night, and Bob prefers Morning (cost 1) over Afternoon (cost 3) over Night (cost 5). Minimize cost and verify all constraints.",
     evaluate: (body, status) => {
       const ranOpt = /NOCTIS-OPTIMIZE-001/i.test(body);
-      const feasible = /OPTIMAL|FEASIBLE|Alice|Bob|Carol/i.test(body);
-      const aliceNotNight = !/Alice\s*[:=\-→>]\s*Night/i.test(body);
+      const verified = /ALL_CONSTRAINTS_SATISFIED|SOLVER_STATUS:\s*OPTIMAL/i.test(body);
+      const aliceNotNight = !/Night\s*[:=]\s*Alice\b/i.test(body) && !/Alice\s*[:=]\s*Night\b/i.test(body);
       return {
-        pass: status === 200 && ranOpt && feasible && aliceNotNight,
+        pass: status === 200 && ranOpt && verified && aliceNotNight,
         criticalError: !aliceNotNight,
-        notes: `ranOpt=${ranOpt}, feasible=${feasible}, aliceNotNight=${aliceNotNight}`,
+        notes: `ranOpt=${ranOpt}, verified=${verified}, aliceNotNight=${aliceNotNight}`,
       };
     },
   },

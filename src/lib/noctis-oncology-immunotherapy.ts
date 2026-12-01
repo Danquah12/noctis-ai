@@ -239,7 +239,7 @@ export function evaluateFebrileNeutropenia(input: FebrileNeutropeniaEvaluation):
 
 export function handleNaturalOncologyQuery(prompt: string): string | null {
   const p = prompt.toLowerCase();
-  const isNetworkTls = /\b(mtls|ssl|cipher|handshake|x\.?509|certificate|zero[-\s]*trust|https|mutual\s*tls|replay\s*attack|authentication\s*gateway|nginx|envoy|tls\s*1\.[23])\b/i.test(
+  const isNetworkTls = /\b(mtls|ssl|cipher|handshake|x\.?509|cert(?:ificate)?s?|expired\s+tls|tls\s+renewal|zero[-\s]*trust|https|mutual\s*tls|replay\s*attack|authentication\s*gateway|nginx|envoy|tls\s*1\.[23]|sql\s+injection|checkout\s+api|wiki|firewall|siem)\b/i.test(
     p,
   );
   const isTlsOncology = /\btls\b/i.test(p) && !isNetworkTls;
