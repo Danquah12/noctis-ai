@@ -1677,6 +1677,10 @@ async function executeVibeReply(
     };
   }
 
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
+    effectiveLatest.trim(),
+  );
+
   const { detectEvidenceGuardSignals } = await import("@/lib/noctis-evidence-guard.server");
   const preEvidenceSignals = detectEvidenceGuardSignals(effectiveLatest);
   const bypassStaticCyberTemplate = preEvidenceSignals.some(
@@ -1867,10 +1871,6 @@ async function executeVibeReply(
       ),
     };
   }
-
-  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
-    effectiveLatest.trim(),
-  );
 
   if (!intent.override && !isExplicitFrontierSlash && intent.routeId === "omni_solver") {
     const { executeOmniSolverQuery } = await import("./noctis-universal-life-router.ts");
