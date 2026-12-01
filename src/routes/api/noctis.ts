@@ -38,6 +38,28 @@ export const Route = createFileRoute("/api/noctis")({
       OPTIONS: async () => new Response(null, { status: 204, headers: CORS_HEADERS }),
       GET: async ({ request }) => {
         const url = new URL(request.url);
+        const sandboxFileId = url.searchParams.get("sandbox_file_id");
+        if (sandboxFileId) {
+          const { resolveSandboxOutputFile } = await import("@/lib/noctis-code-interpreter.server");
+          const file = await resolveSandboxOutputFile(sandboxFileId);
+          if (!file) {
+            return Response.json(
+              { ok: false, error: "SANDBOX_FILE_NOT_FOUND", fileId: sandboxFileId },
+              { status: 404, headers: CORS_HEADERS },
+            );
+          }
+          return new Response(new Uint8Array(file.buffer), {
+            status: 200,
+            headers: {
+              ...CORS_HEADERS,
+              "content-type": file.mimeType,
+              "content-disposition": `attachment; filename="${file.filename}"`,
+              "content-length": String(file.bytes),
+              "x-noctis-artifact-id": file.fileId,
+              "x-noctis-artifact-sha256": file.sha256,
+            },
+          });
+        }
         if (url.searchParams.get("nuaee_download") === "1" || url.searchParams.get("artifact_id")) {
           const { resolveNuaeeDownloadArtifact } = await import("@/lib/noctis-nuaee-engine.server");
           const artifact = resolveNuaeeDownloadArtifact({

@@ -7,11 +7,13 @@
 
 import crypto from "node:crypto";
 import { validateSafeSourceAcquisition } from "./noctis-deep-research.ts";
+import { OPENAI_KEY } from "./openai-key.server.ts";
 
 export interface LiveSearchSource {
   title: string;
   url: string;
   snippet: string;
+  pageExcerpt?: string;
   sourceTier: "Tier-1-Authoritative" | "Tier-2-Vendor-Primary" | "Tier-3-Specialist-Media";
   publishedDate?: string;
   engine:
@@ -19,6 +21,9 @@ export interface LiveSearchSource {
     | "nvd-circl"
     | "epss"
     | "web-open"
+    | "ddg-html"
+    | "tavily-api"
+    | "brave-api"
     | "wikipedia-api"
     | "crossref-doi"
     | "hn-algolia"
@@ -349,7 +354,7 @@ export async function performLiveWebSearch(query: string): Promise<LiveSearchSou
     return guard.sanitizedText.slice(0, 320);
   };
 
-  const [wikiHits, crossrefHits, ddgHits, hnHits] = await Promise.all([
+  const [wikiHits, crossrefHits, ddgHits, hnHits, openWebHits] = await Promise.all([
     // 1. Wikipedia live search API
     (async (): Promise<LiveSearchSource[]> => {
       try {
@@ -489,11 +494,103 @@ export async function performLiveWebSearch(query: string): Promise<LiveSearchSou
         return [];
       }
     })(),
+    // 5. Optional Commercial Open-Web Search APIs (Tavily / Brave) + Zero-Key DuckDuckGo HTML Lite
+    (async (): Promise<LiveSearchSource[]> => {
+      const tavilyKey = (process.env.TAVILY_API_KEY || "").trim();
+      if (tavilyKey) {
+        try {
+          const res = await fetch("https://api.tavily.com/search", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ api_key: tavilyKey, query: cleanQuery, max_results: 4, search_depth: "basic" }),
+            signal: AbortSignal.timeout(4000),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              results?: Array<{ title?: string; url?: string; content?: string }>;
+            };
+            return (data.results || [])
+              .filter((r) => r.url && r.title)
+              .slice(0, 4)
+              .map((r) => ({
+                title: String(r.title).slice(0, 140),
+                url: String(r.url),
+                snippet: sanitize(String(r.url), String(r.content || "")),
+                sourceTier: classifySourceTier(String(r.url)),
+                engine: "tavily-api" as const,
+              }));
+          }
+        } catch {
+          /* continue to Brave/DDG */
+        }
+      }
+
+      const braveKey = (process.env.BRAVE_SEARCH_API_KEY || "").trim();
+      if (braveKey) {
+        try {
+          const res = await fetch(
+            `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(cleanQuery)}&count=4`,
+            { headers: { "X-Subscription-Token": braveKey, accept: "application/json" }, signal: AbortSignal.timeout(4000) },
+          );
+          if (res.ok) {
+            const data = (await res.json()) as {
+              web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
+            };
+            return (data.web?.results || [])
+              .filter((r) => r.url && r.title)
+              .slice(0, 4)
+              .map((r) => ({
+                title: String(r.title).slice(0, 140),
+                url: String(r.url),
+                snippet: sanitize(String(r.url), String(r.description || "")),
+                sourceTier: classifySourceTier(String(r.url)),
+                engine: "brave-api" as const,
+              }));
+          }
+        } catch {
+          /* continue to DDG HTML */
+        }
+      }
+
+      // Zero-key DuckDuckGo HTML open-web fallback
+      try {
+        const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`, {
+          headers: { "user-agent": "Mozilla/5.0 (compatible; NoctisLiveSearch/3.0; +https://www.dstrike.app)" },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!res.ok) return [];
+        const html = await res.text();
+        const out: LiveSearchSource[] = [];
+        const linkRx = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+        const snipRx = /<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
+        const links = [...html.matchAll(linkRx)].slice(0, 3);
+        const snips = [...html.matchAll(snipRx)].slice(0, 3);
+        for (let i = 0; i < links.length; i++) {
+          let rawHref = links[i]?.[1] || "";
+          const uddgMatch = rawHref.match(/[?&]uddg=([^&]+)/);
+          if (uddgMatch?.[1]) rawHref = decodeURIComponent(uddgMatch[1]);
+          if (!/^https:\/\//i.test(rawHref)) continue;
+          const title = stripHtmlTags(links[i]?.[2] || "").slice(0, 140);
+          const snippet = sanitize(rawHref, stripHtmlTags(snips[i]?.[1] || title));
+          out.push({
+            title: title || rawHref,
+            url: rawHref,
+            snippet,
+            sourceTier: classifySourceTier(rawHref),
+            engine: "ddg-html",
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    })(),
   ]);
 
   const seenUrls = new Set<string>();
   const results: LiveSearchSource[] = [];
-  for (const hit of [...wikiHits, ...crossrefHits, ...ddgHits, ...hnHits]) {
+  // Prioritize commercial/open-web + encyclopedic + scholarly + technical hits
+  for (const hit of [...openWebHits, ...wikiHits, ...crossrefHits, ...ddgHits, ...hnHits]) {
     if (!hit.url || seenUrls.has(hit.url)) continue;
     seenUrls.add(hit.url);
     results.push(hit);
@@ -501,6 +598,118 @@ export async function performLiveWebSearch(query: string): Promise<LiveSearchSou
 
   setCache(cacheKey, results);
   return results;
+}
+
+function isSafePublicHttpsUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === "localhost" ||
+      h.endsWith(".local") ||
+      h.endsWith(".internal") ||
+      /^(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.|\[::1\])/.test(h)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * SSRF-safe live HTTPS page reader: fetches up to 3 top cited pages, strips
+ * scripts/styles/markup, and applies `validateSafeSourceAcquisition` quarantine.
+ */
+export async function fetchReadablePageExcerpt(url: string): Promise<string | null> {
+  if (!isSafePublicHttpsUrl(url)) return null;
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "user-agent": "Noctis-LiveReader/3.0 (https://www.dstrike.app)",
+        accept: "text/html, text/plain, application/json",
+      },
+      signal: AbortSignal.timeout(3200),
+    });
+    if (!res.ok) return null;
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (!/(?:text\/html|text\/plain|application\/json)/i.test(ct)) return null;
+    const raw = (await res.text()).slice(0, 65_000);
+    const cleaned = raw
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+      .replace(/<header[\s\S]*?<\/header>/gi, " ")
+      .replace(/<footer[\s\S]*?<\/footer>/gi, " ");
+    const plain = stripHtmlTags(cleaned).slice(0, 1400);
+    if (plain.length < 60) return null;
+    const guard = validateSafeSourceAcquisition(url, plain, "sovereign-tenant", "public");
+    return guard.sanitizedText.slice(0, 1200);
+  } catch {
+    return null;
+  }
+}
+
+async function synthesizeGroundedAnswerWithCitations(
+  query: string,
+  sources: LiveSearchSource[],
+): Promise<{ text: string; mode: "LLM_CITED_SYNTHESIS" | "EXTRACTIVE_GROUNDED_FALLBACK" }> {
+  const apiKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
+  if (apiKey && sources.length > 0) {
+    const contextBlock = sources
+      .slice(0, 6)
+      .map(
+        (s, i) =>
+          `[${i + 1}] Title: ${s.title}\nURL: ${s.url}\nSnippet: ${s.snippet}${s.pageExcerpt ? `\nFetched Page Excerpt: ${s.pageExcerpt.slice(0, 900)}` : ""}`,
+      )
+      .join("\n\n");
+    try {
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: process.env.NOCTIS_SEARCH_SYNTHESIS_MODEL || "gpt-4o-mini",
+          temperature: 0.15,
+          max_tokens: 750,
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are Noctis's Grounded Live-Web Synthesis Engine. Answer the user's question directly and clearly using ONLY the verified numbered sources provided below. Cite factual claims inline using [1], [2], etc. Do NOT invent URLs, statistics, dates, or claims not supported by the sources. If the sources do not cover part of the question, state that plainly in one sentence.",
+            },
+            {
+              role: "user",
+              content: `USER QUESTION:\n${query}\n\nVERIFIED LIVE SOURCES:\n${contextBlock}`,
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const synthesized = data.choices?.[0]?.message?.content?.trim();
+        if (synthesized && synthesized.length > 40) {
+          return { text: synthesized, mode: "LLM_CITED_SYNTHESIS" };
+        }
+      }
+    } catch {
+      /* fall through to deterministic extractive synthesis */
+    }
+  }
+
+  const extractive = sources
+    .slice(0, 4)
+    .map((s, i) => `- **${s.title}** [${i + 1}]: ${s.pageExcerpt ? s.pageExcerpt.slice(0, 260) : s.snippet}`)
+    .join("\n");
+  return {
+    text: extractive || "No live sources returned content for synthesis.",
+    mode: "EXTRACTIVE_GROUNDED_FALLBACK",
+  };
 }
 
 export function isExplicitLiveWebSearchQuery(prompt: string): boolean {
@@ -514,12 +723,42 @@ export function isExplicitLiveWebSearchQuery(prompt: string): boolean {
   ) {
     return true;
   }
+  // Auto-trigger on natural current-events / "latest" factual lookups (excluding code/clinical/auto/RMF domains)
+  const isSpecializedNonWeb =
+    /```|\/(?:sandbox|code|run|auto|rmf)|P0[0-9A-F]{3}|hyperkalemia|NUAEE|prometheus|NIST\s+SP\s+800-53\s+AC-/i.test(q);
+  if (
+    !isSpecializedNonWeb &&
+    q.length <= 220 &&
+    /\b(?:what\s+is\s+the\s+latest\s+(?:version|release|news|status|update)\s+of|latest\s+news\s+(?:on|about)|who\s+is\s+the\s+current\s+(?:ceo|president|prime\s+minister|director)\s+of|current\s+latest\s+release\s+of)\b/i.test(
+      q,
+    )
+  ) {
+    return true;
+  }
   return false;
 }
 
 export async function executeLiveGroundedSearchReport(prompt: string): Promise<string> {
   const t0 = performance.now();
   const res = await noctisLiveSearch(prompt);
+
+  // Live Page Reading: fetch top 3 HTTPS pages in parallel for deeper grounded synthesis
+  const topToRead = res.sources.slice(0, 3);
+  const excerpts = await Promise.all(topToRead.map((s) => fetchReadablePageExcerpt(s.url)));
+  let pagesReadCount = 0;
+  topToRead.forEach((s, idx) => {
+    if (excerpts[idx]) {
+      s.pageExcerpt = excerpts[idx]!;
+      pagesReadCount++;
+    }
+  });
+
+  const cleanUserQ = prompt.replace(/^\/(?:search|web|live)\s+/i, "").trim();
+  const synthesis =
+    res.sources.length > 0
+      ? await synthesizeGroundedAnswerWithCitations(cleanUserQ, res.sources)
+      : { text: "", mode: "EXTRACTIVE_GROUNDED_FALLBACK" as const };
+
   const latencyMs = Math.round((performance.now() - t0) * 100) / 100;
   const enginesUsed = [...new Set(res.sources.map((s) => s.engine))];
   const provenanceSha256 = crypto
@@ -528,11 +767,18 @@ export async function executeLiveGroundedSearchReport(prompt: string): Promise<s
     .digest("hex");
 
   const lines: string[] = [
-    `## Noctis Live Web Search & Authoritative Grounding (\`NOCTIS-LIVE-SEARCH-002\`)`,
-    `**Query:** \`${res.query.slice(0, 140)}\` · **Retrieved At:** \`${res.timestamp}\` · **Latency:** \`${latencyMs} ms\` · **Live Engines Succeeded:** \`${enginesUsed.length > 0 ? enginesUsed.join(", ") : "none (network unreachable)"}\` · **Provenance SHA-256:** \`${provenanceSha256.slice(0, 24)}...\``,
+    `## Noctis Live Web Search & Cited Synthesis (\`NOCTIS-LIVE-SEARCH-003\`)`,
+    `**Query:** \`${cleanUserQ.slice(0, 140)}\` · **Retrieved At:** \`${res.timestamp}\` · **Latency:** \`${latencyMs} ms\` · **Live Engines:** \`${enginesUsed.length > 0 ? enginesUsed.join(", ") : "none"}\` · **Pages Read Live:** \`${pagesReadCount}/${topToRead.length}\` · **Synthesis Mode:** \`${synthesis.mode}\` · **Provenance SHA-256:** \`${provenanceSha256.slice(0, 24)}...\``,
+  ];
+
+  if (synthesis.text) {
+    lines.push(``, `### Grounded Answer (With Live Inline Citations)`, synthesis.text);
+  }
+
+  lines.push(
     ``,
     `**Verification Policy:** Zero fabricated URLs. Every citation below was retrieved live over HTTPS and filtered through \`validateSafeSourceAcquisition()\` prompt-injection quarantine.`,
-  ];
+  );
 
   if (res.cveRecords.length > 0) {
     lines.push(
@@ -552,14 +798,14 @@ export async function executeLiveGroundedSearchReport(prompt: string): Promise<s
     lines.push(
       ``,
       `### Verified Live Citations (\`${res.sources.length}\` Retrieved)`,
-      `| # | Authority Tier | Engine | Title & Clickable URL | Verified Excerpt |`,
-      `| :--- | :--- | :--- | :--- | :--- |`,
+      `| # | Authority Tier | Engine | Page Read | Title & Clickable URL | Verified Excerpt |`,
+      `| :--- | :--- | :--- | :--- | :--- | :--- |`,
     );
     res.sources.forEach((s, idx) => {
       const safeTitle = s.title.replace(/\|/g, "/");
       const safeSnippet = s.snippet.replace(/\|/g, "/").replace(/\n/g, " ");
       lines.push(
-        `| \`[${idx + 1}]\` | \`${s.sourceTier}\` | \`${s.engine}\` | [${safeTitle}](${s.url})${s.publishedDate ? ` (${s.publishedDate})` : ""} | ${safeSnippet} |`,
+        `| \`[${idx + 1}]\` | \`${s.sourceTier}\` | \`${s.engine}\` | \`${s.pageExcerpt ? "YES" : "META"}\` | [${safeTitle}](${s.url})${s.publishedDate ? ` (${s.publishedDate})` : ""} | ${safeSnippet} |`,
       );
     });
   } else {

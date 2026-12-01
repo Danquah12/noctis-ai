@@ -199,7 +199,8 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    dtype = torch.float16 if device.type == "cuda" else torch.float32
+    # 0.5B model uses ~2.0 GB VRAM in float32, fitting cleanly inside 6 GB RTX 2060 with zero fp16 GradScaler NaN risk
+    dtype = torch.float32
     torch.manual_seed(42)
 
     print(f"[NOCTIS-TRAIN-001] Device: {device} | Dtype: {dtype} | Base Model: {args.base_model}")

@@ -1981,6 +1981,27 @@ async function executeVibeReply(
   }
 
   const {
+    isAutonomousCodeInterpreterQuery,
+    runAutonomousCodeInterpreterLoop,
+    formatCodeInterpreterReport,
+  } = await import("@/lib/noctis-code-interpreter.server");
+  if (isAutonomousCodeInterpreterQuery(effectiveLatest)) {
+    const ciRes = await runAutonomousCodeInterpreterLoop(effectiveLatest, {
+      threadKey: effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined,
+      maxAttempts: 3,
+    });
+    return {
+      text: finishText(
+        withThink(
+          formatCodeInterpreterReport(ciRes),
+          `Executed Noctis Autonomous Code Interpreter Loop (NOCTIS-CODE-INTERPRETER-001 · ${ciRes.runtimeTier}, attempts=${ciRes.attempts.length}, exitCode=${ciRes.finalExitCode}, exportedFiles=${ciRes.exportedFiles.length}).`,
+        ),
+        "enterprise",
+      ),
+    };
+  }
+
+  const {
     extractArbitraryCodeWorkload,
     executeArbitraryCodeInMicroVm,
     formatMicroVmExecutionReport,
@@ -2328,6 +2349,25 @@ async function composeVibeReply(
       text: wrapDeterministicThink(
         liveSearchOut,
         "Executed Noctis Multi-Engine Live Web Search & Authoritative Grounding (NOCTIS-LIVE-SEARCH-002: Wikipedia REST API + Crossref DOI + DuckDuckGo + HN Algolia + CISA KEV/EPSS).",
+      ),
+    };
+  }
+
+  const {
+    isAutonomousCodeInterpreterQuery: isAutonomousCodeInterpreterQueryStream,
+    runAutonomousCodeInterpreterLoop: runAutonomousCodeInterpreterLoopStream,
+    formatCodeInterpreterReport: formatCodeInterpreterReportStream,
+  } = await import("@/lib/noctis-code-interpreter.server");
+  if (!skipAutoSpecialists && isAutonomousCodeInterpreterQueryStream(fullQuestion)) {
+    setResolvedRoute("enterprise");
+    const ciRes = await runAutonomousCodeInterpreterLoopStream(fullQuestion, {
+      threadKey: kept.length > 0 ? kept[0]?.content?.slice(0, 64) : undefined,
+      maxAttempts: 3,
+    });
+    return {
+      text: wrapDeterministicThink(
+        formatCodeInterpreterReportStream(ciRes),
+        `Executed Noctis Autonomous Code Interpreter Loop (NOCTIS-CODE-INTERPRETER-001 · ${ciRes.runtimeTier}, attempts=${ciRes.attempts.length}, exitCode=${ciRes.finalExitCode}, exportedFiles=${ciRes.exportedFiles.length}).`,
       ),
     };
   }
