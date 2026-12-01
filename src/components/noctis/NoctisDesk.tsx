@@ -3653,6 +3653,131 @@ function extractSandboxArtifactLinks(markdown: string): ExtractedSandboxArtifact
   return out.slice(0, 10);
 }
 
+interface ExtractedInteractiveArtifact {
+  kind: "html" | "svg";
+  title: string;
+  srcDoc: string;
+  rawCode: string;
+  filename: string;
+}
+
+function extractInteractiveHtmlOrSvgArtifact(markdown: string): ExtractedInteractiveArtifact | null {
+  const htmlMatch = markdown.match(/```html\s*\n([\s\S]{80,}?)```/i);
+  if (htmlMatch?.[1]) {
+    const raw = htmlMatch[1].trim();
+    const isFullDoc = /<!doctype\s+html|<html[\s>]/i.test(raw);
+    const titleMatch = raw.match(/<title[^>]*>([^<]{2,80})<\/title>/i);
+    const srcDoc = isFullDoc
+      ? raw
+      : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#e5e7eb;}</style></head><body>${raw}</body></html>`;
+    return {
+      kind: "html",
+      title: titleMatch?.[1]?.trim() || "Interactive HTML Artifact",
+      srcDoc,
+      rawCode: raw,
+      filename: "noctis-interactive-artifact.html",
+    };
+  }
+
+  const svgMatch = markdown.match(/```svg\s*\n(<svg[\s\S]{60,}?<\/svg>)\s*```/i);
+  if (svgMatch?.[1]) {
+    const raw = svgMatch[1].trim();
+    const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1120;padding:16px;}svg{max-width:100%;height:auto;}</style></head><body>${raw}</body></html>`;
+    return {
+      kind: "svg",
+      title: "Interactive SVG Diagram Artifact",
+      srcDoc,
+      rawCode: raw,
+      filename: "noctis-diagram.svg",
+    };
+  }
+  return null;
+}
+
+function NoctisInteractiveArtifactPreview({ markdown }: { markdown: string }) {
+  const artifact = extractInteractiveHtmlOrSvgArtifact(markdown);
+  const [mode, setMode] = useState<"preview" | "code">("preview");
+  const [expanded, setExpanded] = useState(false);
+
+  if (!artifact) return null;
+
+  const handleDownload = () => {
+    const mime = artifact.kind === "svg" ? "image/svg+xml" : "text/html;charset=utf-8";
+    const blob = new Blob([artifact.rawCode], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = artifact.filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return (
+    <div
+      data-testid="interactive-artifact-preview"
+      className="overflow-hidden rounded-2xl border border-indigo-400/30 bg-[#0d1322] text-zinc-100 shadow-lg"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#131a2c] px-3.5 py-2">
+        <div className="flex items-center gap-2">
+          <Code2 className="size-4 text-indigo-300" />
+          <span className="text-xs font-semibold text-zinc-100">{artifact.title}</span>
+          <span className="rounded-md bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-200">
+            Live {artifact.kind.toUpperCase()} Artifact
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMode("preview")}
+            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+              mode === "preview" ? "bg-indigo-400 text-[#090d18]" : "text-zinc-300 hover:bg-white/10"
+            }`}
+          >
+            Live Preview
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("code")}
+            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+              mode === "code" ? "bg-indigo-400 text-[#090d18]" : "text-zinc-300 hover:bg-white/10"
+            }`}
+          >
+            Source
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="rounded-lg border border-white/15 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10"
+          >
+            {expanded ? "Compact" : "Expand"}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#e4b86a]/20 px-2.5 py-1 text-[11px] font-semibold text-[#f3d18d] hover:bg-[#e4b86a]/30"
+          >
+            <Download className="size-3" />
+            Save
+          </button>
+        </div>
+      </div>
+
+      {mode === "preview" ? (
+        <iframe
+          title={artifact.title}
+          sandbox="allow-scripts"
+          srcDoc={artifact.srcDoc}
+          className={`w-full border-0 bg-[#0b1120] transition-all ${expanded ? "h-[640px]" : "h-[380px]"}`}
+        />
+      ) : (
+        <pre className="max-h-96 overflow-auto p-3.5 text-xs leading-5 text-indigo-100">
+          <code>{artifact.rawCode}</code>
+        </pre>
+      )}
+    </div>
+  );
+}
+
 function NoctisSandboxArtifactGallery({ markdown }: { markdown: string }) {
   const items = extractSandboxArtifactLinks(markdown);
   if (items.length === 0) return null;
@@ -4019,6 +4144,7 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
 
       {activeResponseTab === "full" ? (
         <>
+          <NoctisInteractiveArtifactPreview markdown={lesson} />
           <NoctisSandboxArtifactGallery markdown={lesson} />
           {clinicalJson ? <ClinicalHandoffView data={clinicalJson} rawJson={lesson} /> : renderBlocks(lesson, sourcePrompt)}
           {stamp ? (
@@ -7446,6 +7572,33 @@ export function NoctisDesk() {
           </div>
         );
       })()}
+      <div
+        data-testid="frontier-power-bar"
+        className="mb-1.5 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]"
+      >
+        {[
+          { cmd: "/code ", label: "Code & Chart", title: "Run Python in Firecracker MicroVM & export downloadable files" },
+          { cmd: "/deepsearch ", label: "DeepSearch", title: "Multi-hop Google Search + Crossref + downloadable PDF/DOCX" },
+          { cmd: "/consensus ", label: "4-Model Consensus", title: "Verify across Llama-3.3-70B, Gemini, GPT & Grok" },
+          { cmd: "/auto ", label: "OEM Auto DB", title: "Query 52-record SQL OEM torque/DTC DB + live NHTSA recalls" },
+          { cmd: "/remember ", label: "Memory", title: "Save persistent cross-chat memory to SQL" },
+        ].map((chip) => (
+          <button
+            key={chip.cmd}
+            type="button"
+            title={chip.title}
+            onClick={() => {
+              setDraft(chip.cmd);
+              setSlashMenuDismissed(true);
+              setTimeout(() => box.current?.focus(), 20);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-[#e4b86a]/45 hover:bg-[#e4b86a]/15 hover:text-[#f5d594]"
+          >
+            <span className="font-mono text-[10px] text-[#e4b86a]">{chip.cmd.trim()}</span>
+            <span>{chip.label}</span>
+          </button>
+        ))}
+      </div>
       <div
         className="noctis-composer-pill flex min-w-0 items-center gap-1.5 rounded-[28px] py-1.5 pr-2 pl-2 ring-1 ring-white/12 shadow-[0_8px_30px_rgba(0,0,0,0.22)] transition-colors duration-200"
         style={{ background: "var(--noctis-composer-bg)", boxShadow: "var(--shadow-border)" }}

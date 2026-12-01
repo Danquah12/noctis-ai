@@ -43,6 +43,15 @@ export const Route = createFileRoute("/api/noctis")({
           const status = await getNoctisSovereignStatus();
           return Response.json({ ok: true, ...status }, { headers: CORS_HEADERS });
         }
+        if (url.searchParams.get("memories") === "1") {
+          const { listNoctisMemories } = await import("@/lib/noctis-memory.server");
+          const scope = url.searchParams.get("scope") || "default";
+          const res = await listNoctisMemories(scope);
+          return Response.json(
+            { ok: true, scope, count: res.memories.length, sqlBacked: res.sqlBacked, memories: res.memories },
+            { headers: CORS_HEADERS },
+          );
+        }
         if (url.searchParams.get("audit_package") === "1") {
           const { buildComplianceReadinessPackage } = await import("@/lib/noctis-compliance-readiness.server");
           const pkg = buildComplianceReadinessPackage();

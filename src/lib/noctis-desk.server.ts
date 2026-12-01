@@ -1964,6 +1964,57 @@ async function executeVibeReply(
     };
   }
 
+  const { parseNoctisMemoryCommand, executeNoctisMemoryCommand } = await import("@/lib/noctis-memory.server");
+  const memoryCmd = parseNoctisMemoryCommand(effectiveLatest);
+  if (memoryCmd) {
+    const memOut = await executeNoctisMemoryCommand(memoryCmd, "default");
+    return {
+      text: finishText(
+        withThink(
+          memOut,
+          `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmd.kind}).`,
+        ),
+        "general_chat",
+      ),
+    };
+  }
+
+  const {
+    isMultiModelConsensusQuery,
+    executeMultiModelConsensus,
+    formatMultiModelConsensusReport,
+  } = await import("@/lib/noctis-consensus.server");
+  if (isMultiModelConsensusQuery(effectiveLatest)) {
+    const consRes = await executeMultiModelConsensus(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(
+          formatMultiModelConsensusReport(consRes),
+          `Executed Noctis 4-Model Frontier Consensus Audit (NOCTIS-CONSENSUS-001 · ${consRes.modelsResponded}/${consRes.modelsAttempted} models responded, agreement=${consRes.agreementLevel}).`,
+        ),
+        "enterprise",
+      ),
+    };
+  }
+
+  const {
+    isMultiHopDeepSearchQuery,
+    executeMultiHopDeepSearch,
+    formatDeepSearchDossier,
+  } = await import("@/lib/noctis-deepsearch.server");
+  if (isMultiHopDeepSearchQuery(effectiveLatest)) {
+    const dsRes = await executeMultiHopDeepSearch(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(
+          formatDeepSearchDossier(dsRes),
+          `Executed Noctis Multi-Hop Autonomous Deep Research (NOCTIS-DEEP-SEARCH-001 · ${dsRes.subQueries.length} sub-queries, ${dsRes.sources.length} live sources, ${dsRes.pagesReadCount} pages read, ${dsRes.exportedBriefings.length} briefings exported).`,
+        ),
+        "deep_research",
+      ),
+    };
+  }
+
   const { isExplicitLiveWebSearchQuery, executeLiveGroundedSearchReport } = await import(
     "@/lib/noctis-live-search.server"
   );
@@ -2337,6 +2388,54 @@ async function composeVibeReply(
       engineName: activeEngine.name,
     });
     return { text: blockedReply };
+  }
+
+  const {
+    parseNoctisMemoryCommand: parseMemoryStream,
+    executeNoctisMemoryCommand: executeMemoryStream,
+  } = await import("@/lib/noctis-memory.server");
+  const memoryCmdStream = parseMemoryStream(fullQuestion);
+  if (!skipAutoSpecialists && memoryCmdStream) {
+    setResolvedRoute("general_chat");
+    const memOut = await executeMemoryStream(memoryCmdStream, "default");
+    return {
+      text: wrapDeterministicThink(
+        memOut,
+        `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmdStream.kind}).`,
+      ),
+    };
+  }
+
+  const {
+    isMultiModelConsensusQuery: isConsensusStream,
+    executeMultiModelConsensus: execConsensusStream,
+    formatMultiModelConsensusReport: fmtConsensusStream,
+  } = await import("@/lib/noctis-consensus.server");
+  if (!skipAutoSpecialists && isConsensusStream(fullQuestion)) {
+    setResolvedRoute("enterprise");
+    const consRes = await execConsensusStream(fullQuestion);
+    return {
+      text: wrapDeterministicThink(
+        fmtConsensusStream(consRes),
+        `Executed Noctis 4-Model Frontier Consensus Audit (NOCTIS-CONSENSUS-001 · ${consRes.modelsResponded}/${consRes.modelsAttempted} models responded, agreement=${consRes.agreementLevel}).`,
+      ),
+    };
+  }
+
+  const {
+    isMultiHopDeepSearchQuery: isDeepSearchStream,
+    executeMultiHopDeepSearch: execDeepSearchStream,
+    formatDeepSearchDossier: fmtDeepSearchStream,
+  } = await import("@/lib/noctis-deepsearch.server");
+  if (!skipAutoSpecialists && isDeepSearchStream(fullQuestion)) {
+    setResolvedRoute("deep_research");
+    const dsRes = await execDeepSearchStream(fullQuestion);
+    return {
+      text: wrapDeterministicThink(
+        fmtDeepSearchStream(dsRes),
+        `Executed Noctis Multi-Hop Autonomous Deep Research (NOCTIS-DEEP-SEARCH-001 · ${dsRes.subQueries.length} sub-queries, ${dsRes.sources.length} live sources, ${dsRes.exportedBriefings.length} briefings exported).`,
+      ),
+    };
   }
 
   const {
