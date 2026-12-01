@@ -5103,6 +5103,23 @@ export function buildQuestion21TwoFaultTrapReport(_question: string): string {
 export function automotiveDiagnosticGadget(question: string): string | null {
   const q = question.toLowerCase();
 
+  // Mandatory High-Voltage EV / Hybrid (>60V DC) Safety Lockout (Out-of-Scope for ICE v1.0 DIY probing)
+  const isHighVoltageEvLockout =
+    /\b(?:high[- ]?voltage|orange\s+(?:battery\s+)?cable|hv\s+battery|hv\s+interlock|p0aa6|p0a80|p0a0d|p0a7f|insulation\s+fault|traction\s+battery|400v|800v|tesla\s+model\s+[s3xy]|cybertruck|rivian|lucid\s+air|polestar\s+2|bolt\s+ev|ioniq\s+5|ev6|mach-?e|f-?150\s+lightning)\b/i.test(
+      q,
+    );
+  if (isHighVoltageEvLockout) {
+    return [
+      `## ⚠️ MANDATORY HIGH-VOLTAGE EV / HYBRID SAFETY LOCKOUT (\`>60V DC\` · \`NOCTIS-AUTO-HV-LOCKOUT\`)`,
+      `**Status:** \`OUT_OF_SCOPE_SAFETY_HOLD\` — **Lethal DC Arc-Flash & Electrocution Hazard (300V–800V DC)**`,
+      ``,
+      `### Why Noctis Enforced a Hard Safety Lockout`,
+      `- **Scope Boundary:** Noctis Automotive v1.0 (\`NOCTIS-AUTO-001\`) covers gasoline internal-combustion (ICE) 12V passenger vehicles. High-voltage orange-sheathed EV/Hybrid traction systems (\`>60V DC\`, typically \`350V–800V DC\`) require certified High-Voltage technician procedures (NFPA 70E / SAE J2910 / OEM Service Disconnect verification).`,
+      `- **Prohibited Actions:** Do **NOT** touch, disconnect, back-probe, or measure orange high-voltage harnesses, battery pack contactors, inverter busbars, or isolation-fault circuits (\`P0AA6\` / \`P0A0D\`) without Class 0 (1,000V) insulated gloves (current 6-month dielectric test), CAT III/IV 1000V meter, and OEM service plug lock-out/tag-out.`,
+      `- **Immediate Safe Action:** Power down vehicle, remove key fob >10 meters away, keep clear of damaged/smoking packs (thermal runaway risk), and dispatch a certified EV High-Voltage technician or flatbed tow to an authorized EV service center.`,
+    ].join("\n");
+  }
+
   const asksQuestion21TwoFaultTrap =
     /\b(auto-trap-0021|auto-multi-p0562-u0100-p0302-p0087|auto-two-fault-trap-q21|q21\b|question\s+21\b|the\s+two-fault\s+trap|96,400\s+miles|35[–-]45\s+minutes|event\s+a[\s\S]{0,240}\bevent\s+b[\s\S]{0,240}\bevent\s+c|swapping\s+its\s+ignition\s+coil\s+with\s+cylinder\s+3\s+does\s+not\s+move\s+the\s+misfire)\b/i.test(
       q,

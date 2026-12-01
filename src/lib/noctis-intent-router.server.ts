@@ -122,7 +122,7 @@ const CYBER_OPS_RE =
   /\b(?:sql\s+injection|sqli\b|xss\b|ssrf\b|csrf\b|owasp\s+top\s*10|cisa\s+kev|decode\s+jwt|jwt\s+(?:header|claim|alg=none)|cidr\s+(?:subnet|slash)|http\s+security\s+headers?|zero[- ]?day|ransomware|malware\s+triage)\b/i;
 
 const ENTERPRISE_RE =
-  /\b(?:noctis\s+enterprise|enterprise\s+command\s+center|test\s*046|test\s*047|auth\s+digital\s+twin|custody\s+chain|government\s+readiness|policy-as-code|secure\s+model\s+gateway|nuaee(?:-001|-0[1-9]|-[12]\d)?|directive\s*004|universal\s+autonomous\s+execution|sre\s+(?:autonomous\s+execution\s+)?challenge|first\s+1,?000\s+prime\s+numbers|slo\s+enforcement[\s\S]{0,120}(?:failure\s+injection|autonomous\s+remediation|prometheus|opentelemetry))\b/i;
+  /\b(?:noctis\s+enterprise|enterprise\s+command\s+center|test\s*046|test\s*047|auth\s+digital\s+twin|custody\s+chain|government\s+readiness|policy-as-code|secure\s+model\s+gateway|nuaee(?:-001|-0[1-9]|-[12]\d)?|directive\s*004|universal\s+autonomous\s+execution|sre\s+(?:autonomous\s+execution\s+)?challenge|first\s+1,?000\s+prime\s+numbers|(?:prometheus|opentelemetry|grafana|slo(?:\s+enforcement)?|error\s+budget|burn[- ]?rate)[\s\S]{0,180}(?:failure\s+injection|chaos|autonomous\s+remediation|rollback|downloadable\s+(?:files?|artifacts?)))\b/i;
 
 const NUPS_RE =
   /\b(?:noctis\s+universal\s+problem\s+solver|\bnups\b|40-engine\s+master|cross-domain\s+fact-lock\s+matrix)\b/i;

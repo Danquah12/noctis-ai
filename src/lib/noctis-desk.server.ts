@@ -1392,16 +1392,25 @@ async function executeVibeReply(
       }
 
       if (routeId === "automotive") {
-        const {
-          automotiveDiagnosticGadget,
-          buildAutomotiveDiagnosticIntelligenceReport,
-        } = await import("./noctis-automotive-engine.ts");
-        const autoOut =
-          automotiveDiagnosticGadget(promptText) || buildAutomotiveDiagnosticIntelligenceReport(promptText);
-        const verifiedAuto = verifyAndEnrichSpecialistDomainOutput("automotive", promptText, autoOut);
+        const [
+          { automotiveDiagnosticGadget, buildAutomotiveDiagnosticIntelligenceReport },
+          { queryAutomotiveOemDatabase, formatAutomotiveOemDbSection },
+        ] = await Promise.all([
+          import("./noctis-automotive-engine.ts"),
+          import("./noctis-automotive-oem-db.ts"),
+        ]);
+        const [autoOut, oemDbRes] = await Promise.all([
+          Promise.resolve(
+            automotiveDiagnosticGadget(promptText) || buildAutomotiveDiagnosticIntelligenceReport(promptText),
+          ),
+          queryAutomotiveOemDatabase(promptText, { fetchNhtsaLive: true }),
+        ]);
+        const oemSection = formatAutomotiveOemDbSection(oemDbRes);
+        const combinedAuto = oemSection ? `${oemSection}\n\n${autoOut}` : autoOut;
+        const verifiedAuto = verifyAndEnrichSpecialistDomainOutput("automotive", promptText, combinedAuto);
         return {
           text: verifiedAuto.verifiedMarkdown,
-          summary: `Explicit ${overrideCmd || "/auto"} override executed Noctis Automotive OBD-II & Fault-Tree Diagnostic Engine (NOCTIS-AUTO-001).`,
+          summary: `Explicit ${overrideCmd || "/auto"} override executed Noctis Automotive Engine (NOCTIS-AUTO-001) + Deterministic SQL OEM DB (NOCTIS-OEM-DB-001 · ${oemDbRes.sqlRowCountTotal} records, ${oemDbRes.liveNhtsaRecalls.length} live NHTSA recalls).`,
         };
       }
 
@@ -1737,16 +1746,28 @@ async function executeVibeReply(
   }
 
   if (!intent.override && intent.routeId === "automotive") {
-    const {
-      automotiveDiagnosticGadget,
-      buildAutomotiveDiagnosticIntelligenceReport,
-    } = await import("./noctis-automotive-engine.ts");
-    const autoOut =
-      automotiveDiagnosticGadget(effectiveLatest) || buildAutomotiveDiagnosticIntelligenceReport(effectiveLatest);
-    const verifiedAuto = verifyAndEnrichSpecialistDomainOutput("automotive", effectiveLatest, autoOut);
+    const [
+      { automotiveDiagnosticGadget, buildAutomotiveDiagnosticIntelligenceReport },
+      { queryAutomotiveOemDatabase, formatAutomotiveOemDbSection },
+    ] = await Promise.all([
+      import("./noctis-automotive-engine.ts"),
+      import("./noctis-automotive-oem-db.ts"),
+    ]);
+    const [autoOut, oemDbRes] = await Promise.all([
+      Promise.resolve(
+        automotiveDiagnosticGadget(effectiveLatest) || buildAutomotiveDiagnosticIntelligenceReport(effectiveLatest),
+      ),
+      queryAutomotiveOemDatabase(effectiveLatest, { fetchNhtsaLive: true }),
+    ]);
+    const oemSection = formatAutomotiveOemDbSection(oemDbRes);
+    const combinedAuto = oemSection ? `${oemSection}\n\n${autoOut}` : autoOut;
+    const verifiedAuto = verifyAndEnrichSpecialistDomainOutput("automotive", effectiveLatest, combinedAuto);
     return {
       text: finishText(
-        withThink(verifiedAuto.verifiedMarkdown, "Executed Noctis Automotive OBD-II & Fault-Tree Diagnostic Engine (NOCTIS-AUTO-001)."),
+        withThink(
+          verifiedAuto.verifiedMarkdown,
+          `Executed Noctis Automotive Engine (NOCTIS-AUTO-001) + Deterministic SQL OEM Knowledge Database (NOCTIS-OEM-DB-001 · ${oemDbRes.matchedPowertrains.length} OEM powertrains, ${oemDbRes.matchedDtcs.length} DTC fault trees, ${oemDbRes.liveNhtsaRecalls.length} live NHTSA recalls).`,
+        ),
         "automotive",
       ),
     };
@@ -1939,6 +1960,41 @@ async function executeVibeReply(
           `Queried Noctis Unified Knowledge & Table Router across ${res.dbTotalPairs} trained pairs and ${res.totalIndexedTracks} Open Technical Curriculum tracks.`,
         ),
         "knowledge_library",
+      ),
+    };
+  }
+
+  const { isExplicitLiveWebSearchQuery, executeLiveGroundedSearchReport } = await import(
+    "@/lib/noctis-live-search.server"
+  );
+  if (isExplicitLiveWebSearchQuery(effectiveLatest)) {
+    const liveSearchOut = await executeLiveGroundedSearchReport(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(
+          liveSearchOut,
+          "Executed Noctis Multi-Engine Live Web Search & Authoritative Grounding (NOCTIS-LIVE-SEARCH-002: Wikipedia REST API + Crossref DOI + DuckDuckGo + HN Algolia + CISA KEV/EPSS).",
+        ),
+        "deep_research",
+      ),
+    };
+  }
+
+  const {
+    extractArbitraryCodeWorkload,
+    executeArbitraryCodeInMicroVm,
+    formatMicroVmExecutionReport,
+  } = await import("@/lib/noctis-microvm-sandbox.server");
+  const arbitraryCodeWorkload = extractArbitraryCodeWorkload(effectiveLatest);
+  if (arbitraryCodeWorkload) {
+    const microVmRes = await executeArbitraryCodeInMicroVm(arbitraryCodeWorkload);
+    return {
+      text: finishText(
+        withThink(
+          formatMicroVmExecutionReport(arbitraryCodeWorkload, microVmRes),
+          `Executed arbitrary ${arbitraryCodeWorkload.language} workload in Noctis MicroVM Sandbox (NOCTIS-MICROVM-001 · ${microVmRes.runtimeTier}, exitCode=${microVmRes.exitCode}, networkPolicy=${microVmRes.networkPolicy}).`,
+        ),
+        "enterprise",
       ),
     };
   }
@@ -2259,6 +2315,38 @@ async function composeVibeReply(
       engineName: activeEngine.name,
     });
     return { text: blockedReply };
+  }
+
+  const {
+    isExplicitLiveWebSearchQuery: isExplicitLiveWebSearchQueryStream,
+    executeLiveGroundedSearchReport: executeLiveGroundedSearchReportStream,
+  } = await import("@/lib/noctis-live-search.server");
+  if (!skipAutoSpecialists && isExplicitLiveWebSearchQueryStream(fullQuestion)) {
+    setResolvedRoute("deep_research");
+    const liveSearchOut = await executeLiveGroundedSearchReportStream(fullQuestion);
+    return {
+      text: wrapDeterministicThink(
+        liveSearchOut,
+        "Executed Noctis Multi-Engine Live Web Search & Authoritative Grounding (NOCTIS-LIVE-SEARCH-002: Wikipedia REST API + Crossref DOI + DuckDuckGo + HN Algolia + CISA KEV/EPSS).",
+      ),
+    };
+  }
+
+  const {
+    extractArbitraryCodeWorkload: extractArbitraryCodeWorkloadStream,
+    executeArbitraryCodeInMicroVm: executeArbitraryCodeInMicroVmStream,
+    formatMicroVmExecutionReport: formatMicroVmExecutionReportStream,
+  } = await import("@/lib/noctis-microvm-sandbox.server");
+  const arbitraryStreamWorkload = extractArbitraryCodeWorkloadStream(fullQuestion);
+  if (!skipAutoSpecialists && arbitraryStreamWorkload) {
+    setResolvedRoute("enterprise");
+    const microVmRes = await executeArbitraryCodeInMicroVmStream(arbitraryStreamWorkload);
+    return {
+      text: wrapDeterministicThink(
+        formatMicroVmExecutionReportStream(arbitraryStreamWorkload, microVmRes),
+        `Executed arbitrary ${arbitraryStreamWorkload.language} workload in Noctis MicroVM Sandbox (NOCTIS-MICROVM-001 · ${microVmRes.runtimeTier}, exitCode=${microVmRes.exitCode}, networkPolicy=${microVmRes.networkPolicy}).`,
+      ),
+    };
   }
 
   const { isNuaeeAutonomousExecutionQuery, executeNuaeeAutonomousChallenge } = await import(

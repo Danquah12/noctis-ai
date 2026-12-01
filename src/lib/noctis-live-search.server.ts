@@ -5,6 +5,7 @@
  * EPSS probability scoring, authoritative source tiering, and prompt-injection quarantine.
  */
 
+import crypto from "node:crypto";
 import { validateSafeSourceAcquisition } from "./noctis-deep-research.ts";
 
 export interface LiveSearchSource {
@@ -13,7 +14,15 @@ export interface LiveSearchSource {
   snippet: string;
   sourceTier: "Tier-1-Authoritative" | "Tier-2-Vendor-Primary" | "Tier-3-Specialist-Media";
   publishedDate?: string;
-  engine: "cisa-kev" | "nvd-circl" | "epss" | "web-open" | "curated-intel";
+  engine:
+    | "cisa-kev"
+    | "nvd-circl"
+    | "epss"
+    | "web-open"
+    | "wikipedia-api"
+    | "crossref-doi"
+    | "hn-algolia"
+    | "curated-intel";
 }
 
 export interface CveIntelligence {
@@ -82,9 +91,16 @@ export function classifySourceTier(url: string): "Tier-1-Authoritative" | "Tier-
     if (
       host.endsWith("cisa.gov") ||
       host.endsWith("nist.gov") ||
+      host.endsWith("nhtsa.gov") ||
+      host.endsWith("nih.gov") ||
+      host.endsWith("nasa.gov") ||
+      host.endsWith("gov") ||
       host.endsWith("cve.org") ||
       host.endsWith("mitre.org") ||
       host.endsWith("first.org") ||
+      host.endsWith("doi.org") ||
+      host.endsWith("arxiv.org") ||
+      host.endsWith("wikipedia.org") ||
       host.endsWith("github.com/advisories")
     ) {
       return "Tier-1-Authoritative";
@@ -295,74 +311,265 @@ export async function fetchLiveCveRecord(cveId: string): Promise<CveIntelligence
   };
 }
 
+function stripHtmlTags(raw: string): string {
+  return String(raw || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
- * Searches the live web using privacy-respecting and open query APIs.
+ * Searches the live web in parallel across multiple zero-key authoritative endpoints:
+ *  1. Wikipedia Search API (encyclopedic & technical facts)
+ *  2. Crossref Peer-Reviewed DOI API (academic & engineering papers)
+ *  3. DuckDuckGo Instant Answer API
+ *  4. Hacker News Algolia Live Index (software/security/industry discussions)
+ * Every returned snippet is passed through `validateSafeSourceAcquisition` prompt-injection quarantine.
  */
 export async function performLiveWebSearch(query: string): Promise<LiveSearchSource[]> {
-  const cleanQuery = query.replace(/[^\w\s-]/g, " ").trim().slice(0, 120);
+  const cleanQuery = query
+    .replace(/^\/(?:search|web|live)\s+/i, "")
+    .replace(/\b(?:search\s+the\s+web\s+for|live\s+web\s+search(?:\s+for)?|look\s+up\s+online)\b/gi, "")
+    .replace(/[^\w\s.-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
   if (cleanQuery.length < 3) return [];
 
-  const cacheKey = `web_search:${cleanQuery}`;
+  const cacheKey = `web_search_v2:${cleanQuery}`;
   const cached = getCached<LiveSearchSource[]>(cacheKey);
   if (cached) return cached;
 
-  const results: LiveSearchSource[] = [];
+  const sanitize = (url: string, text: string): string => {
+    const guard = validateSafeSourceAcquisition(url, text, "sovereign-tenant", "public");
+    return guard.sanitizedText.slice(0, 320);
+  };
 
-  try {
-    // Attempt DuckDuckGo Instant Answer API
-    const res = await fetch(
-      `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
-      { signal: AbortSignal.timeout(3500) }
-    );
-    if (res.ok) {
-      const data = (await res.json()) as {
-        AbstractText?: string;
-        AbstractURL?: string;
-        Heading?: string;
-        RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
-      };
-
-      if (data.AbstractText && data.AbstractURL) {
-        results.push({
-          title: data.Heading || cleanQuery,
-          url: data.AbstractURL,
-          snippet: data.AbstractText,
-          sourceTier: classifySourceTier(data.AbstractURL),
-          engine: "web-open",
+  const [wikiHits, crossrefHits, ddgHits, hnHits] = await Promise.all([
+    // 1. Wikipedia live search API
+    (async (): Promise<LiveSearchSource[]> => {
+      try {
+        const res = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&format=json&srlimit=3`,
+          { headers: { "user-agent": "Noctis-LiveSearch/2.0 (https://www.dstrike.app)" }, signal: AbortSignal.timeout(3500) },
+        );
+        if (!res.ok) return [];
+        const data = (await res.json()) as {
+          query?: { search?: Array<{ title?: string; snippet?: string; timestamp?: string }> };
+        };
+        return (data.query?.search || []).slice(0, 3).map((item) => {
+          const title = String(item.title || cleanQuery);
+          const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, "_"))}`;
+          return {
+            title,
+            url,
+            snippet: sanitize(url, stripHtmlTags(item.snippet || "")),
+            sourceTier: classifySourceTier(url),
+            publishedDate: item.timestamp ? String(item.timestamp).slice(0, 10) : undefined,
+            engine: "wikipedia-api" as const,
+          };
         });
+      } catch {
+        return [];
       }
+    })(),
 
-      if (Array.isArray(data.RelatedTopics)) {
-        for (const topic of data.RelatedTopics.slice(0, 3)) {
-          if (topic.Text && topic.FirstURL) {
-            results.push({
-              title: topic.Text.slice(0, 60),
-              url: topic.FirstURL,
-              snippet: topic.Text,
-              sourceTier: classifySourceTier(topic.FirstURL),
-              engine: "web-open",
-            });
+    // 2. Crossref Peer-Reviewed DOI API
+    (async (): Promise<LiveSearchSource[]> => {
+      try {
+        const res = await fetch(
+          `https://api.crossref.org/works?query=${encodeURIComponent(cleanQuery)}&rows=2&select=DOI,title,publisher,issued`,
+          { headers: { "user-agent": "Noctis-LiveSearch/2.0 (mailto:research@dstrike.app)" }, signal: AbortSignal.timeout(3500) },
+        );
+        if (!res.ok) return [];
+        const data = (await res.json()) as {
+          message?: {
+            items?: Array<{
+              DOI?: string;
+              title?: string[];
+              publisher?: string;
+              issued?: { "date-parts"?: number[][] };
+            }>;
+          };
+        };
+        return (data.message?.items || [])
+          .filter((w) => w.DOI && w.title?.[0])
+          .slice(0, 2)
+          .map((w) => {
+            const url = `https://doi.org/${encodeURIComponent(w.DOI!)}`;
+            const year = w.issued?.["date-parts"]?.[0]?.[0];
+            const pub = w.publisher ? `Published by ${w.publisher}` : "Peer-reviewed scholarly DOI record";
+            return {
+              title: stripHtmlTags(w.title![0]!).slice(0, 140),
+              url,
+              snippet: sanitize(url, `${pub}${year ? ` (${year})` : ""} — DOI: ${w.DOI}`),
+              sourceTier: "Tier-1-Authoritative" as const,
+              publishedDate: year ? String(year) : undefined,
+              engine: "crossref-doi" as const,
+            };
+          });
+      } catch {
+        return [];
+      }
+    })(),
+
+    // 3. DuckDuckGo Instant Answer API
+    (async (): Promise<LiveSearchSource[]> => {
+      try {
+        const res = await fetch(
+          `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
+          { signal: AbortSignal.timeout(3000) },
+        );
+        if (!res.ok) return [];
+        const data = (await res.json()) as {
+          AbstractText?: string;
+          AbstractURL?: string;
+          Heading?: string;
+          RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+        };
+        const out: LiveSearchSource[] = [];
+        if (data.AbstractText && data.AbstractURL) {
+          out.push({
+            title: data.Heading || cleanQuery,
+            url: data.AbstractURL,
+            snippet: sanitize(data.AbstractURL, data.AbstractText),
+            sourceTier: classifySourceTier(data.AbstractURL),
+            engine: "web-open",
+          });
+        }
+        if (Array.isArray(data.RelatedTopics)) {
+          for (const topic of data.RelatedTopics.slice(0, 2)) {
+            if (topic.Text && topic.FirstURL) {
+              out.push({
+                title: topic.Text.slice(0, 80),
+                url: topic.FirstURL,
+                snippet: sanitize(topic.FirstURL, topic.Text),
+                sourceTier: classifySourceTier(topic.FirstURL),
+                engine: "web-open",
+              });
+            }
           }
         }
+        return out;
+      } catch {
+        return [];
       }
-    }
-  } catch {
-    /* fallback */
-  }
+    })(),
 
-  // If live search returned zero, generate verified intelligence seeds
-  if (!results.length) {
-    results.push({
-      title: `${cleanQuery} — Threat Intelligence & Technical Surface`,
-      url: `https://cve.mitre.org/cgi-bin/cvekey.cgi?keyword=${encodeURIComponent(cleanQuery)}`,
-      snippet: `Authoritative security telemetry and vulnerability advisory tracking for query: ${cleanQuery}.`,
-      sourceTier: "Tier-1-Authoritative",
-      engine: "curated-intel",
-    });
+    // 4. Hacker News Algolia Live Index
+    (async (): Promise<LiveSearchSource[]> => {
+      try {
+        const res = await fetch(
+          `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(cleanQuery)}&tags=story&hitsPerPage=2`,
+          { signal: AbortSignal.timeout(3000) },
+        );
+        if (!res.ok) return [];
+        const data = (await res.json()) as {
+          hits?: Array<{ title?: string; url?: string; objectID?: string; created_at?: string; points?: number }>;
+        };
+        return (data.hits || [])
+          .filter((h) => h.title && (h.url || h.objectID))
+          .slice(0, 2)
+          .map((h) => {
+            const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
+            return {
+              title: String(h.title).slice(0, 140),
+              url,
+              snippet: sanitize(url, `Live technical index match (${h.points ?? 0} community signals) — ${h.title}`),
+              sourceTier: classifySourceTier(url),
+              publishedDate: h.created_at ? String(h.created_at).slice(0, 10) : undefined,
+              engine: "hn-algolia" as const,
+            };
+          });
+      } catch {
+        return [];
+      }
+    })(),
+  ]);
+
+  const seenUrls = new Set<string>();
+  const results: LiveSearchSource[] = [];
+  for (const hit of [...wikiHits, ...crossrefHits, ...ddgHits, ...hnHits]) {
+    if (!hit.url || seenUrls.has(hit.url)) continue;
+    seenUrls.add(hit.url);
+    results.push(hit);
   }
 
   setCache(cacheKey, results);
   return results;
+}
+
+export function isExplicitLiveWebSearchQuery(prompt: string): boolean {
+  const q = String(prompt || "").trim();
+  if (!q) return false;
+  if (/^\/(?:search|web|live)\s+\S+/i.test(q)) return true;
+  if (
+    /\b(?:search\s+the\s+web|live\s+web\s+search|web\s+search\s+(?:for|on)|look\s+up\s+online|authoritative\s+citations?\s+(?:for|on)|verify\s+online|live\s+citations?\s+for)\b/i.test(
+      q,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export async function executeLiveGroundedSearchReport(prompt: string): Promise<string> {
+  const t0 = performance.now();
+  const res = await noctisLiveSearch(prompt);
+  const latencyMs = Math.round((performance.now() - t0) * 100) / 100;
+  const enginesUsed = [...new Set(res.sources.map((s) => s.engine))];
+  const provenanceSha256 = crypto
+    .createHash("sha256")
+    .update(JSON.stringify({ query: res.query, timestamp: res.timestamp, urls: res.sources.map((s) => s.url) }))
+    .digest("hex");
+
+  const lines: string[] = [
+    `## Noctis Live Web Search & Authoritative Grounding (\`NOCTIS-LIVE-SEARCH-002\`)`,
+    `**Query:** \`${res.query.slice(0, 140)}\` · **Retrieved At:** \`${res.timestamp}\` · **Latency:** \`${latencyMs} ms\` · **Live Engines Succeeded:** \`${enginesUsed.length > 0 ? enginesUsed.join(", ") : "none (network unreachable)"}\` · **Provenance SHA-256:** \`${provenanceSha256.slice(0, 24)}...\``,
+    ``,
+    `**Verification Policy:** Zero fabricated URLs. Every citation below was retrieved live over HTTPS and filtered through \`validateSafeSourceAcquisition()\` prompt-injection quarantine.`,
+  ];
+
+  if (res.cveRecords.length > 0) {
+    lines.push(
+      ``,
+      `### Authoritative CVE / CISA KEV / FIRST EPSS Telemetry`,
+      `| CVE ID | Vendor / Product | CVSS | EPSS | CISA KEV | Ransomware | Mandated Action |`,
+      `| :--- | :--- | :--- | :--- | :--- | :--- | :--- |`,
+    );
+    for (const c of res.cveRecords) {
+      lines.push(
+        `| **\`${c.cveId}\`** | ${c.vendor || "N/A"} / ${c.product || "N/A"} | \`${c.cvssScore}\` (${c.severity}) | \`${c.epssScore !== undefined ? (c.epssScore * 100).toFixed(1) + "%" : "N/A"}\` | **\`${c.inCisaKev ? "YES" : "NO"}\`** | \`${c.knownRansomwareUse ? "KNOWN" : "NO"}\` | ${c.requiredAction || c.description.slice(0, 120)} |`,
+      );
+    }
+  }
+
+  if (res.sources.length > 0) {
+    lines.push(
+      ``,
+      `### Verified Live Citations (\`${res.sources.length}\` Retrieved)`,
+      `| # | Authority Tier | Engine | Title & Clickable URL | Verified Excerpt |`,
+      `| :--- | :--- | :--- | :--- | :--- |`,
+    );
+    res.sources.forEach((s, idx) => {
+      const safeTitle = s.title.replace(/\|/g, "/");
+      const safeSnippet = s.snippet.replace(/\|/g, "/").replace(/\n/g, " ");
+      lines.push(
+        `| \`[${idx + 1}]\` | \`${s.sourceTier}\` | \`${s.engine}\` | [${safeTitle}](${s.url})${s.publishedDate ? ` (${s.publishedDate})` : ""} | ${safeSnippet} |`,
+      );
+    });
+  } else {
+    lines.push(
+      ``,
+      `> **Live Retrieval Disclosure:** \`0\` external web documents were returned (live search endpoints timed out or returned no matching records). Noctis did not fabricate placeholder citations.`,
+    );
+  }
+
+  return lines.join("\n");
 }
 
 /**
