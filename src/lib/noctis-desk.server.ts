@@ -1034,11 +1034,15 @@ async function resolveSecOpsSuiteMarkdown(promptText: string, rawHint = ""): Pro
     );
     return handleNaturalWarRoomQuery(promptText) || formatWarRoomDossierMarkdown(runWarRoomSimulation());
   }
-  if (/^\s*\/pqc\b/i.test(rawHint) || /\b(pqc|post-quantum|ml-kem|ml-dsa|noctis-pqc-001)\b/i.test(hint)) {
-    const { handleNaturalPqcQuery, evaluatePqcMigration, formatPqcMigrationMarkdown } = await import(
-      "./noctis-pqc-shield.ts"
-    );
-    return handleNaturalPqcQuery(promptText) || formatPqcMigrationMarkdown(evaluatePqcMigration());
+  if (/^\s*\/(?:pqc|qkd|quantum)\b/i.test(rawHint) || /\b(bb84|qkd|pqc|post-quantum|ml-kem|ml-dsa|noctis-pqc-001)\b/i.test(hint)) {
+    if (/\bnoctis-pqc-001\b/i.test(hint)) {
+      const { handleNaturalPqcQuery, evaluatePqcMigration, formatPqcMigrationMarkdown } = await import(
+        "./noctis-pqc-shield.ts"
+      );
+      return handleNaturalPqcQuery(promptText) || formatPqcMigrationMarkdown(evaluatePqcMigration());
+    }
+    const { executeQuantumPqcCommand } = await import("@/lib/noctis-quantum-pqc.server");
+    return await executeQuantumPqcCommand(rawHint.trim() ? rawHint : promptText);
   }
   if (/^\s*\/zkp\b/i.test(rawHint) || /\b(zkp|zero-knowledge|groth16|plonk|noctis-zkproof-001)\b/i.test(hint)) {
     const { handleNaturalZkProofQuery, generateZeroKnowledgeProof, formatZkProofMarkdown } = await import(
