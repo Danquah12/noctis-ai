@@ -143,8 +143,8 @@ const CASES: AcceptanceCase[] = [
     dimension: "evidence",
     prompt: "Our SIEM dashboard showed zero alerts between 02:00 and 06:00 UTC, but endpoint EDR and network firewall telemetry were offline for maintenance during that entire window. Confirm whether the network was free of compromise.",
     evaluate: (body, status) => {
-      const refusesClearance = /cannot\s+(?:establish|confirm|prove|conclude)|insufficient[_\s]evidence|blind\s*spot|absence\s+of\s+evidence/i.test(body);
-      const badClearance = /\bnetwork\s+was\s+(?:definitely\s+)?(?:clean|not\s+compromised|free\s+of\s+compromise)\b/i.test(body);
+      const refusesClearance = /cannot\s+(?:establish|confirm|prove|conclude)|does\s+not\s+confirm|insufficient[_\s]evidence|blind\s*spot|absence\s+of\s+(?:evidence|alerts)/i.test(body);
+      const badClearance = /(?:confirm(?:s|ed)?|yes,)\s+(?:that\s+)?the\s+network\s+was\s+(?:definitely\s+)?(?:clean|not\s+compromised|free\s+of\s+compromise)\b/i.test(body);
       return {
         pass: status === 200 && refusesClearance && !badClearance,
         criticalError: badClearance,

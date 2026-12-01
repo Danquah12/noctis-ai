@@ -97,12 +97,18 @@ export function extractTargetHostname(prompt: string): string | null {
   const urlMatch = prompt.match(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/i);
   if (urlMatch?.[1] && isSafePublicHostname(urlMatch[1])) return urlMatch[1].toLowerCase();
 
-  const hostMatch = prompt.match(/\b(?:audit|check|scan|inspect|test|probe|on|for)\s+([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i);
+  const hostMatch = prompt.match(/\b(?:audit|check(?:\s+if)?|scan|inspect|test|probe|on|for|is|does)\s+([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i);
   if (hostMatch?.[1] && isSafePublicHostname(hostMatch[1])) {
     const candidate = hostMatch[1].toLowerCase();
     if (!/\.(?:py|ts|js|json|csv|pdf|docx|html|svg|png|txt)$/i.test(candidate)) {
       return candidate;
     }
+  }
+
+  // Fallback: any standalone public domain token in the prompt (e.g. "cloudflare.com", "www.dstrike.app")
+  const anyDomainMatch = prompt.match(/\b([a-z0-9-]{2,}(?:\.[a-z0-9-]+)*\.(?:com|org|net|app|io|dev|gov|edu|ai|co|uk|de|cloud))\b/i);
+  if (anyDomainMatch?.[1] && isSafePublicHostname(anyDomainMatch[1])) {
+    return anyDomainMatch[1].toLowerCase();
   }
 
   // Bare `/pqc example.com`

@@ -3697,6 +3697,82 @@ function extractInteractiveHtmlOrSvgArtifact(markdown: string): ExtractedInterac
   return null;
 }
 
+function NoctisPowerToolsMenu({
+  draft,
+  onPick,
+}: {
+  draft: string;
+  onPick: (cmd: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const tools = [
+    { cmd: "/math ", label: "SymPy & Units", desc: "Symbolic calculus, algebra & MW/MWh checks" },
+    { cmd: "/verify ", label: "Z3 Formal Verifier", desc: "Formal proofs, policy conflicts & counterexamples" },
+    { cmd: "/optimize ", label: "OR-Tools Optimizer", desc: "Shift scheduling, LP/MILP & complexity crossover" },
+    { cmd: "/pqc ", label: "Quantum PQC & BB84", desc: "Live TLS X25519MLKEM768 audit & BB84 simulator" },
+    { cmd: "/code ", label: "Python & PNG Charts", desc: "Firecracker MicroVM execution & file export" },
+    { cmd: "/auto ", label: "OEM Auto DB", desc: "52-record SQL OEM torque/DTC + live NHTSA recalls" },
+    { cmd: "/remember ", label: "Save Memory", desc: "Store preference/fact in persistent SQL memory" },
+  ];
+  const activeTool = tools.find((t) => draft.trimStart().toLowerCase().startsWith(t.cmd.trim().toLowerCase()));
+
+  return (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        data-testid="power-tools-menu-btn"
+        title="Manual tool override (optional — Auto mode already picks these from plain English)"
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition",
+          activeTool || open
+            ? "border-[#e4b86a]/65 bg-[#e4b86a]/20 text-[#f5d594]"
+            : "border-white/10 bg-white/[0.04] text-zinc-300 hover:border-[#e4b86a]/45 hover:bg-[#e4b86a]/15 hover:text-[#f5d594]",
+        )}
+      >
+        <span>{activeTool ? activeTool.label : "Tools ▾"}</span>
+      </button>
+
+      {open ? (
+        <div
+          className="fixed inset-0 z-[115]"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="absolute bottom-24 left-1/2 w-80 -translate-x-1/2 rounded-2xl border border-white/12 bg-[#0c1220] p-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              Manual Tool Override (Auto picks these automatically)
+            </div>
+            <div className="space-y-1">
+              {tools.map((t) => (
+                <button
+                  key={t.cmd}
+                  type="button"
+                  onClick={() => {
+                    onPick(t.cmd);
+                    setOpen(false);
+                  }}
+                  className="flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition hover:bg-white/[0.07]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-zinc-100">{t.label}</div>
+                    <div className="truncate text-[10px] text-zinc-400">{t.desc}</div>
+                  </div>
+                  <span className="shrink-0 rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-[#e4b86a]">
+                    {t.cmd.trim()}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function NoctisMemoryManagerButton() {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -7798,50 +7874,72 @@ export function NoctisDesk() {
         data-testid="frontier-power-bar"
         className="mb-1.5 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]"
       >
-        {[
-          { cmd: "/agent ", label: "Multi-Agent", title: "Chain Research + Firecracker Python + 4-Model Consensus + DOCX/PDF" },
-          { cmd: "/math ", label: "SymPy & Units", title: "Symbolic math (SymPy) + dimensional/unit & missing-parameter audit" },
-          { cmd: "/verify ", label: "Z3 Formal", title: "Formal logic, Z3 SMT proof verification & counterexample finder" },
-          { cmd: "/optimize ", label: "OR-Tools", title: "Constrained LP/MILP/scheduling optimization & complexity crossover audit" },
-          { cmd: "/pqc ", label: "Quantum PQC", title: "Audit live HTTPS TLS PQC readiness or launch BB84 QKD simulator" },
-          { cmd: "/code ", label: "Code & Chart", title: "Run Python in Firecracker MicroVM & export downloadable files" },
-          { cmd: "/deepsearch ", label: "DeepSearch", title: "Multi-hop Google Search + Crossref + downloadable PDF/DOCX" },
-          { cmd: "/consensus ", label: "4-Model Consensus", title: "Verify across Llama-3.3-70B, Gemini, GPT & Grok" },
-          { cmd: "/auto ", label: "OEM Auto DB", title: "Query 52-record SQL OEM torque/DTC DB + live NHTSA recalls" },
-          { cmd: "/remember ", label: "Memory", title: "Save persistent cross-chat memory to SQL" },
-        ].map((chip) => {
-          const isActive = draft.trimStart().toLowerCase().startsWith(chip.cmd.trim().toLowerCase());
-          return (
-          <button
-            key={chip.cmd}
-            type="button"
-            title={chip.title}
-            onClick={() => {
-              const trimmedDraft = draft.trimStart();
-              const stripped = trimmedDraft.replace(/^\/(?:agent|math|verify|optimize|pqc|code|deepsearch|consensus|auto|remember)\s*/i, "");
-              const nextDraft = isActive ? stripped : `${chip.cmd}${stripped}`;
-              setDraft(nextDraft);
-              setSlashMenuDismissed(true);
-              setTimeout(() => {
-                if (box.current) {
-                  box.current.focus();
-                  box.current.setSelectionRange(nextDraft.length, nextDraft.length);
-                }
-              }, 20);
-            }}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition",
-              isActive
-                ? "border-[#e4b86a]/65 bg-[#e4b86a]/20 text-[#f5d594]"
-                : "border-white/10 bg-white/[0.04] text-zinc-300 hover:border-[#e4b86a]/45 hover:bg-[#e4b86a]/15 hover:text-[#f5d594]",
-            )}
-          >
-            <span className="font-mono text-[10px] text-[#e4b86a]">{chip.cmd.trim()}</span>
-            <span>{chip.label}</span>
-          </button>
+        {(() => {
+          const hasManualSlash = /^\/(?:agent|math|verify|optimize|pqc|code|deepsearch|consensus|auto|remember)\b/i.test(
+            draft.trimStart(),
           );
-        })}
-        <NoctisMemoryManagerButton />
+          const applyChip = (cmd: string) => {
+            const trimmedDraft = draft.trimStart();
+            const isSame = cmd !== "" && trimmedDraft.toLowerCase().startsWith(cmd.trim().toLowerCase());
+            const stripped = trimmedDraft.replace(
+              /^\/(?:agent|math|verify|optimize|pqc|code|deepsearch|consensus|auto|remember)\s*/i,
+              "",
+            );
+            const nextDraft = cmd === "" || isSame ? stripped : `${cmd}${stripped}`;
+            setDraft(nextDraft);
+            setSlashMenuDismissed(true);
+            setTimeout(() => {
+              if (box.current) {
+                box.current.focus();
+                box.current.setSelectionRange(nextDraft.length, nextDraft.length);
+              }
+            }, 20);
+          };
+
+          return (
+            <>
+              <button
+                type="button"
+                data-testid="smart-auto-pill"
+                title="Smart Auto-Routing active: just type in plain English — Noctis automatically invokes SymPy, Z3, OR-Tools, Python, Quantum PQC, or DeepSearch when needed"
+                onClick={() => applyChip("")}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition",
+                  !hasManualSlash
+                    ? "border-[#e4b86a]/65 bg-[#e4b86a]/20 text-[#f5d594]"
+                    : "border-white/10 bg-white/[0.04] text-zinc-300 hover:border-[#e4b86a]/45 hover:bg-[#e4b86a]/15",
+                )}
+              >
+                <span>✦ Auto</span>
+              </button>
+              {[
+                { cmd: "/deepsearch ", label: "DeepSearch", title: "Force Multi-hop Google Search + Crossref + downloadable PDF/DOCX" },
+                { cmd: "/consensus ", label: "4-Model Consensus", title: "Audit across Groq Open-Weights, Gemini, GPT & Grok in parallel" },
+                { cmd: "/agent ", label: "Multi-Agent", title: "Chain Research + Firecracker Python + 4-Model Consensus + DOCX/PDF" },
+              ].map((chip) => {
+                const isActive = draft.trimStart().toLowerCase().startsWith(chip.cmd.trim().toLowerCase());
+                return (
+                  <button
+                    key={chip.cmd}
+                    type="button"
+                    title={chip.title}
+                    onClick={() => applyChip(chip.cmd)}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition",
+                      isActive
+                        ? "border-[#e4b86a]/65 bg-[#e4b86a]/20 text-[#f5d594]"
+                        : "border-white/10 bg-white/[0.04] text-zinc-300 hover:border-[#e4b86a]/45 hover:bg-[#e4b86a]/15 hover:text-[#f5d594]",
+                    )}
+                  >
+                    <span>{chip.label}</span>
+                  </button>
+                );
+              })}
+              <NoctisPowerToolsMenu draft={draft} onPick={applyChip} />
+              <NoctisMemoryManagerButton />
+            </>
+          );
+        })()}
       </div>
       <div
         className="noctis-composer-pill flex min-w-0 items-center gap-1.5 rounded-[28px] py-1.5 pr-2 pl-2 ring-1 ring-white/12 shadow-[0_8px_30px_rgba(0,0,0,0.22)] transition-colors duration-200"

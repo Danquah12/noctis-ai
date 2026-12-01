@@ -1697,6 +1697,59 @@ async function executeVibeReply(
     return { text: finishText(guardedOut.text, "general_chat") };
   }
 
+  // Zero-Command Smart Auto-Router: lets users talk in plain English without memorizing /math, /verify, /optimize, /code, /pqc, or /deepsearch
+  if (!intent.override && !isExplicitFrontierSlash) {
+    const { classifySmartAutoTool } = await import("@/lib/noctis-smart-autorouter.server");
+    const smart = classifySmartAutoTool(effectiveLatest);
+    if (smart) {
+      const smartBanner = `> **✦ Smart Auto-Router (\`NOCTIS-SMART-ROUTER-001\`):** Automatically selected **${smart.label}** *(${smart.reason})* — no \`/\` command needed.\n\n`;
+      const threadSlug = effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined;
+
+      if (smart.tool === "pqc") {
+        const { executeQuantumPqcCommand } = await import("@/lib/noctis-quantum-pqc.server");
+        const out = await executeQuantumPqcCommand(effectiveLatest);
+        return {
+          text: finishText(withThink(`${smartBanner}${out}`, `Smart Auto-Router selected ${smart.label}: ${smart.reason}.`), "enterprise"),
+        };
+      }
+      if (smart.tool === "verify") {
+        const { executeFormalVerificationCommand, formatFormalVerificationReport } = await import("@/lib/noctis-formal-verifier.server");
+        const fv = await executeFormalVerificationCommand(effectiveLatest, threadSlug);
+        return {
+          text: finishText(withThink(`${smartBanner}${formatFormalVerificationReport(fv)}`, `Smart Auto-Router selected ${smart.label} (verdict=${fv.verdict}).`), "enterprise"),
+        };
+      }
+      if (smart.tool === "optimize") {
+        const { executeOptimizerCommand, formatOptimizerReport } = await import("@/lib/noctis-optimizer.server");
+        const opt = await executeOptimizerCommand(effectiveLatest, threadSlug);
+        return {
+          text: finishText(withThink(`${smartBanner}${formatOptimizerReport(opt)}`, `Smart Auto-Router selected ${smart.label}: ${smart.reason}.`), "enterprise"),
+        };
+      }
+      if (smart.tool === "math") {
+        const { executeSymbolicMathCommand, formatSymbolicMathReport } = await import("@/lib/noctis-symbolic-math.server");
+        const m = await executeSymbolicMathCommand(effectiveLatest, threadSlug);
+        return {
+          text: finishText(withThink(`${smartBanner}${formatSymbolicMathReport(m)}`, `Smart Auto-Router selected ${smart.label} (sympy=${m.sympySucceeded}).`), "science"),
+        };
+      }
+      if (smart.tool === "code") {
+        const { runAutonomousCodeInterpreterLoop, formatCodeInterpreterReport } = await import("@/lib/noctis-code-interpreter.server");
+        const ci = await runAutonomousCodeInterpreterLoop(rawLastContent || effectiveLatest, { threadKey: threadSlug, maxAttempts: 3 });
+        return {
+          text: finishText(withThink(`${smartBanner}${formatCodeInterpreterReport(ci)}`, `Smart Auto-Router selected ${smart.label} (${ci.runtimeTier}, exit=${ci.finalExitCode}).`), "enterprise"),
+        };
+      }
+      if (smart.tool === "deepsearch") {
+        const { executeMultiHopDeepSearch, formatDeepSearchDossier } = await import("@/lib/noctis-deepsearch.server");
+        const ds = await executeMultiHopDeepSearch(effectiveLatest);
+        return {
+          text: finishText(withThink(`${smartBanner}${formatDeepSearchDossier(ds)}`, `Smart Auto-Router selected ${smart.label} (${ds.sources.length} live sources).`), "deep_research"),
+        };
+      }
+    }
+  }
+
   if (!intent.override && intent.routeId === "cve_cyber" && !bypassStaticCyberTemplate) {
     const cveMatch = effectiveLatest.match(/\b(CVE-\d{4}-\d{4,7})\b/i);
     if (cveMatch) {

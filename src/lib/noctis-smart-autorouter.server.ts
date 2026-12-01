@@ -1,0 +1,174 @@
+/**
+ * ============================================================================
+ * NOCTIS ZERO-COMMAND SMART AUTO-ROUTER (NOCTIS-SMART-ROUTER-001)
+ * ============================================================================
+ * Lets users speak in plain English without memorizing `/math`, `/verify`,
+ * `/optimize`, `/code`, `/pqc`, or `/deepsearch`.
+ *
+ * Strict Safety & Non-Hijack Vetoes run FIRST so interactive HTML/SVG builds,
+ * acute clinical encounters, Evidence Guardrails (telemetry blind spots,
+ * multi-case isolation, source authority), and RMF/CVE queries are NEVER
+ * misrouted.
+ */
+
+import { detectEvidenceGuardSignals } from "./noctis-evidence-guard.server.ts";
+import { extractTargetHostname } from "./noctis-quantum-pqc.server.ts";
+
+export type SmartAutoToolId =
+  | "pqc"
+  | "verify"
+  | "optimize"
+  | "math"
+  | "code"
+  | "deepsearch";
+
+export interface SmartAutoRouteDecision {
+  tool: SmartAutoToolId;
+  label: string;
+  reason: string;
+  confidence: number;
+}
+
+const CLINICAL_VETO_RE =
+  /\b(?:patient|years?-old|\byo\b|\by\/o\b|triage|resuscitation|chest\s+pain|bp\s+\d{2,3}\/\d{2,3}|hr\s+\d{2,3}|spo2|troponin|ecg|ekg|sepsis|stemi|myocardial|diaphoretic|hyperkalemia|hyponatremia|creatinine|egfr|tumor\s+lysis|rasburicase|norepinephrine)\b/i;
+
+const INTERACTIVE_HTML_VETO_RE =
+  /\b(?:build|create|make|design|generate|write)\b[\s\S]{0,60}\b(?:self-contained|interactive|responsive)?[\s\S]{0,30}\b(?:html|html5|svg|web\s*page|webpage|website|landing\s+page|dashboard|kanban|widget|amortization\s+calculator|retirement\s+planning\s+simulator|color\s+palette\s+generator|solar\s+system)\b/i;
+
+const RMF_CVE_VETO_RE =
+  /\b(?:nist\s+sp\s*800-53|800-53|poa&m|poam|fedramp|oscal|ac-2|cve-\d{4}-\d{4,7}|cisa\s+kev|epss|terminated\s+sysadmin|dodi\s*8510|icd\s*503)\b/i;
+
+const AUTOMOTIVE_VETO_RE =
+  /\b(?:cylinder\s+head\s+bolt\s+torque|firing\s+order|nhtsa\s+recalls?|obd-?ii|\b[pbu][0-3][0-9a-f]{3}\b|p0aa6|p0300|ltft|stft|ecoboost|tesla\s+model\s+[s3xy]|orange\s+(?:battery\s+)?cable)\b/i;
+
+const PHYSICS_EXPLICIT_VETO_RE =
+  /\b(?:butler-volmer|lithium\s+plating|dendrite|tokamak|kruskal-shafranov|troyon|fay-riddell|hypersonic|joukowsky|water\s+hammer|clohessy)\b/i;
+
+export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision | null {
+  const q = String(rawPrompt || "").trim();
+  if (!q || q.length < 8) return null;
+
+  // Explicit slash commands are handled directly by their dedicated routers
+  if (q.startsWith("/")) return null;
+
+  // Strict non-hijack safety vetoes
+  if (CLINICAL_VETO_RE.test(q)) return null;
+  if (RMF_CVE_VETO_RE.test(q)) return null;
+  if (AUTOMOTIVE_VETO_RE.test(q)) return null;
+  if (PHYSICS_EXPLICIT_VETO_RE.test(q)) return null;
+
+  // Never override epistemic Evidence Guardrails (telemetry blind-spot, multi-case, source authority, reproducibility, visual uncertainty)
+  if (detectEvidenceGuardSignals(q).length > 0) return null;
+
+  // Interactive HTML/SVG app requests stay on the HTML Live Preview path (unless explicitly requesting BB84 QKD)
+  const isBb84Request = /\b(?:bb84|qkd\s+(?:simulat\w*|eavesdropper|channel)|qber\s+abort|shor[- ]preskill)\b/i.test(q);
+  if (INTERACTIVE_HTML_VETO_RE.test(q) && !isBb84Request) return null;
+
+  // 1. Quantum PQC / Live HTTPS TLS Audit / BB84 QKD Simulator
+  if (isBb84Request) {
+    return {
+      tool: "pqc",
+      label: "Quantum PQC & BB84",
+      reason: "Detected BB84 QKD / quantum channel simulation intent in plain English",
+      confidence: 96,
+    };
+  }
+  const targetHost = extractTargetHostname(q);
+  if (
+    targetHost &&
+    /\b(?:quantum|post[- ]quantum|pqc|ml-kem|x25519mlkem768|cnsa|tls\s+(?:encryption|audit|readiness|handshake|security|1\.3)|ssl\s+audit|quantum[- ]safe|quantum[- ]ready)\b/i.test(
+      q,
+    )
+  ) {
+    return {
+      tool: "pqc",
+      label: "Live PQC TLS Auditor",
+      reason: `Detected live TLS / Post-Quantum readiness check for ${targetHost}`,
+      confidence: 95,
+    };
+  }
+
+  // 2. Formal Logic, Proof Verification & Counterexample Search (Z3)
+  if (
+    /\b(?:prove\s+or\s+disprove|find\s+a\s+counterexample|is\s+it\s+(?:mathematically\s+)?true\s+that\s+for\s+all|for\s+all\s+(?:integers?|reals?|natural\s+numbers?|primes?)\s+[a-z]\b[\s\S]{0,60}\b(?:prime|divisible|>=|<=|>|<|irrational|always)|check\s+(?:whether|if)\s+(?:these\s+)?(?:rules?|policies|constraints?|requirements?|firewall\s+rules?|access[- ]control)\s+(?:contradict|conflict|are\s+satisfiable|are\s+consistent))\b/i.test(
+      q,
+    )
+  ) {
+    return {
+      tool: "verify",
+      label: "Z3 Formal Verifier",
+      reason: "Detected mathematical proof, counterexample, or policy-contradiction check",
+      confidence: 94,
+    };
+  }
+
+  // 3. Constrained Optimization, Scheduling & Complexity Crossover
+  const hasSchedulingOpt =
+    /\b(?:schedule\s+\d+\s+(?:engineers?|nurses?|staff|workers?|employees?|drivers?|machines?|jobs?)|assign\s+\d+\s+(?:workers?|nurses?|engineers?|trucks?|vehicles?)|minimize\s+(?:total\s+)?(?:cost|overtime|distance|time|latency)\s+(?:subject\s+to|where)|maximize\s+(?:total\s+)?(?:profit|throughput|output|revenue)\s+(?:subject\s+to|where)|linear\s+program(?:ming)?|integer\s+program(?:ming)?|knapsack\s+problem|vehicle\s+routing)\b/i.test(
+      q,
+    );
+  const hasComplexityComparison =
+    /2\s*\^\s*\{?\(?0?\.\d+\s*\*?\s*n\)?\}?/i.test(q) &&
+    /2\s*\^\s*\{?\d{2,4}\}?\s*\*?\s*n\s*\^\s*\{?\d+\}?/i.test(q);
+  if (hasSchedulingOpt || hasComplexityComparison) {
+    return {
+      tool: "optimize",
+      label: "Constrained Optimizer",
+      reason: hasComplexityComparison
+        ? "Detected concrete vs. asymptotic complexity crossover analysis"
+        : "Detected constrained scheduling / LP / MILP optimization problem",
+      confidence: 94,
+    };
+  }
+
+  // 4. Symbolic Mathematics (SymPy) & Engineering Dimensional / Power-Energy Sizing
+  const hasSymbolicMath =
+    /\b(?:integrate|differentiate|compute\s+the\s+(?:derivative|integral|limit|eigenvalues?|determinant|inverse\s+matrix)|find\s+the\s+(?:derivative|integral|limit|roots?|eigenvalues?)\s+of|solve\s+(?:the\s+)?(?:ode|differential\s+equation|system\s+of\s+equations)|solve\s+[\d\w\s+\-*/^()=]{4,50}\s+(?:for\s+[a-z]\b|symbolically)|simplify\s+the\s+expression|taylor\s+series\s+of)\b/i.test(
+      q,
+    );
+  const hasPowerSizing =
+    /\b(?:size\s+(?:a|the)\s+(?:battery|bess|storage|microgrid|solar)|battery\s+(?:storage\s+)?(?:system|bank)\s+(?:for\s+)?(?:a\s+)?\d+(?:\.\d+)?\s*(?:mw|kw)|load\s+operating\s+for\s+\d+\s*(?:hours?|hrs?))\b/i.test(
+      q,
+    );
+  if (hasSymbolicMath || hasPowerSizing) {
+    return {
+      tool: "math",
+      label: "SymPy & Dimensional Audit",
+      reason: hasPowerSizing
+        ? "Detected engineering power vs. energy sizing & dimensional check"
+        : "Detected symbolic calculus / algebra / linear algebra problem",
+      confidence: 92,
+    };
+  }
+
+  // 5. Executable Python Simulation, Data Analysis & PNG Charting (Firecracker MicroVM)
+  if (
+    /\b(?:monte\s+carlo\s+(?:simulation|portfolio)|save\s+(?:a|an|the)?\s*png\s+(?:chart|plot|histogram|graph)|plot\s+(?:a|an|the)?\s*(?:png|histogram|chart|curve)\s+(?:in\s+python|using\s+python)|run\s+(?:a|this)\s+python\s+(?:script|simulation)|export\s+(?:a|an)\s+(?:csv|xlsx|excel|png)\s+(?:from\s+python|chart)|solve\s+the\s+damped\s+harmonic\s+oscillator\s+ode\s+numerically\s+in\s+python)\b/i.test(
+      q,
+    )
+  ) {
+    return {
+      tool: "code",
+      label: "Firecracker Python Sandbox",
+      reason: "Detected executable Python simulation / chart generation request",
+      confidence: 93,
+    };
+  }
+
+  // 6. Multi-Hop DeepSearch for Current-Year (2025-2027) Breakthroughs, Deployments, or Research Comparisons
+  const hasCurrentYearResearch =
+    /\b(?:2025|2026|2027|latest|recent)\b/i.test(q) &&
+    /\b(?:breakthroughs?|deployments?|adoption|roadmap|benchmarks?|clinical\s+trial\s+outcomes?|compare\s+[\w\s-]{3,40}\b(?:breakthroughs?|advances?|trends?|economics|deployments?)|research\s+(?:the\s+)?latest|regulatory\s+approvals?)\b/i.test(
+      q,
+    );
+  if (hasCurrentYearResearch) {
+    return {
+      tool: "deepsearch",
+      label: "Multi-Hop DeepSearch",
+      reason: "Detected current-year live research & comparative briefing request",
+      confidence: 90,
+    };
+  }
+
+  return null;
+}
