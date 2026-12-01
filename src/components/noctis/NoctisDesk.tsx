@@ -4432,7 +4432,11 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
           </div>
           <span className="text-[11px] text-zinc-400">
             {activeResponseTab === "full"
-              ? "Complete verified output"
+              ? /\bVerification State:\*?\*?\s*`?(?:FAILED|UNVERIFIED)`?/i.test(lesson)
+                ? "Unverified / fallback execution notice"
+                : /\bVerification State:\*?\*?\s*`?INDEPENDENTLY_CHECKED_FALLBACK`?/i.test(lesson)
+                  ? "Independently checked fallback output"
+                  : "Complete verified output"
               : activeResponseTab === "summary"
                 ? "Executive summary & key verdicts"
                 : "Plain-English guide & 1-click user replies"}

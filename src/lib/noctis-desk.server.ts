@@ -1730,7 +1730,7 @@ async function executeVibeReply(
         const { executeSymbolicMathCommand, formatSymbolicMathReport } = await import("@/lib/noctis-symbolic-math.server");
         const m = await executeSymbolicMathCommand(effectiveLatest, threadSlug);
         return {
-          text: finishText(withThink(`${smartBanner}${formatSymbolicMathReport(m)}`, `Smart Auto-Router selected ${smart.label} (sympy=${m.sympySucceeded}).`), "science"),
+          text: finishText(withThink(`${smartBanner}${formatSymbolicMathReport(m)}`, `Smart Auto-Router selected ${smart.label} (state=${m.verificationState}, latency=${m.durationMs}ms).`), "science"),
         };
       }
       if (smart.tool === "code") {
@@ -2626,7 +2626,7 @@ async function composeVibeReply(
     return {
       text: wrapDeterministicThink(
         fmtSymMathStream(mathRes),
-        `Executed Noctis Symbolic Math & Dimensional Consistency Engine (NOCTIS-MATH-SYM-001 · sympy=${mathRes.sympySucceeded}).`,
+        `Executed Noctis Mathematical Reasoning & Verification Engine (NOCTIS-MATH-SYM-001 · state=${mathRes.verificationState} · latency=${mathRes.durationMs}ms).`,
       ),
     };
   }

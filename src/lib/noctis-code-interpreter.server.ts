@@ -306,6 +306,66 @@ async function callOpenAiJson(systemPrompt: string, userPrompt: string): Promise
   return res?.content || null;
 }
 
+/**
+ * Sanitizes a common LLM code-generation bug where `NOCTIS_OUT_DIR` (a directory
+ * path) is passed directly to `open(...)` or `Path(...).open(...)`, which raises
+ * `IsADirectoryError: [Errno 21] Is a directory`. Automatically rewrites bare
+ * directory opens to write `result.json` inside `NOCTIS_OUT_DIR`.
+ */
+export function sanitizeNoctisOutDirUsage(rawCode: string): {
+  code: string;
+  patched: boolean;
+  notes: string[];
+} {
+  let code = String(rawCode || "");
+  const notes: string[] = [];
+
+  // 1. open(os.environ['NOCTIS_OUT_DIR'], ...) or open(os.environ.get('NOCTIS_OUT_DIR'...), ...)
+  const bareEnvOpenRe =
+    /\bopen\s*\(\s*os\.environ(?:\[\s*['"]NOCTIS_OUT_DIR['"]\s*\]|\.get\(\s*['"]NOCTIS_OUT_DIR['"](?:\s*,\s*[^)]+)?\s*\))\s*,/g;
+  if (bareEnvOpenRe.test(code)) {
+    code = code.replace(
+      bareEnvOpenRe,
+      "open(os.path.join(os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out'), 'result.json'),",
+    );
+    notes.push("Rewrote bare open(os.environ['NOCTIS_OUT_DIR'], ...) to os.path.join(..., 'result.json') to prevent IsADirectoryError.");
+  }
+
+  // 2. Path(os.environ['NOCTIS_OUT_DIR']).open(...)
+  const barePathOpenRe =
+    /\bPath\s*\(\s*os\.environ(?:\[\s*['"]NOCTIS_OUT_DIR['"]\s*\]|\.get\(\s*['"]NOCTIS_OUT_DIR['"](?:\s*,\s*[^)]+)?\s*\))\s*\)\.open\s*\(/g;
+  if (barePathOpenRe.test(code)) {
+    code = code.replace(
+      barePathOpenRe,
+      "(Path(os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out')) / 'result.json').open(",
+    );
+    notes.push("Rewrote bare Path(os.environ['NOCTIS_OUT_DIR']).open(...) to write 'result.json' inside the directory.");
+  }
+
+  // 3. Variable assigned directly to NOCTIS_OUT_DIR then passed straight to open(var, 'w'|'wb'|'a')
+  const varAssignRe =
+    /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:Path\s*\(\s*)?os\.environ(?:\[\s*['"]NOCTIS_OUT_DIR['"]\s*\]|\.get\(\s*['"]NOCTIS_OUT_DIR['"](?:\s*,\s*[^)]+)?\s*\))\s*\)?/g;
+  let m: RegExpExecArray | null;
+  const dirVars = new Set<string>();
+  while ((m = varAssignRe.exec(code)) !== null) {
+    if (m[1]) dirVars.add(m[1]);
+  }
+  for (const v of dirVars) {
+    const bareVarOpen = new RegExp(`\\bopen\\s*\\(\\s*${v}\\s*,\\s*(['"][wa][^'"]*['"])`, "g");
+    if (bareVarOpen.test(code)) {
+      code = code.replace(bareVarOpen, `open(os.path.join(str(${v}), 'result.json'), $1`);
+      notes.push(`Rewrote bare open(${v}, ...) where ${v} points to NOCTIS_OUT_DIR into os.path.join(str(${v}), 'result.json').`);
+    }
+    const bareVarPathOpen = new RegExp(`\\b${v}\\.open\\s*\\(`, "g");
+    if (bareVarPathOpen.test(code)) {
+      code = code.replace(bareVarPathOpen, `(${v} / 'result.json').open(`);
+      notes.push(`Rewrote bare ${v}.open(...) into (${v} / 'result.json').open(...).`);
+    }
+  }
+
+  return { code, patched: notes.length > 0, notes };
+}
+
 function parseCodeAndPackagesFromLlm(raw: string): { code: string; packages: string[]; repairNote?: string } {
   let packages: string[] = [];
   let repairNote: string | undefined;
@@ -523,15 +583,19 @@ export async function runAutonomousCodeInterpreterLoop(
   const userFence = prompt.match(/```(?:python3?|py)\s*\n([\s\S]+?)```/i);
   let currentCode = userFence?.[1]?.trim() || "";
   let currentPackages: string[] = [];
+  if (currentCode) {
+    const parsedPromptPkgs = parseCodeAndPackagesFromLlm(prompt);
+    currentPackages = parsedPromptPkgs.packages;
+  }
 
   if (!currentCode) {
     const sysPrompt = [
       "You are the Noctis Autonomous Code Interpreter.",
       "Write a clean, self-contained Python 3 script that solves the user's request.",
       "STRICT RULES:",
-      "1. USE PYTHON STANDARD LIBRARY ONLY (`csv`, `json`, `math`, `statistics`, `random`, `os`, `collections`, `datetime`, `struct`, `zlib`) PLUS the pre-installed helper module `import noctis_plot`! NEVER import `matplotlib`, `pandas`, `numpy`, or `scipy` (they are NOT installed in deny-all mode). For ANY requested PNG chart/plot/histogram, call `noctis_plot.save_line_chart(out_path, xs, ys, title=...)`, `noctis_plot.save_bar_chart(out_path, labels, values, title=...)`, or `noctis_plot.save_histogram(out_path, values, bins=24, title=...)` to write a real, valid PNG image into `NOCTIS_OUT_DIR`.",
+      "1. USE PYTHON STANDARD LIBRARY ONLY (`csv`, `json`, `math`, `statistics`, `random`, `os`, `collections`, `datetime`, `struct`, `zlib`) PLUS the pre-installed helper module `import noctis_plot`! NEVER import `matplotlib`, `pandas`, `numpy`, or `scipy` (they are NOT installed in deny-all mode). For ANY requested PNG chart/plot/histogram, call `noctis_plot.save_line_chart(out_path, xs, ys, title=...)`, `noctis_plot.save_bar_chart(out_path, labels, values, title=...)`, or `noctis_plot.save_histogram(out_path, values, bins=24, title=...)` to write a real, valid PNG image into a file inside `NOCTIS_OUT_DIR`.",
       "2. ALWAYS read attached input files from `os.path.join(os.environ.get('NOCTIS_IN_DIR', '/vercel/sandbox/input'), '<exact_filename>')`. NEVER use placeholder paths like 'path_to_your_csv_file.csv'.",
-      "3. Write ALL requested output files (CSV, JSON, PNG, TXT, SVG, HTML) into `os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out')` (call `os.makedirs(out_dir, exist_ok=True)`). When the user asks for a `.png`, ALWAYS write a real `.png` via `noctis_plot` — never substitute `.txt`.",
+      "3. `NOCTIS_OUT_DIR` is a DIRECTORY path, NOT a file path! NEVER call `open(os.environ['NOCTIS_OUT_DIR'], 'w')`. ALWAYS join a filename inside it: `out_dir = os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out'); os.makedirs(out_dir, exist_ok=True); out_file = os.path.join(out_dir, 'result.json')`. When the user asks for a `.png`, ALWAYS write a real `.png` via `noctis_plot` — never substitute `.txt`.",
       "4. Print clear, concise numerical results and verification summaries to stdout (e.g., for Fibonacci(n), compute F(n) where F(0)=0, F(1)=1, ..., F(20)=6765).",
       "5. Output ONLY a single ```python ... ``` block (and optional `PACKAGES: none` line before it).",
     ].join("\n");
@@ -684,6 +748,10 @@ export async function runAutonomousCodeInterpreterLoop(
           );
         }
 
+        const sanitizedStep = sanitizeNoctisOutDirUsage(currentCode);
+        if (sanitizedStep.patched) {
+          currentCode = sanitizedStep.code;
+        }
         const scriptPath = `/vercel/sandbox/workspace/step_${attempt}.py`;
         await sandbox.writeFiles([{ path: scriptPath, content: Buffer.from(currentCode, "utf8") }]);
 
@@ -725,7 +793,7 @@ export async function runAutonomousCodeInterpreterLoop(
               ? `\nMOUNTED INPUT FILES IN os.environ['NOCTIS_IN_DIR']: ${inputFiles.map((f) => f.filename).join(", ")}`
               : "";
           const repairedRaw = await callOpenAiJson(
-            "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback while preserving the true mathematical/logical intent of the program (for example, to compute an average, divide by `len(nums)`, not `1`). Use Python 3 standard library ONLY (no pandas/numpy). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Always read inputs from `os.environ['NOCTIS_IN_DIR']` and write outputs to `os.environ['NOCTIS_OUT_DIR']`.",
+            "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback while preserving the true mathematical/logical intent of the program (for example, to compute an average, divide by `len(nums)`, not `1`). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. CRITICAL: `NOCTIS_OUT_DIR` is a DIRECTORY, NOT a file — NEVER call `open(os.environ['NOCTIS_OUT_DIR'], 'w')`; ALWAYS join a filename like `os.path.join(os.environ['NOCTIS_OUT_DIR'], 'result.json')`.",
             `ORIGINAL TASK:\n${prompt}${filesHint}${extraHint}\n\nFAILING PYTHON SCRIPT (Attempt ${attempt}):\n\`\`\`python\n${currentCode}\n\`\`\`\n\nSTDERR TRACEBACK:\n\`\`\`text\n${stderr || "(non-zero exit with empty stderr)"}\n\`\`\``,
           );
           if (!repairedRaw) break;
@@ -802,6 +870,10 @@ export async function runAutonomousCodeInterpreterLoop(
       }
 
       const tAttempt = performance.now();
+      const sanitizedLocal = sanitizeNoctisOutDirUsage(currentCode);
+      if (sanitizedLocal.patched) {
+        currentCode = sanitizedLocal.code;
+      }
       const scriptFile = path.join(workRoot, `step_${attempt}.py`);
       fs.writeFileSync(scriptFile, currentCode, "utf8");
       const res = spawnSync(pyBin, [scriptFile], {
@@ -834,7 +906,7 @@ export async function runAutonomousCodeInterpreterLoop(
 
       if (attempt < maxAttempts) {
         const repairedRaw = await callOpenAiJson(
-          "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback while preserving the true mathematical/logical intent of the program (e.g., to compute an average, divide by `len(nums)`). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Write output files to `os.environ.get('NOCTIS_OUT_DIR')`.",
+          "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback while preserving the true mathematical/logical intent of the program (e.g., to compute an average, divide by `len(nums)`). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. CRITICAL: `NOCTIS_OUT_DIR` is a DIRECTORY, NOT a file — NEVER call `open(os.environ['NOCTIS_OUT_DIR'], 'w')`; ALWAYS join a filename like `os.path.join(os.environ.get('NOCTIS_OUT_DIR', '.'), 'result.json')`.",
           `ORIGINAL TASK:\n${prompt}\n\nFAILING PYTHON SCRIPT (Attempt ${attempt}):\n\`\`\`python\n${currentCode}\n\`\`\`\n\nSTDERR TRACEBACK:\n\`\`\`text\n${stderr}\n\`\`\``,
         );
         if (!repairedRaw) break;

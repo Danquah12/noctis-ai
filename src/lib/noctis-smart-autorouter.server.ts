@@ -121,11 +121,12 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     };
   }
 
-  // 4. Symbolic Mathematics (SymPy) & Engineering Dimensional / Power-Energy Sizing
+  // 4. Symbolic Mathematics (Deterministic + SymPy) & Engineering Dimensional / Power-Energy Sizing
   const hasSymbolicMath =
-    /\b(?:integrate|differentiate|compute\s+the\s+(?:derivative|integral|limit|eigenvalues?|determinant|inverse\s+matrix)|find\s+the\s+(?:derivative|integral|limit|roots?|eigenvalues?)\s+of|solve\s+(?:the\s+)?(?:ode|differential\s+equation|system\s+of\s+equations)|solve\s+[\d\w\s+\-*/^()=]{4,50}\s+(?:for\s+[a-z]\b|symbolically)|simplify\s+the\s+expression|taylor\s+series\s+of)\b/i.test(
+    /\b(?:integrate|differentiate|(?:compute|evaluate|find|calculate)\s+(?:the\s+)?(?:derivative|integral|limit|lim(?:\b|_)|eigenvalues?|determinant|inverse\s+matrix|sum(?:\b|_)|series\b)|find\s+(?:the\s+)?(?:derivative|integral|limit|roots?|eigenvalues?)\s+of|eigenvalues?\s+of\b|solve\s+(?:the\s+)?(?:ode|differential\s+equation|system\s+of\s+equations)|solve\s+[^\n]{0,30}y''|solve\s+[\d\w\s+\-*/^()=]{4,50}\s+(?:for\s+[a-z]\b|symbolically)|simplify\s+the\s+expression|taylor\s+series\s+of|what\s+is\s+(?:the\s+)?(?:limit\s+as|integral\s+of|derivative\s+of|sum\s+of\s+1\/n))\b/i.test(
       q,
-    );
+    ) ||
+    /(?:\\lim\b|\blim_\{?x|\\int\b|∫|\\sum_?\{?n|\bsum_\{?n|∑|\by''\s*[+-])/.test(q);
   const hasPowerSizing =
     /\b(?:size\s+(?:a|the)\s+(?:battery|bess|storage|microgrid|solar)|battery\s+(?:storage\s+)?(?:system|bank)\s+(?:for\s+)?(?:a\s+)?\d+(?:\.\d+)?\s*(?:mw|kw)|load\s+operating\s+for\s+\d+\s*(?:hours?|hrs?))\b/i.test(
       q,
@@ -133,11 +134,11 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   if (hasSymbolicMath || hasPowerSizing) {
     return {
       tool: "math",
-      label: "SymPy & Dimensional Audit",
+      label: hasPowerSizing ? "SymPy & Dimensional Audit" : "Symbolic & Numeric Math Engine",
       reason: hasPowerSizing
         ? "Detected engineering power vs. energy sizing & dimensional check"
-        : "Detected symbolic calculus / algebra / linear algebra problem",
-      confidence: 92,
+        : "Detected symbolic calculus / ODE / limit / linear algebra / series problem",
+      confidence: 94,
     };
   }
 
