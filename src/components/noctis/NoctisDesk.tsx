@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, useState, lazy, Suspense, type ClipboardEvent, type ComponentType, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { MessageSquare } from "lucide-react";
-import { Activity, AlertCircle, AlertTriangle, Info, ArrowUp, Bot, Boxes, Brain, Calendar, Clock, Cpu, Crosshair, EyeOff, Fingerprint, FileLock, Globe, Key, Layers, Lock, LogOut, MonitorUp, Network, Plug, Share2, Sparkles, Stethoscope, Swords, Target, ShieldAlert, Terminal, WifiOff, Zap, ChevronDown, ChevronLeft, Code2, Copy, CornerDownLeft, FileText, GraduationCap, Image, Library, Mail, Menu, Mic, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightOpen, Pencil, Phone, PhoneOff, Plus, Printer, RotateCcw, Search, Square, SquarePen, Trash2, Users2, Video, Volume2, VolumeX, Wrench, X, TrendingUp, Scale, Atom, Landmark, Building2, Server, Microscope, FileCheck, Shield, CheckCircle2 } from "lucide-react";
+import { Activity, AlertCircle, AlertTriangle, Info, ArrowUp, Bot, Boxes, Brain, Calendar, Clock, Cpu, Crosshair, Download, EyeOff, Fingerprint, FileLock, Globe, Key, Layers, Lock, LogOut, MonitorUp, Network, Plug, Share2, Sparkles, Stethoscope, Swords, Target, ShieldAlert, Terminal, WifiOff, Zap, ChevronDown, ChevronLeft, Code2, Copy, CornerDownLeft, FileText, GraduationCap, Image, Library, Mail, Menu, Mic, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightOpen, Pencil, Phone, PhoneOff, Plus, Printer, RotateCcw, Search, Square, SquarePen, Trash2, Users2, Video, Volume2, VolumeX, Wrench, X, TrendingUp, Scale, Atom, Landmark, Building2, Server, Microscope, FileCheck, Shield, CheckCircle2 } from "lucide-react";
 import { SOVEREIGN_SYSTEMS_PORTFOLIO } from "@/lib/noctis-sovereign-factory";
 import { askNoctis, drawVibe, hearVibe, sayVibe, trainVibe } from "@/lib/noctis-api";
 import {
@@ -3631,6 +3631,93 @@ function ClinicalHandoffView({ data, rawJson }: { data: Record<string, unknown>;
   );
 }
 
+interface ExtractedSandboxArtifact {
+  label: string;
+  url: string;
+  isImage: boolean;
+}
+
+function extractSandboxArtifactLinks(markdown: string): ExtractedSandboxArtifact[] {
+  const out: ExtractedSandboxArtifact[] = [];
+  const seen = new Set<string>();
+  const linkRx = /\[([^\]]+)\]\(((?:https?:\/\/[^\s)]+)?\/api\/noctis\?(?:sandbox_file_id|nuaee_download)=[^\s)]+)\)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = linkRx.exec(markdown)) !== null) {
+    const rawLabel = (m[1] || "artifact").replace(/^Download\s+/i, "").trim();
+    const url = (m[2] || "").trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const isImage = /\.(?:png|jpe?g|svg|webp)$/i.test(rawLabel) || /[?&]format=png\b/i.test(url);
+    out.push({ label: rawLabel, url, isImage });
+  }
+  return out.slice(0, 10);
+}
+
+function NoctisSandboxArtifactGallery({ markdown }: { markdown: string }) {
+  const items = extractSandboxArtifactLinks(markdown);
+  if (items.length === 0) return null;
+  const images = items.filter((i) => i.isImage);
+  return (
+    <div
+      data-testid="sandbox-artifact-gallery"
+      className="space-y-3 rounded-2xl border border-amber-400/25 bg-[#101521] p-3.5 text-zinc-100"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Terminal className="size-4 text-[#e4b86a]" />
+          <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#e4b86a]">
+            Verified Sandbox Deliverables ({items.length})
+          </span>
+        </div>
+        <span className="text-[11px] text-zinc-400">Generated live · Click any file to download</span>
+      </div>
+
+      {images.length > 0 ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {images.map((img) => (
+            <div
+              key={img.url}
+              className="overflow-hidden rounded-xl border border-white/10 bg-[#0a0e17] p-2"
+            >
+              <img
+                src={img.url}
+                alt={img.label}
+                loading="lazy"
+                className="max-h-64 w-full rounded-lg object-contain bg-[#0b1120]"
+              />
+              <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                <span className="truncate text-xs font-medium text-zinc-200">{img.label}</span>
+                <a
+                  href={img.url}
+                  download={img.label}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#e4b86a]/20 px-2.5 py-1 text-[11px] font-semibold text-[#f3d18d] hover:bg-[#e4b86a]/30"
+                >
+                  <Download className="size-3" />
+                  Save PNG
+                </a>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        {items.map((item) => (
+          <a
+            key={item.url}
+            href={item.url}
+            download={item.label}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:border-[#e4b86a]/50 hover:bg-[#e4b86a]/15 hover:text-[#f5d594]"
+          >
+            <Download className="size-3.5 text-[#e4b86a]" />
+            <span>{item.label}</span>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function buildExecutiveSummaryBullets(rawLesson: string): {
   headline: string;
   keyFindings: string[];
@@ -3932,6 +4019,7 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
 
       {activeResponseTab === "full" ? (
         <>
+          <NoctisSandboxArtifactGallery markdown={lesson} />
           {clinicalJson ? <ClinicalHandoffView data={clinicalJson} rawJson={lesson} /> : renderBlocks(lesson, sourcePrompt)}
           {stamp ? (
             <details className="rounded-2xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-zinc-400">
@@ -3963,6 +4051,7 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
             </button>
           </div>
           <p className="text-sm font-medium leading-6 text-zinc-100">{execSummary.headline}</p>
+          <NoctisSandboxArtifactGallery markdown={lesson} />
           {execSummary.keyFindings.length > 0 ? (
             <div className="space-y-1.5">
               <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Core Findings &amp; Sections</p>
