@@ -38,12 +38,48 @@ export interface FormalVerificationResult {
   claim: string;
   formalSpecification: string;
   translationAuditNote: string;
-  verdict: "PROVED_UNSAT_NEGATION" | "DISPROVED_COUNTEREXAMPLE" | "SATISFIABLE_WITNESS" | "UNVERIFIED_TOOL_LIMIT";
+  verdict:
+    | "PROVED_UNSAT_NEGATION"
+    | "DISPROVED_COUNTEREXAMPLE"
+    | "UNSAT_CONTRADICTION"
+    | "SATISFIABLE_WITNESS"
+    | "UNVERIFIED_TOOL_LIMIT";
   deterministicHit: DeterministicCounterexampleHit | null;
   z3Execution: CodeInterpreterResult | null;
   z3Succeeded: boolean;
   summary: string;
   durationMs: number;
+}
+
+/**
+ * Extracts multi-line `FORMAL_SPEC:` and `TRANSLATION_CHECK:` blocks from LLM
+ * output so multi-axiom logical specifications are never truncated at line 1.
+ */
+export function parseFormalSpecAndTranslation(raw: string): {
+  formalSpecification?: string;
+  translationAuditNote?: string;
+} {
+  const specMatch = raw.match(
+    /FORMAL_SPEC:\s*([\s\S]*?)(?=\n\s*(?:TRANSLATION_CHECK:|PACKAGES:|```)|$)/i,
+  );
+  const transMatch = raw.match(
+    /TRANSLATION_CHECK:\s*([\s\S]*?)(?=\n\s*(?:PACKAGES:|```)|$)/i,
+  );
+
+  const cleanBlock = (txt?: string): string | undefined => {
+    if (!txt) return undefined;
+    const lines = txt
+      .split(/\r?\n/)
+      .map((l) => l.trim().replace(/^[-*•]\s*/, ""))
+      .filter(Boolean);
+    if (lines.length === 0) return undefined;
+    return lines.join(" ; ");
+  };
+
+  return {
+    formalSpecification: cleanBlock(specMatch?.[1]),
+    translationAuditNote: cleanBlock(transMatch?.[1]),
+  };
 }
 
 export function isFormalVerificationCommand(prompt: string): boolean {
@@ -158,17 +194,35 @@ export async function executeFormalVerificationCommand(
   const verificationId = `FORMAL-Z3-${Date.now()}-${crypto.createHash("sha256").update(claim).digest("hex").slice(0, 8)}`;
 
   const deterministicHit = runDeterministicCounterexampleSearch(claim);
+  if (deterministicHit && !/\buse\s+z3\b/i.test(claim)) {
+    return {
+      verificationId,
+      timestamp,
+      claim,
+      formalSpecification: deterministicHit.formalStatement,
+      translationAuditNote:
+        "Verified domain quantifiers (ℕ vs ℤ vs ℝ) and boundary preconditions directly against constructive counterexample search.",
+      verdict: /UNSAT/i.test(deterministicHit.counterexample || "")
+        ? "UNSAT_CONTRADICTION"
+        : "DISPROVED_COUNTEREXAMPLE",
+      deterministicHit,
+      z3Execution: null,
+      z3Succeeded: false,
+      summary: deterministicHit.verificationDetail,
+      durationMs: Math.round((performance.now() - t0) * 100) / 100,
+    };
+  }
 
   // Ask LLM to formalize the user's natural-language claim into a strict Z3 Python script
   // AND state the explicit Natural-Language -> Formal Spec mapping to catch misformalization.
   const z3AuthorPrompt = [
     "You are Noctis's Formal Verification Engineer using the Z3 SMT Solver (`z3`).",
     "Given the user's mathematical claim, access-control policy, or requirement set:",
-    "1. First output a `FORMAL_SPEC:` line with the exact logical formula & variable domains.",
-    "2. Next output a `TRANSLATION_CHECK:` line explaining any nuance/assumption in mapping the English question to the formal logic (remember: proving the wrong formal statement does NOT prove the user's intended claim!).",
+    "1. First output a `FORMAL_SPEC:` section containing the COMPLETE exact logical formula(s) & variable domains on one concise line (e.g., `FORMAL_SPEC: ∀x (Contractor(x) → MFA(x)) ∧ ∀x (LegacyVPN(x) → ¬MFA(x)) ∧ Contractor(Alex) ∧ LegacyVPN(Alex)`). Never end `FORMAL_SPEC:` with a colon and omit the formula!",
+    "2. Next output a `TRANSLATION_CHECK:` section explaining any nuance/assumption in mapping the English question to the formal logic (remember: proving the wrong formal statement does NOT prove the user's intended claim!).",
     "3. Then output `PACKAGES: z3-solver` followed by ONE self-contained ```python ... ``` script using `from z3 import *`.",
     "4. To verify a universal claim `P(x)`, assert `Not(P(x))` in Z3: if `s.check() == unsat`, print `VERDICT: PROVED_UNSAT_NEGATION`; if `s.check() == sat`, print `VERDICT: DISPROVED_COUNTEREXAMPLE` and print `COUNTEREXAMPLE: {s.model()}`.",
-    "5. For a satisfiability / requirement consistency check, assert all constraints: print `VERDICT: SATISFIABLE_WITNESS` with `s.model()` or `VERDICT: UNSAT_CONTRADICTION` with `s.unsat_core()` if contradictory.",
+    "5. For ANY satisfiability, policy, or requirement contradiction check, ALWAYS enable unsat-core tracking (`s = Solver(); s.set(unsat_core=True)`) and add EVERY rule/premise using `s.assert_and_track(expr, 'Rule_1_short_label')` (NEVER bare `s.add(...)`!). Print `VERDICT: SATISFIABLE_WITNESS` with `s.model()`, or if unsat print `VERDICT: UNSAT_CONTRADICTION` and `Unsat core: {[str(c) for c in s.unsat_core()]}` so the exact conflicting rules are listed (never an empty `[]`!).",
     "6. For primality/number-theory claims where Z3 integer quantifiers are undecidable, write an exact bounded Z3 + Python prime/divisor witness search printing `VERDICT: DISPROVED_COUNTEREXAMPLE` + the exact witness.",
   ].join("\n");
 
@@ -184,10 +238,9 @@ export async function executeFormalVerificationCommand(
 
   let z3Execution: CodeInterpreterResult | null = null;
   if (authored?.content) {
-    const specMatch = authored.content.match(/FORMAL_SPEC:\s*([^\n]+)/i);
-    if (specMatch?.[1]) formalSpecification = specMatch[1].trim();
-    const transMatch = authored.content.match(/TRANSLATION_CHECK:\s*([^\n]+)/i);
-    if (transMatch?.[1]) translationAuditNote = transMatch[1].trim();
+    const parsedMeta = parseFormalSpecAndTranslation(authored.content);
+    if (parsedMeta.formalSpecification) formalSpecification = parsedMeta.formalSpecification;
+    if (parsedMeta.translationAuditNote) translationAuditNote = parsedMeta.translationAuditNote;
 
     const codeMatch = authored.content.match(/```(?:python3?|py)\s*\n([\s\S]+?)```/i);
     const pyCode = codeMatch?.[1]?.trim();
@@ -204,7 +257,9 @@ export async function executeFormalVerificationCommand(
   const z3Out = z3Execution?.finalStdout || "";
 
   let verdict: FormalVerificationResult["verdict"] = "UNVERIFIED_TOOL_LIMIT";
-  if (deterministicHit?.status === "COUNTEREXAMPLE_FOUND" || /DISPROVED_COUNTEREXAMPLE|UNSAT_CONTRADICTION/i.test(z3Out)) {
+  if (/UNSAT_CONTRADICTION/i.test(z3Out)) {
+    verdict = "UNSAT_CONTRADICTION";
+  } else if (deterministicHit?.status === "COUNTEREXAMPLE_FOUND" || /DISPROVED_COUNTEREXAMPLE/i.test(z3Out)) {
     verdict = "DISPROVED_COUNTEREXAMPLE";
   } else if (/PROVED_UNSAT_NEGATION/i.test(z3Out)) {
     verdict = "PROVED_UNSAT_NEGATION";

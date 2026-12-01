@@ -7,6 +7,7 @@ import {
 import {
   isFormalVerificationCommand,
   runDeterministicCounterexampleSearch,
+  parseFormalSpecAndTranslation,
 } from "./noctis-formal-verifier.server.ts";
 import {
   isOptimizerCommand,
@@ -43,6 +44,12 @@ describe("NOCTIS FOUNDATIONAL ENGINES (/math, /verify, /optimize, Evidence Guard
     const sq = runDeterministicCounterexampleSearch("for all real x, x^2 >= x");
     assert.ok(sq);
     assert.match(sq!.counterexample || "", /0\.5/);
+
+    const multiLine = parseFormalSpecAndTranslation(
+      "FORMAL_SPEC: Let C=contractors.\n- ∀x (C(x) -> MFA(x))\n- ∀x (L(x) -> !MFA(x))\n- C(Alex) & L(Alex)\nTRANSLATION_CHECK: Direct propositional translation.\nPACKAGES: z3-solver",
+    );
+    assert.match(multiLine.formalSpecification || "", /C\(Alex\) & L\(Alex\)/);
+    assert.match(multiLine.translationAuditNote || "", /Direct propositional/);
   });
 
   it("evaluates T_A(n)=2^(0.29n) vs T_B(n)=2^400 n^8 concretely at n=256 and n=512 plus crossover n*", () => {
