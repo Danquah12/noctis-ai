@@ -2465,7 +2465,7 @@ async function composeVibeReply(
   if (!skipAutoSpecialists && isAutonomousCodeInterpreterQueryStream(fullQuestion)) {
     setResolvedRoute("enterprise");
     const ciRes = await runAutonomousCodeInterpreterLoopStream(fullQuestion, {
-      threadKey: kept.length > 0 ? kept[0]?.content?.slice(0, 64) : undefined,
+      threadKey: turns.length > 0 ? turns[0]?.content?.slice(0, 64) : undefined,
       maxAttempts: 3,
     });
     return {
@@ -2496,9 +2496,9 @@ async function composeVibeReply(
   const { isNuaeeAutonomousExecutionQuery, executeNuaeeAutonomousChallenge } = await import(
     "@/lib/noctis-nuaee-engine.server"
   );
-  if (!skipAutoSpecialists && isNuaeeAutonomousExecutionQuery(fullQuestion, kept)) {
+  if (!skipAutoSpecialists && isNuaeeAutonomousExecutionQuery(fullQuestion, turns)) {
     setResolvedRoute("enterprise");
-    const nuaeeOut = await executeNuaeeAutonomousChallenge(fullQuestion, kept);
+    const nuaeeOut = await executeNuaeeAutonomousChallenge(fullQuestion, turns);
     return {
       text: wrapDeterministicThink(
         nuaeeOut,

@@ -44,6 +44,8 @@ export interface OrchestrationResult {
 
 const AMBIGUOUS_SINGLE_KEYWORDS = new Set([
   "soc",
+  "battery",
+  "lithium",
   "dac",
   "sar",
   "ppm",
@@ -68,16 +70,31 @@ const AMBIGUOUS_SINGLE_KEYWORDS = new Set([
  * Evaluates a user natural language query against the 16 registered sovereign tools.
  */
 export function matchSovereignTool(query: string): ToolMatchResult | null {
-  const q = query.toLowerCase();
+  const trimmed = query.trim();
+  if (/^\/(?:deepsearch|deep-?research|consensus|compare-?models|council|code|python|run|sandbox|auto|remember|memories|forget|search|web)\b/i.test(trimmed)) {
+    return null;
+  }
+
+  const q = trimmed.toLowerCase();
 
   // High-assurance safety exclusion: Do not route acute clinical/medical emergencies to physical engineering tools
   const isClinicalEncounter =
     /\b(patient|female|male|years?-old|yo|y\/o|triage|resuscitation|symptom|presents? with|blood pressure|\b(?:bp|hr|rr|spo2)\b|cardiac|ecg|troponin|chest pain|cough|fever|dyspnea|hypotension|tachycardia|bradycardia|potassium|hyperkalemia|sodium|hyponatremia|magnesium|calcium|creatinine|egfr|ckd|stroke|sepsis|shock|infection)\b/i.test(query);
 
   const hasExplicitPhysicalEngineIntent =
-    /\b(tokamak|kruskal-shafranov|butler-volmer|lithium\s+plating|dendrite|hypersonic|fay-riddell|direct\s+air\s+capture|stellarator|orbital\s+rendezvous|clohessy|water\s+hammer|joukowsky|cryogenic\s+propellant|boil-off|zero\s+boil-off|point\s+kinetics|prompt\s+critical|insar|interferometry|interferogram|deep\s+space\s+optical|neuromorphic|rydberg|otec|ocean\s+thermal|directional\s+drilling|dogleg\s+severity|vlbi)\b/i.test(query);
+    /\b(tokamak|kruskal-shafranov|butler-volmer|lithium\s+plating|dendrite|sei\s+(?:layer|thickness|growth)|overpotential|c-?rate\s*(?:=|of|at)?\s*\d|hypersonic|fay-riddell|direct\s+air\s+capture|stellarator|orbital\s+rendezvous|clohessy|water\s+hammer|joukowsky|cryogenic\s+propellant|boil-off|zero\s+boil-off|point\s+kinetics|prompt\s+critical|insar|interferometry|interferogram|deep\s+space\s+optical|neuromorphic|rydberg|otec|ocean\s+thermal|directional\s+drilling|dogleg\s+severity|vlbi)\b/i.test(query);
 
   if (isClinicalEncounter && !hasExplicitPhysicalEngineIntent) {
+    return null;
+  }
+
+  // Comparative / current-events / industry research exclusion guard:
+  // prevents queries like "compare solid-state battery energy density breakthroughs in 2025-2026"
+  // from triggering default-parameter deterministic physics solvers.
+  const isResearchOrComparisonIntent =
+    /\b(compare|comparison|breakthroughs?|advances?|trends?|market|industry|roadmap|landscape|state\s+of\s+the\s+art|202[4-9]|203\d|latest|recent|news|adoption|companies|manufacturers|startups?|commercialization|solid[- ]state\s+batter(?:y|ies))\b/i.test(query);
+
+  if (isResearchOrComparisonIntent && !hasExplicitPhysicalEngineIntent) {
     return null;
   }
 
@@ -114,7 +131,7 @@ export function matchSovereignTool(query: string): ToolMatchResult | null {
 
     // Boost if query explicitly mentions domain-specific symbols
     if (tool.id === "sovereign_tokamak_mhd" && (q.includes("tokamak") || q.includes("q95") || q.includes("kruskal") || q.includes("troyon") || q.includes("mhd"))) score += 0.5;
-    if (tool.id === "sovereign_battery_electrochemistry" && (q.includes("battery") || q.includes("plating") || q.includes("dendrite") || q.includes("sei"))) score += 0.5;
+    if (tool.id === "sovereign_battery_electrochemistry" && (q.includes("butler-volmer") || q.includes("plating") || q.includes("dendrite") || q.includes("overpotential") || q.includes("sei"))) score += 0.5;
     if (tool.id === "sovereign_hypersonic_aero" && (q.includes("hypersonic") || q.includes("mach") || q.includes("fay-riddell") || q.includes("shock"))) score += 0.5;
     if (tool.id === "sovereign_hydro_water_hammer" && (q.includes("hydro") || q.includes("water hammer") || q.includes("joukowsky") || q.includes("penstock"))) score += 0.5;
     if (tool.id === "sovereign_fission_kinetics" && (q.includes("fission") || q.includes("reactor") || q.includes("k_eff") || q.includes("reactivity") || q.includes("prompt critical"))) score += 0.5;

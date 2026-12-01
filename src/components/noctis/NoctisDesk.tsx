@@ -7582,22 +7582,38 @@ export function NoctisDesk() {
           { cmd: "/consensus ", label: "4-Model Consensus", title: "Verify across Llama-3.3-70B, Gemini, GPT & Grok" },
           { cmd: "/auto ", label: "OEM Auto DB", title: "Query 52-record SQL OEM torque/DTC DB + live NHTSA recalls" },
           { cmd: "/remember ", label: "Memory", title: "Save persistent cross-chat memory to SQL" },
-        ].map((chip) => (
+        ].map((chip) => {
+          const isActive = draft.trimStart().toLowerCase().startsWith(chip.cmd.trim().toLowerCase());
+          return (
           <button
             key={chip.cmd}
             type="button"
             title={chip.title}
             onClick={() => {
-              setDraft(chip.cmd);
+              const trimmedDraft = draft.trimStart();
+              const stripped = trimmedDraft.replace(/^\/(?:code|deepsearch|consensus|auto|remember)\s*/i, "");
+              const nextDraft = isActive ? stripped : `${chip.cmd}${stripped}`;
+              setDraft(nextDraft);
               setSlashMenuDismissed(true);
-              setTimeout(() => box.current?.focus(), 20);
+              setTimeout(() => {
+                if (box.current) {
+                  box.current.focus();
+                  box.current.setSelectionRange(nextDraft.length, nextDraft.length);
+                }
+              }, 20);
             }}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-[#e4b86a]/45 hover:bg-[#e4b86a]/15 hover:text-[#f5d594]"
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition",
+              isActive
+                ? "border-[#e4b86a]/65 bg-[#e4b86a]/20 text-[#f5d594]"
+                : "border-white/10 bg-white/[0.04] text-zinc-300 hover:border-[#e4b86a]/45 hover:bg-[#e4b86a]/15 hover:text-[#f5d594]",
+            )}
           >
             <span className="font-mono text-[10px] text-[#e4b86a]">{chip.cmd.trim()}</span>
             <span>{chip.label}</span>
           </button>
-        ))}
+          );
+        })}
       </div>
       <div
         className="noctis-composer-pill flex min-w-0 items-center gap-1.5 rounded-[28px] py-1.5 pr-2 pl-2 ring-1 ring-white/12 shadow-[0_8px_30px_rgba(0,0,0,0.22)] transition-colors duration-200"
