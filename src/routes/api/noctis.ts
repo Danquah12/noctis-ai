@@ -52,6 +52,12 @@ export const Route = createFileRoute("/api/noctis")({
             { headers: CORS_HEADERS },
           );
         }
+        const pqcAuditHost = url.searchParams.get("pqc_audit");
+        if (pqcAuditHost) {
+          const { auditLiveTlsPqc } = await import("@/lib/noctis-quantum-pqc.server");
+          const result = await auditLiveTlsPqc(pqcAuditHost);
+          return Response.json(result, { headers: CORS_HEADERS });
+        }
         if (url.searchParams.get("audit_package") === "1") {
           const { buildComplianceReadinessPackage } = await import("@/lib/noctis-compliance-readiness.server");
           const pkg = buildComplianceReadinessPackage();

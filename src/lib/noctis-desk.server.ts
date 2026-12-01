@@ -1848,7 +1848,7 @@ async function executeVibeReply(
     };
   }
 
-  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
     effectiveLatest.trim(),
   );
 
@@ -1979,6 +1979,23 @@ async function executeVibeReply(
           `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmd.kind}).`,
         ),
         "general_chat",
+      ),
+    };
+  }
+
+  const {
+    isQuantumPqcCommand,
+    executeQuantumPqcCommand,
+  } = await import("@/lib/noctis-quantum-pqc.server");
+  if (isQuantumPqcCommand(effectiveLatest)) {
+    const pqcOut = await executeQuantumPqcCommand(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(
+          pqcOut,
+          "Executed Noctis Live Quantum Encryption, PQC TLS Handshake Auditor & BB84 QKD Simulator (NOCTIS-QUANTUM-PQC-002).",
+        ),
+        "enterprise",
       ),
     };
   }
@@ -2426,6 +2443,21 @@ async function composeVibeReply(
       text: wrapDeterministicThink(
         memOut,
         `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmdStream.kind}).`,
+      ),
+    };
+  }
+
+  const {
+    isQuantumPqcCommand: isQuantumPqcStream,
+    executeQuantumPqcCommand: execQuantumPqcStream,
+  } = await import("@/lib/noctis-quantum-pqc.server");
+  if (!skipAutoSpecialists && isQuantumPqcStream(fullQuestion)) {
+    setResolvedRoute("enterprise");
+    const pqcOut = await execQuantumPqcStream(fullQuestion);
+    return {
+      text: wrapDeterministicThink(
+        pqcOut,
+        "Executed Noctis Live Quantum Encryption, PQC TLS Handshake Auditor & BB84 QKD Simulator (NOCTIS-QUANTUM-PQC-002).",
       ),
     };
   }
