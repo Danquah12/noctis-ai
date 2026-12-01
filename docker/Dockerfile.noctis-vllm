@@ -1,0 +1,16 @@
+# Noctis Self-Hosted Cloud GPU vLLM + LoRA Inference Container
+# Deploy on RunPod / Lambda Labs / Modal / AWS EC2 (A10G / L40S / A100 / H100)
+# Point Vercel `NOCTIS_SOVEREIGN_LLM_URL` to https://<your-gpu-host>:8000/v1
+FROM vllm/vllm-openai:latest
+
+ENV NOCTIS_BASE_MODEL="Qwen/Qwen2.5-7B-Instruct"
+ENV NOCTIS_LORA_PATH="/models/noctis-lora"
+ENV NOCTIS_PORT="8000"
+
+WORKDIR /app
+RUN mkdir -p /models/noctis-lora
+
+EXPOSE 8000
+
+ENTRYPOINT ["python3", "-m", "vllm.entrypoints.openai.api_server"]
+CMD ["--model", "Qwen/Qwen2.5-7B-Instruct", "--host", "0.0.0.0", "--port", "8000", "--enable-lora", "--max-lora-rank", "32", "--dtype", "auto"]

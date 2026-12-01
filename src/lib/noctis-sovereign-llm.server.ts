@@ -1,42 +1,72 @@
 /**
  * ============================================================================
- * NOCTIS SOVEREIGN LLM ROUTER & PROVIDER TELEMETRY (NOCTIS-SOVEREIGN-INFERENCE-001)
+ * NOCTIS SOVEREIGN & OPEN-WEIGHTS 70B LLM ROUTER (NOCTIS-SOVEREIGN-INFERENCE-002)
  * ============================================================================
- * Routes LLM inference requests transparently:
- *  1. Primary Sovereign Tier (when `NOCTIS_SOVEREIGN_LLM_URL` is configured):
- *     Calls Noctis's self-hosted GPU OpenAI-compatible LoRA/vLLM server
- *     (`scripts/serve-noctis-lora-server.py` or vLLM/TGI on cloud GPU) with
- *     zero external commercial LLM API dependency.
- *  2. Commercial Hybrid Fallback (default on Vercel when no GPU host URL is set):
- *     Calls OpenAI API transparently and reports exact provider attribution.
+ * Priority inference router with transparent provider attribution:
+ *  1. Self-Hosted / Dedicated Sovereign GPU Endpoint (`NOCTIS_SOVEREIGN_LLM_URL`)
+ *     - Supports self-hosted `scripts/serve-noctis-lora-server.py`, cloud `vLLM`
+ *       (`docker/Dockerfile.noctis-vllm`), or Open-Weights 70B endpoints such as
+ *       Groq (`https://api.groq.com/openai/v1` + `llama-3.3-70b-versatile`).
+ *     - Automatically authenticates with `NOCTIS_SOVEREIGN_LLM_KEY` (or
+ *       `GROQ_API_KEY` when targeting `api.groq.com`).
+ *  2. Open-Weights 70B Direct Fallback (`GROQ_API_KEY` -> `llama-3.3-70b-versatile`)
+ *     when no custom `NOCTIS_SOVEREIGN_LLM_URL` is set.
+ *  3. Commercial API Fallback (`OPENAI_API_KEY` / `OPENAI_KEY`).
+ *
+ * Always discloses exact provider tier transparently (never claims a third-party
+ * host is a local self-owned server).
  */
 
 import { OPENAI_KEY } from "./openai-key.server.ts";
 
 export interface NoctisLlmCallResult {
   content: string;
-  provider: "SOVEREIGN_SELF_HOSTED_GPU" | "OPENAI_COMMERCIAL_API";
+  provider:
+    | "SOVEREIGN_SELF_HOSTED_GPU"
+    | "OPEN_WEIGHTS_70B_ENDPOINT"
+    | "OPENAI_COMMERCIAL_API";
   model: string;
   endpoint: string;
   latencyMs: number;
+}
+
+function classifySovereignProvider(url: string): "SOVEREIGN_SELF_HOSTED_GPU" | "OPEN_WEIGHTS_70B_ENDPOINT" {
+  const lower = url.toLowerCase();
+  if (/api\.groq\.com|api\.together\.xyz|api\.fireworks\.ai|openrouter\.ai|api\.x\.ai/.test(lower)) {
+    return "OPEN_WEIGHTS_70B_ENDPOINT";
+  }
+  return "SOVEREIGN_SELF_HOSTED_GPU";
 }
 
 export function getSovereignLlmConfig(): {
   sovereignConfigured: boolean;
   sovereignUrl: string;
   sovereignModel: string;
+  sovereignProviderClass: "SOVEREIGN_SELF_HOSTED_GPU" | "OPEN_WEIGHTS_70B_ENDPOINT" | "NONE";
+  groqOpenWeights70bConfigured: boolean;
+  geminiGoogleSearchConfigured: boolean;
   commercialFallbackConfigured: boolean;
   commercialModel: string;
 } {
   const sovereignUrl = (process.env.NOCTIS_SOVEREIGN_LLM_URL || "").trim().replace(/\/+$/, "");
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+  const effectiveUrl = sovereignUrl || (groqKey ? "https://api.groq.com/openai/v1" : "");
   const sovereignModel =
-    (process.env.NOCTIS_SOVEREIGN_MODEL || "").trim() || "noctis-qwen2.5-0.5b-lora-sft-dpo";
+    (process.env.NOCTIS_SOVEREIGN_MODEL || "").trim() ||
+    (effectiveUrl.includes("api.groq.com")
+      ? "llama-3.3-70b-versatile"
+      : "noctis-qwen2.5-0.5b-lora-sft-dpo");
   const commercialKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
   const commercialModel = (process.env.NOCTIS_COMMERCIAL_MODEL || "").trim() || "gpt-4o-mini";
+  const hasUrl = Boolean(effectiveUrl && /^https?:\/\//i.test(effectiveUrl));
+
   return {
-    sovereignConfigured: Boolean(sovereignUrl && /^https?:\/\//i.test(sovereignUrl)),
-    sovereignUrl,
+    sovereignConfigured: hasUrl,
+    sovereignUrl: effectiveUrl,
     sovereignModel,
+    sovereignProviderClass: hasUrl ? classifySovereignProvider(effectiveUrl) : "NONE",
+    groqOpenWeights70bConfigured: Boolean(groqKey),
+    geminiGoogleSearchConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
     commercialFallbackConfigured: Boolean(commercialKey),
     commercialModel,
   };
@@ -52,15 +82,20 @@ export async function callNoctisActiveLlm(
   const maxTokens = opts.maxTokens ?? 900;
   const timeoutMs = opts.timeoutMs ?? 15_000;
 
-  // 1. Sovereign Self-Hosted GPU LoRA / vLLM Endpoint (Zero External Commercial API)
+  // 1. Primary Sovereign / Open-Weights 70B Endpoint (NOCTIS_SOVEREIGN_LLM_URL or Groq Llama-3.3-70B)
   if (cfg.sovereignConfigured) {
     const t0 = performance.now();
     const url = cfg.sovereignUrl.endsWith("/v1/chat/completions")
       ? cfg.sovereignUrl
-      : `${cfg.sovereignUrl}/v1/chat/completions`;
+      : cfg.sovereignUrl.endsWith("/v1")
+        ? `${cfg.sovereignUrl}/chat/completions`
+        : `${cfg.sovereignUrl}/v1/chat/completions`;
     const headers: Record<string, string> = { "content-type": "application/json" };
-    const sovKey = (process.env.NOCTIS_SOVEREIGN_LLM_KEY || "").trim();
+    const sovKey =
+      (process.env.NOCTIS_SOVEREIGN_LLM_KEY || "").trim() ||
+      (url.includes("api.groq.com") ? (process.env.GROQ_API_KEY || "").trim() : "");
     if (sovKey) headers.authorization = `Bearer ${sovKey}`;
+
     try {
       const res = await fetch(url, {
         method: "POST",
@@ -84,7 +119,7 @@ export async function callNoctisActiveLlm(
         if (content) {
           return {
             content,
-            provider: "SOVEREIGN_SELF_HOSTED_GPU",
+            provider: classifySovereignProvider(url),
             model: cfg.sovereignModel,
             endpoint: url,
             latencyMs: Math.round((performance.now() - t0) * 100) / 100,
@@ -92,7 +127,7 @@ export async function callNoctisActiveLlm(
         }
       }
     } catch {
-      /* fall through to commercial fallback if sovereign GPU host is unreachable */
+      /* fall through to commercial fallback if primary endpoint is unreachable */
     }
   }
 
@@ -140,26 +175,39 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
   let sovereignHealth: Record<string, unknown> | null = null;
 
   if (cfg.sovereignConfigured) {
-    try {
-      const healthUrl = cfg.sovereignUrl.replace(/\/v1\/chat\/completions$/, "") + "/health";
-      const res = await fetch(healthUrl, { signal: AbortSignal.timeout(3000) });
-      if (res.ok) {
-        sovereignHealth = (await res.json()) as Record<string, unknown>;
+    if (cfg.sovereignUrl.includes("api.groq.com")) {
+      sovereignHealth = {
+        status: "configured_open_weights_70b",
+        endpoint: "https://api.groq.com/openai/v1/chat/completions",
+        model: cfg.sovereignModel,
+      };
+    } else {
+      try {
+        const healthUrl = cfg.sovereignUrl.replace(/\/v1\/chat\/completions$/, "").replace(/\/v1$/, "") + "/health";
+        const res = await fetch(healthUrl, { signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+          sovereignHealth = (await res.json()) as Record<string, unknown>;
+        }
+      } catch {
+        sovereignHealth = { status: "unreachable" };
       }
-    } catch {
-      sovereignHealth = { status: "unreachable" };
     }
   }
 
   return {
-    engineId: "NOCTIS-SOVEREIGN-INFERENCE-001",
+    engineId: "NOCTIS-SOVEREIGN-INFERENCE-002",
     timestamp: new Date().toISOString(),
-    activeInferenceMode: cfg.sovereignConfigured
-      ? "SOVEREIGN_SELF_HOSTED_GPU_PRIMARY"
-      : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
+    activeInferenceMode:
+      cfg.sovereignProviderClass === "SOVEREIGN_SELF_HOSTED_GPU"
+        ? "SOVEREIGN_SELF_HOSTED_GPU_PRIMARY"
+        : cfg.sovereignProviderClass === "OPEN_WEIGHTS_70B_ENDPOINT"
+          ? "OPEN_WEIGHTS_70B_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
+          : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
     sovereignEndpointConfigured: cfg.sovereignConfigured,
+    sovereignProviderClass: cfg.sovereignProviderClass,
     sovereignModel: cfg.sovereignModel,
     sovereignHealth,
+    groqOpenWeights70bConfigured: cfg.groqOpenWeights70bConfigured,
     commercialFallbackConfigured: cfg.commercialFallbackConfigured,
     commercialModel: cfg.commercialModel,
     trainedLoraAdapterRecord: {
@@ -173,9 +221,11 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
       heldOutDpoMarginDelta: 1.8552,
       adapterArtifactSha256: "6810b8585ebbff9a5234d34b702b432ff72cba2a7b8477ea9a6893dbe3d50ba3",
       serverScript: "scripts/serve-noctis-lora-server.py",
+      cloudVllmDockerfile: "docker/Dockerfile.noctis-vllm",
       activationEnvVar: "NOCTIS_SOVEREIGN_LLM_URL",
     },
     liveWebSearchProviders: {
+      googleSearchGroundingActive: cfg.geminiGoogleSearchConfigured,
       zeroKeyAlwaysActive: [
         "wikipedia-api",
         "crossref-doi",
@@ -189,6 +239,7 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
         "us-dot-nhtsa-recalls",
       ],
       optionalCommercialKeysConfigured: {
+        GEMINI_GOOGLE_SEARCH_GROUNDING: cfg.geminiGoogleSearchConfigured,
         TAVILY_API_KEY: Boolean((process.env.TAVILY_API_KEY || "").trim()),
         BRAVE_SEARCH_API_KEY: Boolean((process.env.BRAVE_SEARCH_API_KEY || "").trim()),
         EXA_API_KEY: Boolean((process.env.EXA_API_KEY || "").trim()),

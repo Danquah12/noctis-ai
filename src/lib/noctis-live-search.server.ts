@@ -17,6 +17,7 @@ export interface LiveSearchSource {
   sourceTier: "Tier-1-Authoritative" | "Tier-2-Vendor-Primary" | "Tier-3-Specialist-Media";
   publishedDate?: string;
   engine:
+    | "google-search-grounding"
     | "cisa-kev"
     | "nvd-circl"
     | "epss"
@@ -498,8 +499,79 @@ export async function performLiveWebSearch(query: string): Promise<LiveSearchSou
         return [];
       }
     })(),
-    // 5. Optional Commercial Open-Web Search APIs (Tavily / Brave) + Zero-Key DuckDuckGo HTML Lite
+    // 5. Live Google Search Grounding (GEMINI_API_KEY) + Optional Tavily/Brave/Exa/Serper + Zero-Key DDG HTML
     (async (): Promise<LiveSearchSource[]> => {
+      const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
+      if (geminiKey) {
+        try {
+          const gRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      {
+                        text: `Use live Google Search to answer concisely with verified current facts: ${cleanQuery}`,
+                      },
+                    ],
+                  },
+                ],
+                tools: [{ google_search: {} }],
+                generationConfig: { temperature: 0.1, maxOutputTokens: 500 },
+              }),
+              signal: AbortSignal.timeout(7000),
+            },
+          );
+          if (gRes.ok) {
+            const gData = (await gRes.json()) as {
+              candidates?: Array<{
+                content?: { parts?: Array<{ text?: string }> };
+                groundingMetadata?: {
+                  webSearchQueries?: string[];
+                  groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+                  groundingSupports?: Array<{
+                    segment?: { text?: string };
+                    groundingChunkIndices?: number[];
+                  }>;
+                };
+              }>;
+            };
+            const cand = gData.candidates?.[0];
+            const chunks = cand?.groundingMetadata?.groundingChunks || [];
+            const supports = cand?.groundingMetadata?.groundingSupports || [];
+            const summaryText = (cand?.content?.parts || [])
+              .map((p) => p.text || "")
+              .join(" ")
+              .trim();
+            const gSources: LiveSearchSource[] = [];
+            chunks.forEach((ch, idx) => {
+              const uri = ch.web?.uri;
+              const title = ch.web?.title || `Google Search Result ${idx + 1}`;
+              if (!uri) return;
+              const matchedSupport = supports
+                .filter((s) => (s.groundingChunkIndices || []).includes(idx) && s.segment?.text)
+                .map((s) => s.segment!.text!.trim())
+                .join(" ")
+                .trim();
+              gSources.push({
+                title: String(title).slice(0, 140),
+                url: String(uri),
+                snippet: sanitize(String(uri), matchedSupport || summaryText.slice(0, 260) || title),
+                pageExcerpt: summaryText ? sanitize(String(uri), summaryText.slice(0, 900)) : undefined,
+                sourceTier: classifySourceTier(String(uri)),
+                engine: "google-search-grounding",
+              });
+            });
+            if (gSources.length > 0) return gSources.slice(0, 5);
+          }
+        } catch {
+          /* continue to Tavily/Brave/Exa/Serper/DDG */
+        }
+      }
+
       const tavilyKey = (process.env.TAVILY_API_KEY || "").trim();
       if (tavilyKey) {
         try {
@@ -808,7 +880,7 @@ export async function executeLiveGroundedSearchReport(prompt: string): Promise<s
     .digest("hex");
 
   const lines: string[] = [
-    `## Noctis Live Web Search & Cited Synthesis (\`NOCTIS-LIVE-SEARCH-003\`)`,
+    `## Noctis Live Web Search & Cited Synthesis (\`NOCTIS-LIVE-SEARCH-004\`)`,
     `**Query:** \`${cleanUserQ.slice(0, 140)}\` · **Retrieved At:** \`${res.timestamp}\` · **Latency:** \`${latencyMs} ms\` · **Live Engines:** \`${enginesUsed.length > 0 ? enginesUsed.join(", ") : "none"}\` · **Pages Read Live:** \`${pagesReadCount}/${topToRead.length}\` · **Synthesis Mode:** \`${synthesis.mode}\` · **Provenance SHA-256:** \`${provenanceSha256.slice(0, 24)}...\``,
   ];
 

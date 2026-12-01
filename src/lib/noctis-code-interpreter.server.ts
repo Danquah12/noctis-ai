@@ -615,7 +615,7 @@ export async function runAutonomousCodeInterpreterLoop(
               ? `\nMOUNTED INPUT FILES IN os.environ['NOCTIS_IN_DIR']: ${inputFiles.map((f) => f.filename).join(", ")}`
               : "";
           const repairedRaw = await callOpenAiJson(
-            "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback using Python 3 standard library ONLY (no pandas/numpy). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Always read inputs from `os.environ['NOCTIS_IN_DIR']` and write outputs to `os.environ['NOCTIS_OUT_DIR']`.",
+            "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback while preserving the true mathematical/logical intent of the program (for example, to compute an average, divide by `len(nums)`, not `1`). Use Python 3 standard library ONLY (no pandas/numpy). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Always read inputs from `os.environ['NOCTIS_IN_DIR']` and write outputs to `os.environ['NOCTIS_OUT_DIR']`.",
             `ORIGINAL TASK:\n${prompt}${filesHint}${extraHint}\n\nFAILING PYTHON SCRIPT (Attempt ${attempt}):\n\`\`\`python\n${currentCode}\n\`\`\`\n\nSTDERR TRACEBACK:\n\`\`\`text\n${stderr || "(non-zero exit with empty stderr)"}\n\`\`\``,
           );
           if (!repairedRaw) break;
@@ -723,7 +723,7 @@ export async function runAutonomousCodeInterpreterLoop(
 
       if (attempt < maxAttempts) {
         const repairedRaw = await callOpenAiJson(
-          "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback. Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Write output files to `os.environ.get('NOCTIS_OUT_DIR')`.",
+          "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback while preserving the true mathematical/logical intent of the program (e.g., to compute an average, divide by `len(nums)`). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Write output files to `os.environ.get('NOCTIS_OUT_DIR')`.",
           `ORIGINAL TASK:\n${prompt}\n\nFAILING PYTHON SCRIPT (Attempt ${attempt}):\n\`\`\`python\n${currentCode}\n\`\`\`\n\nSTDERR TRACEBACK:\n\`\`\`text\n${stderr}\n\`\`\``,
         );
         if (!repairedRaw) break;

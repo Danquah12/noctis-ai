@@ -1,0 +1,21 @@
+services:
+  noctis-vllm-gpu:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.noctis-vllm
+    container_name: noctis-sovereign-vllm
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
+      - VLLM_API_KEY=${NOCTIS_SOVEREIGN_LLM_KEY:-noctis-sovereign-dev-key}
+    volumes:
+      - ../models/noctis-qwen2.5-0.5b-lora-sft-dpo:/models/noctis-lora:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
