@@ -25,7 +25,7 @@ import {
 } from "./noctis-code-interpreter.server.ts";
 import {
   executeMultiModelConsensus,
-  type ConsensusAuditResult,
+  type MultiModelConsensusResult,
 } from "./noctis-consensus.server.ts";
 import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
 import { buildDocxBuffer, buildPdfBuffer } from "./noctis-document-forge.ts";
@@ -45,7 +45,7 @@ export interface AgentWorkflowResult {
   stages: AgentWorkflowStageStatus[];
   research: DeepSearchResult | null;
   codeQuant: CodeInterpreterResult | null;
-  consensus: ConsensusAuditResult | null;
+  consensus: MultiModelConsensusResult | null;
   executiveSynthesis: string;
   exportedArtifacts: SandboxExportedFile[];
   provenanceSha256: string;
@@ -139,7 +139,7 @@ export async function executeMultiAgentWorkflow(
       ? `\n--- AGENT 2 (FIRECRACKER PYTHON QUANT OUTPUT) ---\n${(codeRes.finalStdout || "(no stdout)").slice(0, 1200)}`
       : "",
     consensusRes
-      ? `\n--- AGENT 3 (4-MODEL CONSENSUS VERDICT · ${consensusRes.modelsResponded}/${consensusRes.modelsAttempted}) ---\n${consensusRes.consensusSummary.slice(0, 1400)}`
+      ? `\n--- AGENT 3 (4-MODEL CONSENSUS VERDICT · ${consensusRes.modelsResponded}/${consensusRes.modelsAttempted}) ---\n${String(consensusRes.consensusSynthesis || "").slice(0, 1400)}`
       : "",
   ].join("\n");
 
@@ -154,8 +154,8 @@ export async function executeMultiAgentWorkflow(
     [
       `### Executive Recommendation`,
       `Completed 3-agent autonomous mission analysis for **${goal}**.`,
-      consensusRes?.consensusSummary || "",
-      researchRes?.executiveBriefMarkdown.slice(0, 800) || "",
+      consensusRes?.consensusSynthesis || "",
+      String(researchRes?.executiveBriefMarkdown || "").slice(0, 800),
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -273,7 +273,7 @@ export function formatMultiAgentWorkflowReport(res: AgentWorkflowResult): string
           `### Agent 3 · 4-Model Frontier Consensus Audit (\`${res.consensus.modelsResponded}/${res.consensus.modelsAttempted}\` · \`${res.consensus.agreementLevel}\`)`,
           `| Model Family | Model ID | Status | Latency |`,
           `| :--- | :--- | :--- | :--- |`,
-          ...res.consensus.entries.map(
+          ...(res.consensus.votes || []).map(
             (e) => `| **${e.family}** | \`${e.modelId}\` | \`${e.status}\` | \`${e.latencyMs.toFixed(0)} ms\` |`,
           ),
         ].join("\n")

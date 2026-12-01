@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE_MODEL = os.environ.get("NOCTIS_BASE_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")
 ADAPTER_DIR = ROOT / "models" / "noctis-qwen2.5-0.5b-lora-sft-dpo"
 MERGED_DIR = ROOT / "models" / "noctis-qwen2.5-0.5b-merged-latest"
-SFT_PATH = ROOT / "data" / "noctis-real-sft-corpus.jsonl"
-DPO_PATH = ROOT / "data" / "noctis-real-dpo-corpus.jsonl"
+SFT_PATH = ROOT / "data" / "noctis-unified-sft-export.jsonl"
+DPO_PATH = ROOT / "data" / "noctis-unified-dpo-export.jsonl"
 
 
 def load_jsonl(path: Path):
