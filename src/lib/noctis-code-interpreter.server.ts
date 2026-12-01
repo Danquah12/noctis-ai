@@ -428,33 +428,45 @@ def _grid(img, w, h, pad=44):
     _line(img, w, h, pad, pad, pad, h - pad, (148, 163, 184), 1)
     _line(img, w, h, pad, h - pad, w - pad, h - pad, (148, 163, 184), 1)
 
-def save_line_chart(path, xs, ys, title="", color=(56, 189, 248)):
+def save_line_chart(path, xs, ys, title="", color=(56, 189, 248), **kwargs):
     w, h, pad = 640, 360, 44
     img = _canvas(w, h)
     _grid(img, w, h, pad)
-    ys = [float(v) for v in ys]
-    n = len(ys)
-    if n >= 1:
-        ymin, ymax = min(ys), max(ys)
+    series_list = []
+    if isinstance(ys, dict):
+        series_list = [[float(v) for v in vals] for vals in ys.values() if vals]
+    elif isinstance(ys, (list, tuple)) and ys and isinstance(ys[0], (list, tuple)):
+        series_list = [[float(v) for v in row] for row in ys if row]
+    else:
+        series_list = [[float(v) for v in ys]]
+    all_vals = [v for s in series_list for v in s]
+    palette = [color, (228, 184, 106), (52, 211, 153), (244, 114, 182)]
+    if all_vals:
+        ymin, ymax = min(all_vals), max(all_vals)
         span = max(1e-9, ymax - ymin)
-        pts = []
-        for i, y in enumerate(ys):
-            px = int(pad + (w - 2 * pad) * (i / max(1, n - 1)))
-            py = int((h - pad) - (h - 2 * pad) * ((y - ymin) / span))
-            pts.append((px, py))
-        for i in range(len(pts) - 1):
-            _line(img, w, h, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], color, 2)
-        for px, py in pts:
-            _rect(img, w, h, px - 2, py - 2, px + 3, py + 3, (228, 184, 106))
+        for s_idx, s_vals in enumerate(series_list):
+            n = len(s_vals)
+            col = palette[s_idx % len(palette)]
+            pts = []
+            for i, y in enumerate(s_vals):
+                px = int(pad + (w - 2 * pad) * (i / max(1, n - 1)))
+                py = int((h - pad) - (h - 2 * pad) * ((y - ymin) / span))
+                pts.append((px, py))
+            for i in range(len(pts) - 1):
+                _line(img, w, h, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], col, 2)
+            for px, py in pts:
+                _rect(img, w, h, px - 2, py - 2, px + 3, py + 3, col)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as f:
         f.write(_encode_png(w, h, img))
     return path
 
-def save_bar_chart(path, labels, values, title="", color=(56, 189, 248)):
+def save_bar_chart(path, labels, values, title="", color=(56, 189, 248), **kwargs):
     w, h, pad = 640, 360, 44
     img = _canvas(w, h)
     _grid(img, w, h, pad)
+    if isinstance(values, dict):
+        values = list(values.values())
     vals = [float(v) for v in values]
     n = max(1, len(vals))
     vmax = max([abs(v) for v in vals] + [1e-9])
@@ -469,7 +481,7 @@ def save_bar_chart(path, labels, values, title="", color=(56, 189, 248)):
         f.write(_encode_png(w, h, img))
     return path
 
-def save_histogram(path, values, bins=20, title="", color=(228, 184, 106)):
+def save_histogram(path, values, bins=20, title="", color=(228, 184, 106), **kwargs):
     vals = [float(v) for v in values]
     if not vals:
         return save_bar_chart(path, [], [], title=title, color=color)

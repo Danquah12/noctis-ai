@@ -93,7 +93,7 @@ async function queryOpenAiCompatible(
         lastErr = "Empty response";
       } else {
         lastErr = `HTTP ${res.status}`;
-        if (res.status !== 404 && res.status !== 400) break;
+        if (res.status === 401 || res.status === 403) break;
       }
     } catch (err) {
       lastLatency = Math.round((performance.now() - t0) * 100) / 100;
