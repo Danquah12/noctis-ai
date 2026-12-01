@@ -241,7 +241,9 @@ def main() -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
     base = AutoModelForCausalLM.from_pretrained(
-        args.base_model, local_files_only=True, dtype=torch.float32
+        args.base_model,
+        local_files_only=True,
+        dtype=torch.float16 if use_amp else torch.float32,
     ).to(device)
 
     adapter_file = out_dir / "adapter_model.safetensors"
@@ -258,6 +260,11 @@ def main() -> None:
             task_type="CAUSAL_LM",
         )
         model = get_peft_model(base, cfg).to(device)
+
+    # Keep trainable LoRA weights in FP32 while frozen base stays FP16 in fast GDDR6 (~1.0 GB saved!)
+    for p in model.parameters():
+        if p.requires_grad and p.dtype != torch.float32:
+            p.data = p.data.float()
 
     prev_state: dict[str, Any] = {}
     if state_path.exists():
