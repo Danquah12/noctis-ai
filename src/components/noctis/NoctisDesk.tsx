@@ -7800,6 +7800,9 @@ export function NoctisDesk() {
       >
         {[
           { cmd: "/agent ", label: "Multi-Agent", title: "Chain Research + Firecracker Python + 4-Model Consensus + DOCX/PDF" },
+          { cmd: "/math ", label: "SymPy & Units", title: "Symbolic math (SymPy) + dimensional/unit & missing-parameter audit" },
+          { cmd: "/verify ", label: "Z3 Formal", title: "Formal logic, Z3 SMT proof verification & counterexample finder" },
+          { cmd: "/optimize ", label: "OR-Tools", title: "Constrained LP/MILP/scheduling optimization & complexity crossover audit" },
           { cmd: "/pqc ", label: "Quantum PQC", title: "Audit live HTTPS TLS PQC readiness or launch BB84 QKD simulator" },
           { cmd: "/code ", label: "Code & Chart", title: "Run Python in Firecracker MicroVM & export downloadable files" },
           { cmd: "/deepsearch ", label: "DeepSearch", title: "Multi-hop Google Search + Crossref + downloadable PDF/DOCX" },
@@ -7815,7 +7818,7 @@ export function NoctisDesk() {
             title={chip.title}
             onClick={() => {
               const trimmedDraft = draft.trimStart();
-              const stripped = trimmedDraft.replace(/^\/(?:agent|pqc|code|deepsearch|consensus|auto|remember)\s*/i, "");
+              const stripped = trimmedDraft.replace(/^\/(?:agent|math|verify|optimize|pqc|code|deepsearch|consensus|auto|remember)\s*/i, "");
               const nextDraft = isActive ? stripped : `${chip.cmd}${stripped}`;
               setDraft(nextDraft);
               setSlashMenuDismissed(true);

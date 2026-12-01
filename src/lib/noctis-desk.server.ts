@@ -1852,7 +1852,7 @@ async function executeVibeReply(
     };
   }
 
-  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
     effectiveLatest.trim(),
   );
 
@@ -1983,6 +1983,69 @@ async function executeVibeReply(
           `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmd.kind}).`,
         ),
         "general_chat",
+      ),
+    };
+  }
+
+  const {
+    isFormalVerificationCommand,
+    executeFormalVerificationCommand,
+    formatFormalVerificationReport,
+  } = await import("@/lib/noctis-formal-verifier.server");
+  if (isFormalVerificationCommand(effectiveLatest)) {
+    const fvRes = await executeFormalVerificationCommand(
+      effectiveLatest,
+      effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined,
+    );
+    return {
+      text: finishText(
+        withThink(
+          formatFormalVerificationReport(fvRes),
+          `Executed Noctis Formal Verification & Z3 SMT Counterexample Engine (NOCTIS-FORMAL-Z3-001 · verdict=${fvRes.verdict}).`,
+        ),
+        "enterprise",
+      ),
+    };
+  }
+
+  const {
+    isOptimizerCommand,
+    executeOptimizerCommand,
+    formatOptimizerReport,
+  } = await import("@/lib/noctis-optimizer.server");
+  if (isOptimizerCommand(effectiveLatest)) {
+    const optRes = await executeOptimizerCommand(
+      effectiveLatest,
+      effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined,
+    );
+    return {
+      text: finishText(
+        withThink(
+          formatOptimizerReport(optRes),
+          `Executed Noctis Operations Research & Complexity Engine (NOCTIS-OPTIMIZE-001).`,
+        ),
+        "enterprise",
+      ),
+    };
+  }
+
+  const {
+    isSymbolicMathCommand,
+    executeSymbolicMathCommand,
+    formatSymbolicMathReport,
+  } = await import("@/lib/noctis-symbolic-math.server");
+  if (isSymbolicMathCommand(effectiveLatest)) {
+    const mathRes = await executeSymbolicMathCommand(
+      effectiveLatest,
+      effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined,
+    );
+    return {
+      text: finishText(
+        withThink(
+          formatSymbolicMathReport(mathRes),
+          `Executed Noctis Symbolic Math & Dimensional Consistency Engine (NOCTIS-MATH-SYM-001 · sympy=${mathRes.sympySucceeded}).`,
+        ),
+        "science",
       ),
     };
   }
@@ -2447,6 +2510,54 @@ async function composeVibeReply(
       text: wrapDeterministicThink(
         memOut,
         `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmdStream.kind}).`,
+      ),
+    };
+  }
+
+  const {
+    isFormalVerificationCommand: isFormalStream,
+    executeFormalVerificationCommand: execFormalStream,
+    formatFormalVerificationReport: fmtFormalStream,
+  } = await import("@/lib/noctis-formal-verifier.server");
+  if (!skipAutoSpecialists && isFormalStream(fullQuestion)) {
+    setResolvedRoute("enterprise");
+    const fvRes = await execFormalStream(fullQuestion, turns.length > 0 ? turns[0]?.content?.slice(0, 64) : undefined);
+    return {
+      text: wrapDeterministicThink(
+        fmtFormalStream(fvRes),
+        `Executed Noctis Formal Verification & Z3 SMT Counterexample Engine (NOCTIS-FORMAL-Z3-001 · verdict=${fvRes.verdict}).`,
+      ),
+    };
+  }
+
+  const {
+    isOptimizerCommand: isOptStream,
+    executeOptimizerCommand: execOptStream,
+    formatOptimizerReport: fmtOptStream,
+  } = await import("@/lib/noctis-optimizer.server");
+  if (!skipAutoSpecialists && isOptStream(fullQuestion)) {
+    setResolvedRoute("enterprise");
+    const optRes = await execOptStream(fullQuestion, turns.length > 0 ? turns[0]?.content?.slice(0, 64) : undefined);
+    return {
+      text: wrapDeterministicThink(
+        fmtOptStream(optRes),
+        `Executed Noctis Operations Research & Complexity Engine (NOCTIS-OPTIMIZE-001).`,
+      ),
+    };
+  }
+
+  const {
+    isSymbolicMathCommand: isSymMathStream,
+    executeSymbolicMathCommand: execSymMathStream,
+    formatSymbolicMathReport: fmtSymMathStream,
+  } = await import("@/lib/noctis-symbolic-math.server");
+  if (!skipAutoSpecialists && isSymMathStream(fullQuestion)) {
+    setResolvedRoute("science");
+    const mathRes = await execSymMathStream(fullQuestion, turns.length > 0 ? turns[0]?.content?.slice(0, 64) : undefined);
+    return {
+      text: wrapDeterministicThink(
+        fmtSymMathStream(mathRes),
+        `Executed Noctis Symbolic Math & Dimensional Consistency Engine (NOCTIS-MATH-SYM-001 · sympy=${mathRes.sympySucceeded}).`,
       ),
     };
   }
@@ -3274,7 +3385,12 @@ async function composeVibeReply(
           ),
     };
   }
+  const { buildEvidenceGuardSystemAddendum, enforceEvidenceGuardPostAudit } = await import(
+    "@/lib/noctis-evidence-guard.server"
+  );
+  const evidenceAddendum = buildEvidenceGuardSystemAddendum(question);
   const stance = [
+    evidenceAddendum,
     style.desk === "study" && !wantsCode ? "The person is on the study board. Research the question and write study notes, what the opened pages say, references with only real links, practice, and what to study next. Do not stop at a definition. Do not invent a source." : "",
     wantsCode ? "The person wants complete, runnable code. Give a complete, self-contained implementation first, then a short note on how to run it." : "",
     wantsCode && /\b(web\s*site|website|web\s*page|webpage|landing\s*page|homepage|storefront|html)\b/i.test(question)
@@ -3384,10 +3500,14 @@ async function composeVibeReply(
   const { attachHard } = await import("@/lib/noctis-hard");
   const rawPreMathOut = attachHard(scenario, attachLedger(scenario, await auditAnswer(scenario, sealed, record)));
   const { auditAndAnnotateProseMath } = await import("@/lib/noctis-math-verifier.server");
-  const rawFinalOut =
+  const rawAfterMath =
     !wantsRawJson && !rawPreMathOut.trim().startsWith("{")
       ? auditAndAnnotateProseMath(rawPreMathOut).annotatedMarkdown
       : rawPreMathOut;
+  const rawFinalOut =
+    !wantsRawJson && !rawAfterMath.trim().startsWith("{")
+      ? enforceEvidenceGuardPostAudit(question, rawAfterMath)
+      : rawAfterMath;
   const appendNdkrsFooter =
     ndkrsGrounding.footer &&
     !wantsRawJson &&
