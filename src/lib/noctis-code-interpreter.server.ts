@@ -441,17 +441,20 @@ export async function runAutonomousCodeInterpreterLoop(
     const sysPrompt = [
       "You are the Noctis Autonomous Code Interpreter.",
       "Write a clean, self-contained Python 3 script that solves the user's request.",
-      "RULES:",
-      "1. Prefer Python standard library (math, statistics, csv, json, datetime, struct, zlib) so it runs in <1s with zero network needed. If a chart PNG is requested and matplotlib is unnecessary, you may either write a pure-stdlib PNG or declare `PACKAGES: matplotlib` (only if truly needed).",
-      "2. Read any user-attached input files from `os.environ.get('NOCTIS_IN_DIR', '/vercel/sandbox/input')`.",
-      "3. Write ALL downloadable output files (CSV, PNG, JSON, TXT, SVG, HTML) into `os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out')` (call `os.makedirs(out_dir, exist_ok=True)`).",
+      "STRICT RULES:",
+      "1. USE PYTHON STANDARD LIBRARY ONLY (`csv`, `json`, `math`, `statistics`, `os`, `collections`, `datetime`, `struct`, `zlib`). NEVER import `pandas`, `numpy`, `matplotlib`, or `scipy` unless the user explicitly asks for them AND you declare `PACKAGES: <pkg>` at the top — otherwise `ModuleNotFoundError` will occur because default egress is `deny-all`.",
+      "2. ALWAYS read attached input files from `os.path.join(os.environ.get('NOCTIS_IN_DIR', '/vercel/sandbox/input'), '<exact_filename>')`. NEVER use placeholder paths like 'path_to_your_csv_file.csv'.",
+      "3. Write ALL requested output files (CSV, JSON, PNG, TXT, SVG, HTML) into `os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out')` (call `os.makedirs(out_dir, exist_ok=True)`).",
       "4. Print clear, concise numerical results and verification summaries to stdout.",
-      "5. Respond with optional `PACKAGES: none` (or comma-separated PyPI names) followed by a single ```python ... ``` block.",
+      "5. Output ONLY a single ```python ... ``` block (and optional `PACKAGES: none` line before it).",
     ].join("\n");
 
     const fileListNote =
       inputFiles.length > 0
-        ? `\n\nMounted input files in NOCTIS_IN_DIR: ${inputFiles.map((f) => `${f.filename} (${f.content.length} bytes)`).join(", ")}`
+        ? `\n\nMOUNTED INPUT FILES AVAILABLE RIGHT NOW IN os.environ['NOCTIS_IN_DIR']:\n` +
+          inputFiles
+            .map((f) => `- Filename: ${f.filename} (${f.content.length} bytes) | First 3 lines:\n${f.content.split(/\r?\n/).slice(0, 3).join("\n")}`)
+            .join("\n")
         : "";
     const authored = await callOpenAiJson(sysPrompt, `${prompt}${fileListNote}`);
     if (authored) {
@@ -625,9 +628,16 @@ export async function runAutonomousCodeInterpreterLoop(
 
         // Autonomous Self-Debugging Loop: feed exact stderr traceback back to LLM
         if (attempt < maxAttempts) {
+          const extraHint = /ModuleNotFoundError/i.test(stderr)
+            ? "\nCRITICAL FIX HINT: A third-party module is NOT installed in this deny-all sandbox. Rewrite the script using ONLY Python 3 standard library (`csv`, `json`, `math`, `statistics`, `os`, `struct`, `zlib`)."
+            : "";
+          const filesHint =
+            inputFiles.length > 0
+              ? `\nMOUNTED INPUT FILES IN os.environ['NOCTIS_IN_DIR']: ${inputFiles.map((f) => f.filename).join(", ")}`
+              : "";
           const repairedRaw = await callOpenAiJson(
-            "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback. Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Write output files to `os.environ.get('NOCTIS_OUT_DIR', '/vercel/sandbox/out')`.",
-            `ORIGINAL TASK:\n${prompt}\n\nFAILING PYTHON SCRIPT (Attempt ${attempt}):\n\`\`\`python\n${currentCode}\n\`\`\`\n\nSTDERR TRACEBACK:\n\`\`\`text\n${stderr || "(non-zero exit with empty stderr)"}\n\`\`\``,
+            "You are Noctis's autonomous Python debugger. Fix the exact bug shown in the stderr traceback using Python 3 standard library ONLY (no pandas/numpy). Return `REPAIR_NOTE: <1-sentence explanation>` and a single fixed ```python ... ``` block. Always read inputs from `os.environ['NOCTIS_IN_DIR']` and write outputs to `os.environ['NOCTIS_OUT_DIR']`.",
+            `ORIGINAL TASK:\n${prompt}${filesHint}${extraHint}\n\nFAILING PYTHON SCRIPT (Attempt ${attempt}):\n\`\`\`python\n${currentCode}\n\`\`\`\n\nSTDERR TRACEBACK:\n\`\`\`text\n${stderr || "(non-zero exit with empty stderr)"}\n\`\`\``,
           );
           if (!repairedRaw) break;
           const parsedRepair = parseCodeAndPackagesFromLlm(repairedRaw);

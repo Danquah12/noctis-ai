@@ -1985,8 +1985,9 @@ async function executeVibeReply(
     runAutonomousCodeInterpreterLoop,
     formatCodeInterpreterReport,
   } = await import("@/lib/noctis-code-interpreter.server");
-  if (isAutonomousCodeInterpreterQuery(effectiveLatest)) {
-    const ciRes = await runAutonomousCodeInterpreterLoop(effectiveLatest, {
+  if (isAutonomousCodeInterpreterQuery(rawLastContent) || isAutonomousCodeInterpreterQuery(effectiveLatest)) {
+    const rawCiPrompt = isAutonomousCodeInterpreterQuery(rawLastContent) ? rawLastContent : effectiveLatest;
+    const ciRes = await runAutonomousCodeInterpreterLoop(rawCiPrompt, {
       threadKey: effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined,
       maxAttempts: 3,
     });
