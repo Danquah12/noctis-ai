@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { getSql } from "./db.ts";
-import { OPENAI_KEY } from "./openai-key.server.ts";
+import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
 import { evaluateSandboxSecurityGate } from "./noctis-microvm-sandbox.server.ts";
 
 export interface SandboxExportedFile {
@@ -297,34 +297,13 @@ export function isAutonomousCodeInterpreterQuery(prompt: string): boolean {
 }
 
 async function callOpenAiJson(systemPrompt: string, userPrompt: string): Promise<string | null> {
-  const apiKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
-  if (!apiKey) return null;
-  try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: process.env.NOCTIS_CODE_INTERPRETER_MODEL || "gpt-4o-mini",
-        temperature: 0.1,
-        max_tokens: 1800,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(18_000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    return data.choices?.[0]?.message?.content?.trim() || null;
-  } catch {
-    return null;
-  }
+  const res = await callNoctisActiveLlm(systemPrompt, userPrompt, {
+    temperature: 0.1,
+    maxTokens: 1800,
+    timeoutMs: 18_000,
+    modelOverride: process.env.NOCTIS_CODE_INTERPRETER_MODEL || "gpt-4o-mini",
+  });
+  return res?.content || null;
 }
 
 function parseCodeAndPackagesFromLlm(raw: string): { code: string; packages: string[]; repairNote?: string } {

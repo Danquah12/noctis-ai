@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 import { validateSafeSourceAcquisition } from "./noctis-deep-research.ts";
-import { OPENAI_KEY } from "./openai-key.server.ts";
+import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
 
 export interface LiveSearchSource {
   title: string;
@@ -24,6 +24,10 @@ export interface LiveSearchSource {
     | "ddg-html"
     | "tavily-api"
     | "brave-api"
+    | "exa-api"
+    | "serper-api"
+    | "arxiv-api"
+    | "pubmed-ncbi"
     | "wikipedia-api"
     | "crossref-doi"
     | "hn-algolia"
@@ -552,6 +556,66 @@ export async function performLiveWebSearch(query: string): Promise<LiveSearchSou
         }
       }
 
+      const exaKey = (process.env.EXA_API_KEY || "").trim();
+      if (exaKey) {
+        try {
+          const res = await fetch("https://api.exa.ai/search", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-api-key": exaKey },
+            body: JSON.stringify({ query: cleanQuery, numResults: 4, contents: { text: { maxCharacters: 400 } } }),
+            signal: AbortSignal.timeout(4000),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              results?: Array<{ title?: string; url?: string; text?: string; publishedDate?: string }>;
+            };
+            return (data.results || [])
+              .filter((r) => r.url && r.title)
+              .slice(0, 4)
+              .map((r) => ({
+                title: String(r.title).slice(0, 140),
+                url: String(r.url),
+                snippet: sanitize(String(r.url), String(r.text || r.title)),
+                sourceTier: classifySourceTier(String(r.url)),
+                publishedDate: r.publishedDate ? String(r.publishedDate).slice(0, 10) : undefined,
+                engine: "exa-api" as const,
+              }));
+          }
+        } catch {
+          /* continue */
+        }
+      }
+
+      const serperKey = (process.env.SERPER_API_KEY || "").trim();
+      if (serperKey) {
+        try {
+          const res = await fetch("https://google.serper.dev/search", {
+            method: "POST",
+            headers: { "content-type": "application/json", "X-API-KEY": serperKey },
+            body: JSON.stringify({ q: cleanQuery, num: 4 }),
+            signal: AbortSignal.timeout(4000),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              organic?: Array<{ title?: string; link?: string; snippet?: string; date?: string }>;
+            };
+            return (data.organic || [])
+              .filter((r) => r.link && r.title)
+              .slice(0, 4)
+              .map((r) => ({
+                title: String(r.title).slice(0, 140),
+                url: String(r.link),
+                snippet: sanitize(String(r.link), String(r.snippet || r.title)),
+                sourceTier: classifySourceTier(String(r.link)),
+                publishedDate: r.date ? String(r.date).slice(0, 16) : undefined,
+                engine: "serper-api" as const,
+              }));
+          }
+        } catch {
+          /* continue */
+        }
+      }
+
       // Zero-key DuckDuckGo HTML open-web fallback
       try {
         const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`, {
@@ -656,8 +720,7 @@ async function synthesizeGroundedAnswerWithCitations(
   query: string,
   sources: LiveSearchSource[],
 ): Promise<{ text: string; mode: "LLM_CITED_SYNTHESIS" | "EXTRACTIVE_GROUNDED_FALLBACK" }> {
-  const apiKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
-  if (apiKey && sources.length > 0) {
+  if (sources.length > 0) {
     const contextBlock = sources
       .slice(0, 6)
       .map(
@@ -665,40 +728,18 @@ async function synthesizeGroundedAnswerWithCitations(
           `[${i + 1}] Title: ${s.title}\nURL: ${s.url}\nSnippet: ${s.snippet}${s.pageExcerpt ? `\nFetched Page Excerpt: ${s.pageExcerpt.slice(0, 900)}` : ""}`,
       )
       .join("\n\n");
-    try {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: process.env.NOCTIS_SEARCH_SYNTHESIS_MODEL || "gpt-4o-mini",
-          temperature: 0.15,
-          max_tokens: 750,
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are Noctis's Grounded Live-Web Synthesis Engine. Answer the user's question directly and clearly using ONLY the verified numbered sources provided below. Cite factual claims inline using [1], [2], etc. Do NOT invent URLs, statistics, dates, or claims not supported by the sources. If the sources do not cover part of the question, state that plainly in one sentence.",
-            },
-            {
-              role: "user",
-              content: `USER QUESTION:\n${query}\n\nVERIFIED LIVE SOURCES:\n${contextBlock}`,
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const synthesized = data.choices?.[0]?.message?.content?.trim();
-        if (synthesized && synthesized.length > 40) {
-          return { text: synthesized, mode: "LLM_CITED_SYNTHESIS" };
-        }
-      }
-    } catch {
-      /* fall through to deterministic extractive synthesis */
+    const llmRes = await callNoctisActiveLlm(
+      "You are Noctis's Grounded Live-Web Synthesis Engine. Answer the user's question directly and clearly using ONLY the verified numbered sources provided below. Cite factual claims inline using [1], [2], etc. Do NOT invent URLs, statistics, dates, or claims not supported by the sources. If the sources do not cover part of the question, state that plainly in one sentence.",
+      `USER QUESTION:\n${query}\n\nVERIFIED LIVE SOURCES:\n${contextBlock}`,
+      {
+        temperature: 0.15,
+        maxTokens: 750,
+        timeoutMs: 12_000,
+        modelOverride: process.env.NOCTIS_SEARCH_SYNTHESIS_MODEL || "gpt-4o-mini",
+      },
+    );
+    if (llmRes?.content && llmRes.content.length > 40) {
+      return { text: llmRes.content, mode: "LLM_CITED_SYNTHESIS" };
     }
   }
 

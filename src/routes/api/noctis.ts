@@ -38,6 +38,16 @@ export const Route = createFileRoute("/api/noctis")({
       OPTIONS: async () => new Response(null, { status: 204, headers: CORS_HEADERS }),
       GET: async ({ request }) => {
         const url = new URL(request.url);
+        if (url.searchParams.get("sovereign_status") === "1" || url.searchParams.get("search_providers") === "1") {
+          const { getNoctisSovereignStatus } = await import("@/lib/noctis-sovereign-llm.server");
+          const status = await getNoctisSovereignStatus();
+          return Response.json({ ok: true, ...status }, { headers: CORS_HEADERS });
+        }
+        if (url.searchParams.get("audit_package") === "1") {
+          const { buildComplianceReadinessPackage } = await import("@/lib/noctis-compliance-readiness.server");
+          const pkg = buildComplianceReadinessPackage();
+          return Response.json({ ok: true, ...pkg }, { headers: CORS_HEADERS });
+        }
         const sandboxFileId = url.searchParams.get("sandbox_file_id");
         if (sandboxFileId) {
           const { resolveSandboxOutputFile } = await import("@/lib/noctis-code-interpreter.server");

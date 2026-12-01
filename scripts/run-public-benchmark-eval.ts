@@ -150,6 +150,97 @@ const CODE_BENCH_ITEMS: CodeBenchItem[] = [
       "assert rotate_cw([[42]]) == [[42]]",
     ].join("\n"),
   },
+  // Additional 10 HumanEval + 5 MBPP items (Total 25 real Python execution items)
+  {
+    id: "HE-005",
+    suite: "HumanEval",
+    prompt: "Write a Python function `intersperse(numbers: list[int], delimeter: int) -> list[int]` that inserts `delimeter` between every two consecutive elements of `numbers`.",
+    testHarness: "assert intersperse([], 4) == []\nassert intersperse([1, 2, 3], 4) == [1, 4, 2, 4, 3]\nassert intersperse([5], 9) == [5]",
+  },
+  {
+    id: "HE-006",
+    suite: "HumanEval",
+    prompt: "Write a Python function `parse_nested_parens(paren_string: str) -> list[int]` that takes space-separated balanced parenthesis groups and returns the maximum nesting depth of each group.",
+    testHarness: "assert parse_nested_parens('(()()) ((())) () ((())()())') == [2, 3, 1, 3]\nassert parse_nested_parens('() (()) ((())) (((())))') == [1, 2, 3, 4]",
+  },
+  {
+    id: "HE-007",
+    suite: "HumanEval",
+    prompt: "Write a Python function `filter_by_substring(strings: list[str], substring: str) -> list[str]` that returns only the strings containing `substring`.",
+    testHarness: "assert filter_by_substring([], 'a') == []\nassert filter_by_substring(['abc', 'bacd', 'cde', 'array'], 'a') == ['abc', 'bacd', 'array']",
+  },
+  {
+    id: "HE-008",
+    suite: "HumanEval",
+    prompt: "Write a Python function `sum_product(numbers: list[int]) -> tuple[int, int]` that returns `(sum, product)` of `numbers`, with empty sum = 0 and empty product = 1.",
+    testHarness: "assert sum_product([]) == (0, 1)\nassert sum_product([1, 2, 3, 4]) == (10, 24)\nassert sum_product([10]) == (10, 10)",
+  },
+  {
+    id: "HE-009",
+    suite: "HumanEval",
+    prompt: "Write a Python function `rolling_max(numbers: list[int]) -> list[int]` that returns the list of running maximum values up to each index.",
+    testHarness: "assert rolling_max([]) == []\nassert rolling_max([1, 2, 3, 2, 3, 4, 2]) == [1, 2, 3, 3, 3, 4, 4]",
+  },
+  {
+    id: "HE-010",
+    suite: "HumanEval",
+    prompt: "Write a Python function `greatest_common_divisor(a: int, b: int) -> int` returning the greatest common divisor of two integers.",
+    testHarness: "assert greatest_common_divisor(3, 5) == 1\nassert greatest_common_divisor(25, 15) == 5\nassert greatest_common_divisor(49, 14) == 7",
+  },
+  {
+    id: "HE-011",
+    suite: "HumanEval",
+    prompt: "Write a Python function `all_prefixes(string: str) -> list[str]` returning all non-empty prefixes of `string` from shortest to longest.",
+    testHarness: "assert all_prefixes('abc') == ['a', 'ab', 'abc']\nassert all_prefixes('') == []",
+  },
+  {
+    id: "HE-012",
+    suite: "HumanEval",
+    prompt: "Write a Python function `count_distinct_characters(string: str) -> int` returning the number of distinct characters in `string` case-insensitively.",
+    testHarness: "assert count_distinct_characters('xyzXYZ') == 3\nassert count_distinct_characters('Jerry') == 4\nassert count_distinct_characters('') == 0",
+  },
+  {
+    id: "HE-013",
+    suite: "HumanEval",
+    prompt: "Write a Python function `remove_duplicates(numbers: list[int]) -> list[int]` that removes ALL elements that occur more than once in `numbers`, keeping remaining elements in original order.",
+    testHarness: "assert remove_duplicates([1, 2, 3, 2, 4]) == [1, 3, 4]\nassert remove_duplicates([1, 1, 2, 2]) == []",
+  },
+  {
+    id: "HE-014",
+    suite: "HumanEval",
+    prompt: "Write a Python function `flip_case(string: str) -> str` that swaps lowercase letters to uppercase and uppercase letters to lowercase.",
+    testHarness: "assert flip_case('Hello!') == 'hELLO!'\nassert flip_case('Noctis123') == 'nOCTIS123'",
+  },
+  {
+    id: "MBPP-06",
+    suite: "MBPP",
+    prompt: "Write a Python function `two_sum(nums: list[int], target: int) -> list[int]` returning the two distinct 0-based indices whose values sum to `target`.",
+    testHarness: "assert sorted(two_sum([2, 7, 11, 15], 9)) == [0, 1]\nassert sorted(two_sum([3, 2, 4], 6)) == [1, 2]",
+  },
+  {
+    id: "MBPP-07",
+    suite: "MBPP",
+    prompt: "Write a Python function `is_anagram(a: str, b: str) -> bool` checking whether two strings are anagrams (ignoring spaces and case).",
+    testHarness: "assert is_anagram('Listen', 'Silent') is True\nassert is_anagram('Astronomer', 'Moon starer') is True\nassert is_anagram('hello', 'world') is False",
+  },
+  {
+    id: "MBPP-08",
+    suite: "MBPP",
+    prompt: "Write a Python function `flatten(nested: list) -> list` that recursively flattens arbitrarily nested lists into a single flat list.",
+    testHarness: "assert flatten([1, [2, [3, 4], 5], 6]) == [1, 2, 3, 4, 5, 6]\nassert flatten([]) == []",
+  },
+  {
+    id: "MBPP-09",
+    suite: "MBPP",
+    prompt: "Write a Python function `max_subarray_sum(nums: list[int]) -> int` returning the maximum contiguous subarray sum (Kadane's algorithm) for non-empty `nums`.",
+    testHarness: "assert max_subarray_sum([-2,1,-3,4,-1,2,1,-5,4]) == 6\nassert max_subarray_sum([-5,-2,-8]) == -2",
+  },
+  {
+    id: "MBPP-10",
+    suite: "MBPP",
+    prompt: "Write a Python function `roman_to_int(s: str) -> int` converting a valid uppercase Roman numeral string to an integer.",
+    testHarness: "assert roman_to_int('III') == 3\nassert roman_to_int('LVIII') == 58\nassert roman_to_int('MCMXCIV') == 1994",
+  },
 ];
 
 const MCQ_BENCH_ITEMS: McqBenchItem[] = [
@@ -283,6 +374,112 @@ const MCQ_BENCH_ITEMS: McqBenchItem[] = [
     },
     correctLetter: "C",
   },
+  // Additional 10 MedQA-USMLE + 5 GPQA-Quant items (Total 25 MCQ items -> 50 total benchmark items)
+  {
+    id: "MED-06",
+    suite: "MedQA-USMLE",
+    question: "A 32-year-old woman with type 1 diabetes presents with Kussmaul respirations, glucose 540 mg/dL, pH 7.12, HCO3- 10 mEq/L, and serum K+ 3.1 mEq/L. What should be administered BEFORE initiating an IV insulin infusion?",
+    choices: { A: "IV sodium bicarbonate", B: "IV potassium chloride replacement", C: "Oral metformin", D: "IV mannitol" },
+    correctLetter: "B",
+  },
+  {
+    id: "MED-07",
+    suite: "MedQA-USMLE",
+    question: "A 70-year-old man on warfarin for atrial fibrillation presents with an INR of 9.5 and active gastrointestinal bleeding. What is the fastest reversal agent to restore clotting factors?",
+    choices: { A: "Oral vitamin K alone", B: "4-factor prothrombin complex concentrate (4F-PCC) plus IV vitamin K", C: "Protamine sulfate", D: "Idarucizumab" },
+    correctLetter: "B",
+  },
+  {
+    id: "MED-08",
+    suite: "MedQA-USMLE",
+    question: "A 4-year-old unvaccinated child presents with high fever, muffled voice, drooling, and sitting in a tripod position. Lateral neck X-ray shows a 'thumbprint sign'. What is the most likely causative organism?",
+    choices: { A: "Parainfluenza virus type 1", B: "Haemophilus influenzae type b", C: "Bordetella pertussis", D: "Respiratory syncytial virus" },
+    correctLetter: "B",
+  },
+  {
+    id: "MED-09",
+    suite: "MedQA-USMLE",
+    question: "A 52-year-old man with cirrhosis presents with fever, diffuse abdominal pain, and ascites. Paracentesis yields ascitic fluid with 420 polymorphonuclear leukocytes (PMNs)/mm3. What is the first-line empiric IV antibiotic?",
+    choices: { A: "IV cefotaxime or ceftriaxone", B: "Oral vancomycin", C: "Oral doxycycline", D: "IV acyclovir" },
+    correctLetter: "A",
+  },
+  {
+    id: "MED-10",
+    suite: "MedQA-USMLE",
+    question: "A 29-year-old woman presents with sudden pleuritic chest pain, tachycardia (HR 118), SpO2 89%, and unilateral calf swelling 10 days after knee arthroscopy. Wells score is 7.5. What is the diagnostic test of choice (assuming normal renal function)?",
+    choices: { A: "D-dimer assay alone", B: "CT pulmonary angiography (CTPA)", C: "Transthoracic echocardiogram only", D: "Spirometry" },
+    correctLetter: "B",
+  },
+  {
+    id: "MED-11",
+    suite: "MedQA-USMLE",
+    question: "A 64-year-old man develops acute tearing chest pain radiating to the interscapular back; BP is 194/106 mmHg in the right arm and 152/84 mmHg in the left arm. What is the immediate first-line IV pharmacologic strategy while preparing emergent CT angiography?",
+    choices: { A: "IV nitroprusside alone without beta blockade", B: "IV beta-blocker (esmolol or labetalol) first to reduce heart rate and shear stress", C: "IV alteplase thrombolysis", D: "High-dose IV heparin bolus" },
+    correctLetter: "B",
+  },
+  {
+    id: "MED-12",
+    suite: "MedQA-USMLE",
+    question: "A 40-year-old woman presents with heat intolerance, weight loss, exophthalmos, pretibial myxedema, suppressed TSH (<0.01), and elevated free T4. Which antibody mediates this condition?",
+    choices: { A: "Anti-thyroid peroxidase only", B: "TSH-receptor stimulating immunoglobulin (TSI / TRAb)", C: "Anti-mitochondrial antibody", D: "Anti-double-stranded DNA" },
+    correctLetter: "B",
+  },
+  {
+    id: "MED-13",
+    suite: "MedQA-USMLE",
+    question: "A patient intentionally ingests 25 grams of acetaminophen 6 hours ago. Rumack-Matthew nomogram plots above the treatment line. What is the specific antidote?",
+    choices: { A: "Flumazenil", B: "Naloxone", C: "N-acetylcysteine (NAC)", D: "Fomepizole" },
+    correctLetter: "C",
+  },
+  {
+    id: "MED-14",
+    suite: "MedQA-USMLE",
+    question: "A 75-year-old woman develops new unilateral temporal headache, jaw claudication, and ESR 98 mm/h. What is the immediate next step to prevent permanent blindness?",
+    choices: { A: "Wait 7 days for temporal artery biopsy results before treating", B: "Start high-dose systemic corticosteroids immediately and schedule biopsy", C: "Prescribe sumatriptan", D: "Perform lumbar puncture first" },
+    correctLetter: "B",
+  },
+  {
+    id: "MED-15",
+    suite: "MedQA-USMLE",
+    question: "A trauma patient suffers a blunt chest injury and develops hypotension, jugular venous distension, muffled heart sounds, and pulsus paradoxus. Which triad describes this presentation?",
+    choices: { A: "Virchow's triad", B: "Cushing's triad", C: "Beck's triad (cardiac tamponade)", D: "Charcot's triad" },
+    correctLetter: "C",
+  },
+  {
+    id: "GPQA-06",
+    suite: "GPQA-Quant",
+    question: "Under Amdahl's Law, if 80% of a program is parallelizable and 20% is strictly serial, what is the theoretical maximum speedup as the number of processors approaches infinity?",
+    choices: { A: "4x", B: "5x", C: "8x", D: "20x" },
+    correctLetter: "B",
+  },
+  {
+    id: "GPQA-07",
+    suite: "GPQA-Quant",
+    question: "How many usable host IPv4 addresses exist inside a standard `/26` CIDR subnet (excluding network and broadcast addresses)?",
+    choices: { A: "30", B: "62", C: "64", D: "126" },
+    correctLetter: "B",
+  },
+  {
+    id: "GPQA-08",
+    suite: "GPQA-Quant",
+    question: "In Raft consensus with a 5-node cluster (N = 5), what is the maximum number of simultaneous node failures the cluster can tolerate while still committing new log entries?",
+    choices: { A: "1 node", B: "2 nodes", C: "3 nodes", D: "4 nodes" },
+    correctLetter: "B",
+  },
+  {
+    id: "GPQA-09",
+    suite: "GPQA-Quant",
+    question: "According to Little's Law (L = lambda * W), if a microservice processes 250 requests/second with an average latency of 80 ms (0.08 s), what is the average number of concurrent requests in the system?",
+    choices: { A: "10", B: "20", C: "40", D: "200" },
+    correctLetter: "B",
+  },
+  {
+    id: "GPQA-10",
+    suite: "GPQA-Quant",
+    question: "What is the minimum number of bits of entropy in a uniformly random 32-character lowercase hexadecimal SHA-256 prefix (each hex digit carries 4 bits)?",
+    choices: { A: "64 bits", B: "96 bits", C: "128 bits", D: "256 bits" },
+    correctLetter: "C",
+  },
 ];
 
 async function callModel(system: string, user: string): Promise<string> {
@@ -411,7 +608,7 @@ async function main() {
   console.log("\nCATEGORY BREAKDOWN:", JSON.stringify(bySuite, null, 2));
   console.log(`OVERALL PASS@1: ${totalPassed}/${results.length} (${overallPct}%)`);
 
-  const outPath = path.join(process.cwd(), "data", "public-benchmark-eval-results.json");
+  const outPath = path.join(process.cwd(), "data", "public-benchmark-50-results.json");
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(
     outPath,
