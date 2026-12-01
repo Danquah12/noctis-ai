@@ -1521,6 +1521,33 @@ export const Route = createFileRoute("/api/noctis")({
           );
           return Response.json(revoked, { headers: { "cache-control": "no-store" } });
         }
+        if (body?.memoryAction) {
+          const { saveNoctisMemory, listNoctisMemories, forgetNoctisMemory } = await import(
+            "@/lib/noctis-memory.server"
+          );
+          const scope = typeof body?.scope === "string" && body.scope.trim() ? body.scope.trim() : "default";
+          if (body.memoryAction === "add" && typeof body?.fact === "string" && body.fact.trim()) {
+            const saved = await saveNoctisMemory(body.fact.trim(), scope);
+            const list = await listNoctisMemories(scope);
+            return Response.json(
+              { ok: true, action: "add", saved: saved.saved, duplicate: saved.duplicate, sqlBacked: list.sqlBacked, count: list.memories.length, memories: list.memories },
+              { headers: CORS_HEADERS },
+            );
+          }
+          if (body.memoryAction === "delete" && typeof body?.target === "string" && body.target.trim()) {
+            const del = await forgetNoctisMemory(body.target.trim(), scope);
+            const list = await listNoctisMemories(scope);
+            return Response.json(
+              { ok: true, action: "delete", deletedCount: del.deletedCount, sqlBacked: list.sqlBacked, count: list.memories.length, memories: list.memories },
+              { headers: CORS_HEADERS },
+            );
+          }
+          const list = await listNoctisMemories(scope);
+          return Response.json(
+            { ok: true, action: "list", sqlBacked: list.sqlBacked, count: list.memories.length, memories: list.memories },
+            { headers: CORS_HEADERS },
+          );
+        }
         if (body?.train || Array.isArray(body?.rules)) {
           const { trainPair, rememberRule, trainingStatus } = await import("@/lib/noctis-train.server");
           const list = Array.isArray(body.train) ? body.train : body.train ? [body.train] : [];

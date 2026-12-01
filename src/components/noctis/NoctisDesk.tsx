@@ -3697,6 +3697,225 @@ function extractInteractiveHtmlOrSvgArtifact(markdown: string): ExtractedInterac
   return null;
 }
 
+function NoctisMemoryManagerButton() {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [memories, setMemories] = useState<Array<{ id: string; category: string; fact: string; createdAt: string }>>([]);
+  const [sqlBacked, setSqlBacked] = useState(false);
+  const [query, setQuery] = useState("");
+  const [newFact, setNewFact] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const loadMemories = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/noctis?memories=1");
+      const j = (await res.json()) as {
+        ok?: boolean;
+        sqlBacked?: boolean;
+        memories?: Array<{ id: string; category: string; fact: string; createdAt: string }>;
+      };
+      if (j.ok && Array.isArray(j.memories)) {
+        setMemories(j.memories);
+        setSqlBacked(Boolean(j.sqlBacked));
+      }
+    } catch {
+      /* ignore network hiccup */
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      void loadMemories();
+    }
+  }, [open]);
+
+  const handleAdd = async () => {
+    const clean = newFact.trim();
+    if (!clean) return;
+    setBusyId("__add__");
+    try {
+      const res = await fetch("/api/noctis", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ memoryAction: "add", fact: clean }),
+      });
+      const j = (await res.json()) as {
+        ok?: boolean;
+        sqlBacked?: boolean;
+        memories?: Array<{ id: string; category: string; fact: string; createdAt: string }>;
+      };
+      if (j.ok && Array.isArray(j.memories)) {
+        setMemories(j.memories);
+        setSqlBacked(Boolean(j.sqlBacked));
+        setNewFact("");
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setBusyId(id);
+    try {
+      const res = await fetch("/api/noctis", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ memoryAction: "delete", target: id }),
+      });
+      const j = (await res.json()) as {
+        ok?: boolean;
+        sqlBacked?: boolean;
+        memories?: Array<{ id: string; category: string; fact: string; createdAt: string }>;
+      };
+      if (j.ok && Array.isArray(j.memories)) {
+        setMemories(j.memories);
+        setSqlBacked(Boolean(j.sqlBacked));
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const filtered = memories.filter((m) =>
+    !query.trim() ||
+    m.fact.toLowerCase().includes(query.toLowerCase()) ||
+    m.category.toLowerCase().includes(query.toLowerCase()) ||
+    m.id.toLowerCase().includes(query.toLowerCase()),
+  );
+
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="memory-manager-open-btn"
+        title="Open Visual Persistent SQL Memory Manager"
+        onClick={() => setOpen(true)}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition hover:border-emerald-400/55 hover:bg-emerald-500/20"
+      >
+        <span>Manage Memory</span>
+        {memories.length > 0 ? (
+          <span className="rounded-full bg-emerald-400/25 px-1.5 text-[10px] font-mono text-emerald-100">
+            {memories.length}
+          </span>
+        ) : null}
+      </button>
+
+      {open ? (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-end bg-black/60 backdrop-blur-sm"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            data-testid="memory-manager-drawer"
+            className="flex h-full w-full max-w-md flex-col border-l border-white/12 bg-[#0b101b] p-5 text-zinc-100 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Noctis Persistent SQL Memory</h3>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  {sqlBacked ? "Connected to Neon Postgres (noctis_user_memories)" : "Active Memory Vault"} ·{" "}
+                  {memories.length} saved
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void loadMemories()}
+                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/10"
+                >
+                  {loading ? "Syncing..." : "Refresh"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/10"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newFact}
+                  onChange={(e) => setNewFact(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleAdd();
+                    }
+                  }}
+                  placeholder="Add a persistent preference, project, or fact..."
+                  className="min-w-0 flex-1 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-[#e4b86a]/60 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={busyId === "__add__" || !newFact.trim()}
+                  onClick={() => void handleAdd()}
+                  className="shrink-0 rounded-xl bg-[#e4b86a] px-3 py-2 text-xs font-semibold text-[#181207] transition hover:bg-[#f0c97e] disabled:opacity-50"
+                >
+                  {busyId === "__add__" ? "Saving..." : "Save"}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search saved memories by keyword, category, or ID..."
+                className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-4 flex-1 space-y-2.5 overflow-y-auto pr-1">
+              {filtered.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.02] p-6 text-center text-xs text-zinc-400">
+                  {loading
+                    ? "Loading persistent memories..."
+                    : "No saved memories match yet. Save one above or use /remember in chat."}
+                </div>
+              ) : (
+                filtered.map((mem) => (
+                  <div
+                    key={mem.id}
+                    className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 transition hover:border-white/20"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-full bg-[#e4b86a]/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[#f2cb7f]">
+                          {mem.category}
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-500">{mem.id}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === mem.id}
+                        onClick={() => void handleDelete(mem.id)}
+                        className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                      >
+                        {busyId === mem.id ? "Deleting..." : "Delete"}
+                      </button>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-zinc-200">{mem.fact}</p>
+                    <p className="mt-1.5 text-[10px] text-zinc-500">
+                      Saved {new Date(mem.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function NoctisInteractiveArtifactPreview({ markdown }: { markdown: string }) {
   const artifact = extractInteractiveHtmlOrSvgArtifact(markdown);
   const [mode, setMode] = useState<"preview" | "code">("preview");
@@ -7580,6 +7799,7 @@ export function NoctisDesk() {
         className="mb-1.5 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]"
       >
         {[
+          { cmd: "/agent ", label: "Multi-Agent", title: "Chain Research + Firecracker Python + 4-Model Consensus + DOCX/PDF" },
           { cmd: "/code ", label: "Code & Chart", title: "Run Python in Firecracker MicroVM & export downloadable files" },
           { cmd: "/deepsearch ", label: "DeepSearch", title: "Multi-hop Google Search + Crossref + downloadable PDF/DOCX" },
           { cmd: "/consensus ", label: "4-Model Consensus", title: "Verify across Llama-3.3-70B, Gemini, GPT & Grok" },
@@ -7594,7 +7814,7 @@ export function NoctisDesk() {
             title={chip.title}
             onClick={() => {
               const trimmedDraft = draft.trimStart();
-              const stripped = trimmedDraft.replace(/^\/(?:code|deepsearch|consensus|auto|remember)\s*/i, "");
+              const stripped = trimmedDraft.replace(/^\/(?:agent|code|deepsearch|consensus|auto|remember)\s*/i, "");
               const nextDraft = isActive ? stripped : `${chip.cmd}${stripped}`;
               setDraft(nextDraft);
               setSlashMenuDismissed(true);
@@ -7617,6 +7837,7 @@ export function NoctisDesk() {
           </button>
           );
         })}
+        <NoctisMemoryManagerButton />
       </div>
       <div
         className="noctis-composer-pill flex min-w-0 items-center gap-1.5 rounded-[28px] py-1.5 pr-2 pl-2 ring-1 ring-white/12 shadow-[0_8px_30px_rgba(0,0,0,0.22)] transition-colors duration-200"

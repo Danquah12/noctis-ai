@@ -1848,7 +1848,7 @@ async function executeVibeReply(
     };
   }
 
-  const isExplicitFrontierSlash = /^\/(?:deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
     effectiveLatest.trim(),
   );
 
@@ -1979,6 +1979,26 @@ async function executeVibeReply(
           `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmd.kind}).`,
         ),
         "general_chat",
+      ),
+    };
+  }
+
+  const {
+    isMultiAgentWorkflowQuery,
+    executeMultiAgentWorkflow,
+    formatMultiAgentWorkflowReport,
+  } = await import("@/lib/noctis-agent-workflow.server");
+  if (isMultiAgentWorkflowQuery(effectiveLatest)) {
+    const agentRes = await executeMultiAgentWorkflow(effectiveLatest, {
+      threadKey: effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined,
+    });
+    return {
+      text: finishText(
+        withThink(
+          formatMultiAgentWorkflowReport(agentRes),
+          `Executed Noctis Multi-Agent Autonomous Mission (NOCTIS-AGENT-001 · ${agentRes.stages.filter((s) => s.status === "COMPLETED").length}/3 specialist agents completed, ${agentRes.exportedArtifacts.length} deliverables exported).`,
+        ),
+        "enterprise",
       ),
     };
   }
@@ -2406,6 +2426,24 @@ async function composeVibeReply(
       text: wrapDeterministicThink(
         memOut,
         `Executed Noctis Persistent Cross-Chat Memory Engine (NOCTIS-MEMORY-001 · action=${memoryCmdStream.kind}).`,
+      ),
+    };
+  }
+
+  const {
+    isMultiAgentWorkflowQuery: isAgentStream,
+    executeMultiAgentWorkflow: execAgentStream,
+    formatMultiAgentWorkflowReport: fmtAgentStream,
+  } = await import("@/lib/noctis-agent-workflow.server");
+  if (!skipAutoSpecialists && isAgentStream(fullQuestion)) {
+    setResolvedRoute("enterprise");
+    const agentRes = await execAgentStream(fullQuestion, {
+      threadKey: turns.length > 0 ? turns[0]?.content?.slice(0, 64) : undefined,
+    });
+    return {
+      text: wrapDeterministicThink(
+        fmtAgentStream(agentRes),
+        `Executed Noctis Multi-Agent Autonomous Mission (NOCTIS-AGENT-001 · ${agentRes.stages.filter((s) => s.status === "COMPLETED").length}/3 specialist agents completed, ${agentRes.exportedArtifacts.length} deliverables exported).`,
       ),
     };
   }
@@ -3308,7 +3346,12 @@ async function composeVibeReply(
   const { auditAnswer } = await import("@/lib/answer-auditor");
   const { attachLedger } = await import("@/lib/noctis-ledger");
   const { attachHard } = await import("@/lib/noctis-hard");
-  const rawFinalOut = attachHard(scenario, attachLedger(scenario, await auditAnswer(scenario, sealed, record)));
+  const rawPreMathOut = attachHard(scenario, attachLedger(scenario, await auditAnswer(scenario, sealed, record)));
+  const { auditAndAnnotateProseMath } = await import("@/lib/noctis-math-verifier.server");
+  const rawFinalOut =
+    !wantsRawJson && !rawPreMathOut.trim().startsWith("{")
+      ? auditAndAnnotateProseMath(rawPreMathOut).annotatedMarkdown
+      : rawPreMathOut;
   const appendNdkrsFooter =
     ndkrsGrounding.footer &&
     !wantsRawJson &&

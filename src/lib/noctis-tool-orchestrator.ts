@@ -71,7 +71,7 @@ const AMBIGUOUS_SINGLE_KEYWORDS = new Set([
  */
 export function matchSovereignTool(query: string): ToolMatchResult | null {
   const trimmed = query.trim();
-  if (/^\/(?:deepsearch|deep-?research|consensus|compare-?models|council|code|python|run|sandbox|auto|remember|memories|forget|search|web)\b/i.test(trimmed)) {
+  if (/^\/(?:agent|mission|workflow|deepsearch|deep-?research|consensus|compare-?models|council|code|python|run|sandbox|auto|remember|memories|forget|search|web)\b/i.test(trimmed)) {
     return null;
   }
 
