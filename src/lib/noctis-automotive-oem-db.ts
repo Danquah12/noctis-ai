@@ -715,7 +715,7 @@ export async function fetchLiveNhtsaRecalls(
   try {
     const res = await fetch(url, {
       headers: { "user-agent": "Noctis-OEM-DB/1.0" },
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(5500),
     });
     if (!res.ok) return { recalls: [], url };
     const data = (await res.json()) as {
@@ -774,24 +774,49 @@ export async function queryAutomotiveOemDatabase(
     }
   }
 
-  // Match OEM powertrains via SQL/catalog
-  const matchedPowertrains = NOCTIS_OEM_POWERTRAIN_CATALOG.filter((rec) => {
-    const tokens = [
-      rec.oem.toLowerCase(),
-      rec.engineCode.toLowerCase(),
-      ...rec.models.map((m) => m.toLowerCase()),
-      ...rec.knownTsbs.map((t) => t.tsbId.toLowerCase()),
-    ];
-    return tokens.some((tok) => {
-      const words = tok.split(/[\s/()-]+/).filter((w) => w.length >= 3 && !/^(gen|the|and|for|v6|v8|i4|i6)$/.test(w));
-      return words.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(lower));
-    });
-  }).slice(0, 3);
+  // Match OEM powertrains via SQL/catalog (prioritizing explicit OEM make & avoiding cross-OEM displacement collisions)
+  const ymm = extractVehicleYmm(prompt);
+  const candidateCatalog = ymm.make
+    ? NOCTIS_OEM_POWERTRAIN_CATALOG.filter((rec) => {
+        const oemUpper = rec.oem.toUpperCase();
+        if (ymm.make === "CHEVROLET") return /CHEVROLET|GM/.test(oemUpper);
+        return oemUpper.includes(ymm.make!);
+      })
+    : [...NOCTIS_OEM_POWERTRAIN_CATALOG];
+
+  const scoredPowertrains = candidateCatalog
+    .map((rec) => {
+      let score = 0;
+      if (ymm.make && rec.oem.toUpperCase().includes(ymm.make)) score += 2;
+      if (
+        ymm.model &&
+        rec.models.some((m) => m.toLowerCase().replace(/[-\s]+/g, "") === ymm.model!.toLowerCase().replace(/[-\s]+/g, ""))
+      ) {
+        score += 4;
+      }
+      const engineTokens = rec.engineCode
+        .toLowerCase()
+        .split(/[\s/()-]+/)
+        .filter((w) => w.length >= 3 && !/^(gen|the|and|for|v6|v8|i4|i6|boxer|turbo|twin|\d\.\dl)$/.test(w));
+      for (const w of engineTokens) {
+        if (new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(lower)) score += 5;
+      }
+      for (const m of rec.models) {
+        if (new RegExp(`\\b${m.replace(/[-\s]+/g, "[-\\s]*")}\\b`, "i").test(lower)) score += 3;
+      }
+      for (const tsb of rec.knownTsbs) {
+        if (lower.includes(tsb.tsbId.toLowerCase())) score += 6;
+      }
+      return { rec, score };
+    })
+    .filter((entry) => entry.score >= 3)
+    .sort((a, b) => b.score - a.score);
+
+  const matchedPowertrains = scoredPowertrains.slice(0, 2).map((e) => e.rec);
 
   // Live NHTSA federal recalls query if year + make + model are detected
   let liveNhtsaRecalls: LiveNhtsaRecallRecord[] = [];
   let nhtsaQueryUrl: string | undefined;
-  const ymm = extractVehicleYmm(prompt);
   if (options.fetchNhtsaLive !== false && ymm.year && ymm.make && ymm.model) {
     const nhtsa = await fetchLiveNhtsaRecalls(ymm.make, ymm.model, ymm.year);
     liveNhtsaRecalls = nhtsa.recalls;
