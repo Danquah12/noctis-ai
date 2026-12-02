@@ -138,9 +138,9 @@ export function tryParseBlackScholes(q: string): BlackScholesResult | null {
   const sM = q.match(/(?:spot(?:\s+price)?|stock(?:\s+price)?|underlying|S)\s*(?:=|is|of|:)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)/i);
   const kM = q.match(/(?:strike(?:\s+price)?|K)\s*(?:=|is|of|:)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)/i);
   const tYr = q.match(/(?:maturity|expiry|expiration|time|T)\s*(?:=|is|of|:)?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y\b)/i) ||
-    q.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\s*(?:to\s+(?:expiry|maturity))/i);
-  const tMo = q.match(/(\d+(?:\.\d+)?)\s*(?:months?|mos?)\b/i);
-  const tDay = q.match(/(\d+(?:\.\d+)?)\s*days?\b/i);
+    q.match(/(\d+(?:\.\d+)?)[-\s]+(?:years?|yrs?)\b/i);
+  const tMo = q.match(/(\d+(?:\.\d+)?)[-\s]+(?:months?|mos?)\b/i);
+  const tDay = q.match(/(\d+(?:\.\d+)?)[-\s]+days?\b/i);
   const rM = q.match(/(?:risk[- ]?free(?:\s+rate)?|interest\s+rate|r)\s*(?:=|is|of|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
   const volM = q.match(/(?:volatility|vol|sigma|σ)\s*(?:=|is|of|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
 

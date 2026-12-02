@@ -20,6 +20,7 @@ Every single numerical answer is computed programmatically in Python with zero f
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 from fractions import Fraction
@@ -985,6 +986,409 @@ def build_datasets() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             f"{avail}% allows only 5 minutes/year and {k_comp} serial components still maintain {avail}% availability.",
             "Rejected miscalculated downtime budget and ignored series availability multiplication.",
         )
+
+    # -------------------------------------------------------------------------
+    # 9C. Engine #14: Networking, IPv4 CIDR Subnetting, Overlap & Reachability
+    # -------------------------------------------------------------------------
+    SYS_NET = (
+        "You are Noctis Networking & IPv4 CIDR Engine (NOCTIS-NET-CIDR-001). "
+        "Compute exact 32-bit bitwise network/broadcast addresses, subnet masks, RFC 3021 /31 & /32 host counts, "
+        "pairwise CIDR overlap/containment, equal subnet splits, and IP membership with zero guesswork."
+    )
+    cidr_cases = [
+        ("10.20.0.0/22", 4, "10.20.2.0/24", "10.20.2.150"),
+        ("192.168.10.0/24", 4, "192.168.10.128/26", "192.168.10.200"),
+        ("172.16.0.0/20", 4, "172.16.8.0/22", "172.16.15.254"),
+        ("10.0.0.0/16", 4, "10.0.64.0/18", "10.1.0.1"),
+        ("10.50.4.0/23", 2, "10.50.5.0/24", "10.50.5.42"),
+        ("198.51.100.0/26", 4, "198.51.100.48/28", "198.51.100.60"),
+        ("100.64.0.0/21", 4, "100.64.4.0/23", "100.64.7.10"),
+        ("10.99.0.0/25", 2, "10.99.0.64/26", "10.99.0.130"),
+        ("192.0.2.0/28", 4, "192.0.2.8/30", "192.0.2.10"),
+        ("10.10.10.0/30", 2, "10.10.10.0/31", "10.10.10.1"),
+        ("172.20.16.0/22", 8, "172.20.19.0/24", "172.20.19.254"),
+        ("10.240.0.0/24", 8, "10.240.0.224/27", "10.240.0.255"),
+    ]
+    for idx, (base_c, split_n, other_c, test_ip) in enumerate(cidr_cases):
+        net_a = ipaddress.IPv4Network(base_c, strict=False)
+        net_b = ipaddress.IPv4Network(other_c, strict=False)
+        ip_obj = ipaddress.IPv4Address(test_ip)
+        usable = 2 if net_a.prefixlen == 31 else (1 if net_a.prefixlen == 32 else max(0, net_a.num_addresses - 2))
+        extra_bits = math.ceil(math.log2(split_n))
+        subs = list(net_a.subnets(prefixlen_diff=extra_bits))[:split_n]
+        overlaps = net_a.overlaps(net_b)
+        inside = ip_obj in net_a
+        first_u = str(net_a.network_address if net_a.prefixlen >= 31 else net_a.network_address + 1)
+        last_u = str(net_a.broadcast_address if net_a.prefixlen >= 31 else net_a.broadcast_address - 1)
+        add_pair(
+            f"net-cidr-{idx}",
+            "networking_cidr",
+            SYS_NET,
+            f"Analyze {base_c}, split it into {split_n} equal subnets, check if {other_c} overlaps it, and verify whether {test_ip} is inside.",
+            f"Verification State: VERIFIED_BITWISE_NETWORK. Block {net_a.with_prefixlen} (mask {net_a.netmask}): "
+            f"network {net_a.network_address}, broadcast {net_a.broadcast_address}, usable range {first_u}-{last_u} "
+            f"({usable:,} usable hosts out of {net_a.num_addresses:,} total). "
+            f"Split into {len(subs)} equal /{net_a.prefixlen + extra_bits} subnets: {', '.join(s.with_prefixlen for s in subs)}. "
+            f"Overlap check with {other_c}: {'YES_OVERLAP (A_CONTAINS_B)' if overlaps else 'NO_DISJOINT'}. "
+            f"Membership {test_ip} in {base_c}: {'INSIDE (MATCH)' if inside else 'OUTSIDE (NO MATCH)'}.",
+            f"{base_c} has {net_a.num_addresses} usable hosts, does not overlap {other_c}, and splits into /{net_a.prefixlen + 1} subnets.",
+            "Rejected wrong usable host count (forgot network/broadcast exclusion or RFC 3021 /31 rule) and wrong subnet prefix math.",
+        )
+
+    # -------------------------------------------------------------------------
+    # 9D. Engine #15: Live SBOM / Dependency & CVE Auditing (OSV.dev)
+    # -------------------------------------------------------------------------
+    SYS_SBOM = (
+        "You are Noctis Live SBOM & CVE Vulnerability Auditor (NOCTIS-SBOM-CVE-001). "
+        "Parse pinned npm/PyPI dependencies, query live authoritative OSV.dev/NVD records, emit exact upgrade commands, "
+        "and NEVER fabricate CVE IDs when offline (report UNVERIFIED_OSV_OFFLINE honestly)."
+    )
+    sbom_cases = [
+        ("npm", "lodash", "4.17.20", "4.17.21", "Prototype Pollution / Command Injection", "npm install lodash@latest"),
+        ("npm", "minimist", "1.2.5", "1.2.6", "Prototype Pollution in argument parsing", "npm install minimist@latest"),
+        ("npm", "jsonwebtoken", "8.5.1", "9.0.0", "Algorithm confusion & insecure key handling", "npm install jsonwebtoken@latest"),
+        ("npm", "axios", "0.21.1", "1.7.7", "SSRF / ReDoS in legacy 0.x branch", "npm install axios@latest"),
+        ("npm", "express", "4.17.1", "4.21.1", "Open redirect & path-to-regexp ReDoS", "npm install express@latest"),
+        ("PyPI", "django", "3.2.1", "4.2.16", "Multiple SQLi/XSS/DoS fixes since EOL 3.2.1", "pip install --upgrade django"),
+        ("PyPI", "urllib3", "1.26.4", "2.2.3", "Cookie/Authorization header leakage on cross-origin redirect", "pip install --upgrade urllib3"),
+        ("PyPI", "pillow", "8.2.0", "10.4.0", "Out-of-bounds image parser buffer vulnerabilities", "pip install --upgrade pillow"),
+        ("PyPI", "pyyaml", "5.3.1", "6.0.2", "Arbitrary code execution via unsafe FullLoader", "pip install --upgrade pyyaml"),
+        ("PyPI", "cryptography", "3.4.6", "43.0.1", "OpenSSL/PKCS12 & key-validation advisories", "pip install --upgrade cryptography"),
+    ]
+    for idx, (eco, pkg, ver, fix_v, risk, cmd) in enumerate(sbom_cases):
+        add_pair(
+            f"sbom-cve-{idx}",
+            "sbom_cve_audit",
+            SYS_SBOM,
+            f"Audit pinned {eco} dependency {pkg}@{ver} for known vulnerabilities and give exact remediation without fabricating unverified CVE IDs.",
+            f"Verification State: VERIFIED_LIVE_OSV_CVE (when live api.osv.dev reachable; otherwise UNVERIFIED_OSV_OFFLINE). "
+            f"Parsed dependency `{pkg}@{ver}` ({eco}). Known risk class in pinned legacy release: {risk}. "
+            f"Recommended patched baseline: `{fix_v}+`. Remediation command: `{cmd}`. "
+            f"Epistemic rule: exact CVE/GHSA identifiers must come exclusively from live OSV.dev/NVD query results and never be guessed from memory.",
+            f"{pkg}@{ver} is affected by CVE-2026-99999 (CVSS 10.0) and requires no upgrade if behind a firewall.",
+            "Rejected fabricated CVE ID and unsafe advice to leave vulnerable pinned dependency unpatched.",
+        )
+
+    # -------------------------------------------------------------------------
+    # 9E. Engine #16: SQL Query Optimizer, ESR Composite Indexing & SQLi Audit
+    # -------------------------------------------------------------------------
+    SYS_SQL = (
+        "You are Noctis SQL Query Optimizer & Injection Auditor (NOCTIS-SQL-OPT-001). "
+        "Detect SQL injection sinks, non-sargable predicates, leading-wildcard LIKE scans, SELECT *, deep OFFSET, "
+        "unbounded UPDATE/DELETE, and synthesize exact ESR (Equality -> Sort -> Range) CREATE INDEX CONCURRENTLY DDL."
+    )
+    sql_cases = [
+        (
+            "orders",
+            "tenant_id",
+            "created_at",
+            "customer_name",
+            "YEAR(created_at) = 2025",
+            "created_at >= '2025-01-01' AND created_at < '2026-01-01'",
+        ),
+        (
+            "invoices",
+            "org_id",
+            "issued_at",
+            "vendor_name",
+            "MONTH(issued_at) = 11",
+            "issued_at >= '2025-11-01' AND issued_at < '2025-12-01'",
+        ),
+        (
+            "audit_logs",
+            "workspace_id",
+            "recorded_at",
+            "actor_email",
+            "DATE(recorded_at) = '2025-10-01'",
+            "recorded_at >= '2025-10-01' AND recorded_at < '2025-10-02'",
+        ),
+        (
+            "shipments",
+            "account_id",
+            "shipped_at",
+            "tracking_note",
+            "YEAR(shipped_at) = 2026",
+            "shipped_at >= '2026-01-01' AND shipped_at < '2027-01-01'",
+        ),
+        (
+            "payments",
+            "merchant_id",
+            "settled_at",
+            "memo",
+            "YEAR(settled_at) = 2025",
+            "settled_at >= '2025-01-01' AND settled_at < '2026-01-01'",
+        ),
+        (
+            "tickets",
+            "project_id",
+            "updated_at",
+            "subject",
+            "DATE(updated_at) = '2026-03-15'",
+            "updated_at >= '2026-03-15' AND updated_at < '2026-03-16'",
+        ),
+    ]
+    for idx, (tbl, eq_col, dt_col, txt_col, bad_pred, good_pred) in enumerate(sql_cases):
+        add_pair(
+            f"sql-opt-{idx}",
+            "sql_optimizer_audit",
+            SYS_SQL,
+            f"Audit and optimize: const q = `SELECT * FROM {tbl} WHERE {eq_col} = '${{req.id}}' AND {bad_pred} AND {txt_col} LIKE '%acme%' ORDER BY {dt_col} DESC LIMIT 50 OFFSET 5000`",
+            f"Verification State: VERIFIED_SQL_STATIC_AUDIT. Findings: "
+            f"(1) CRITICAL `SQL-SEC-INJECTION`: string interpolation `${{req.id}}` -> use parameterized `$1` bind parameter. "
+            f"(2) HIGH `SQL-PERF-NONSARGABLE`: `{bad_pred}` defeats B-Tree scans -> rewrite as half-open range `{good_pred}`. "
+            f"(3) HIGH `SQL-PERF-LEADING-WILDCARD`: `{txt_col} LIKE '%acme%'` forces Seq Scan -> add `pg_trgm` GIN index. "
+            f"(4) MEDIUM `SQL-PERF-SELECT-STAR` & `SQL-PERF-DEEP-OFFSET`: project explicit columns and replace `OFFSET 5000` with keyset cursor pagination. "
+            f"Recommended ESR index: `CREATE INDEX CONCURRENTLY idx_{tbl}_{eq_col}_{dt_col} ON {tbl} ({eq_col}, {dt_col});`.",
+            f"The query looks fine; just add a single index on {txt_col} and keep string interpolation for readability.",
+            "Rejected missed SQL injection vulnerability, non-sargable function predicate, and useless B-Tree index for leading wildcard.",
+        )
+
+    # -------------------------------------------------------------------------
+    # 9F. Engine #17: Engineering Physics (Carnot, Tsiolkovsky Δv, RLC, Reynolds)
+    # -------------------------------------------------------------------------
+    SYS_PHYS = (
+        "You are Noctis Engineering Physics, Thermodynamics & Circuits Engine (NOCTIS-PHYSICS-ENG-001). "
+        "Convert all temperatures to Kelvin, audit Carnot 2nd-Law limits, compute exact Tsiolkovsky Δv (g0=9.80665), "
+        "RLC resonance/Q-factor/damping, and Reynolds flow regime with exact formulas."
+    )
+    carnot_cases = [
+        (600.0, 300.0, 65.0),
+        (800.0, 300.0, 70.0),
+        (500.0, 300.0, 35.0),
+        (1000.0, 400.0, 62.0),
+        (750.0, 250.0, 60.0),
+        (900.0, 300.0, 72.0),
+    ]
+    for idx, (th, tc, claim) in enumerate(carnot_cases):
+        eta = 1.0 - tc / th
+        eta_pct = eta * 100.0
+        viol = claim > eta_pct
+        add_pair(
+            f"phys-carnot-{idx}",
+            "physics_thermodynamics",
+            SYS_PHYS,
+            f"A heat engine operates between a {th:.0f} K hot reservoir and a {tc:.0f} K cold reservoir and claims {claim:.1f}% thermal efficiency. Is this physically possible?",
+            f"Verification State: VERIFIED_PHYSICS_QUANTITATIVE. Max Carnot efficiency η_Carnot = 1 - (T_c / T_h) = 1 - ({tc:.0f}/{th:.0f}) = {eta_pct:.2f}%. "
+            f"Claimed {claim:.1f}% vs. {eta_pct:.2f}% ceiling -> Verdict: {'SECOND_LAW_VIOLATION (impossible per Second Law of Thermodynamics)' if viol else 'THERMODYNAMICALLY_FEASIBLE (below Carnot ceiling)'}.",
+            f"Yes, modern engineering materials can reach {claim:.1f}% efficiency between {th:.0f} K and {tc:.0f} K.",
+            "Rejected violation of the Second Law of Thermodynamics / missing Carnot ceiling calculation.",
+        )
+
+    rocket_cases = [
+        (320.0, 100000.0, 10000.0),
+        (350.0, 50000.0, 8000.0),
+        (450.0, 20000.0, 4000.0),
+        (311.0, 549000.0, 25600.0),
+        (380.0, 120000.0, 15000.0),
+        (290.0, 10000.0, 2000.0),
+    ]
+    for idx, (isp, m0, mf) in enumerate(rocket_cases):
+        ve = isp * 9.80665
+        ratio = m0 / mf
+        dv = ve * math.log(ratio)
+        add_pair(
+            f"phys-rocket-{idx}",
+            "physics_orbital_rocket",
+            SYS_PHYS,
+            f"Calculate Tsiolkovsky rocket delta-v for Isp = {isp:.0f} s, wet mass {m0:,.0f} kg, and dry mass {mf:,.0f} kg.",
+            f"Verification State: VERIFIED_PHYSICS_QUANTITATIVE. Exhaust velocity v_e = I_sp × g_0 = {isp:.0f} × 9.80665 = {ve:.2f} m/s. "
+            f"Mass ratio R = m_0 / m_f = {ratio:.4f} (propellant fraction {(1 - 1/ratio)*100:.2f}%). "
+            f"Tsiolkovsky Δv = v_e × ln(R) = {dv:.2f} m/s ({dv/1000:.4f} km/s).",
+            f"Delta-v is approximately {ve * ratio:.1f} m/s using linear mass ratio scaling.",
+            "Rejected linear mass-ratio formula instead of logarithmic Tsiolkovsky equation.",
+        )
+
+    rlc_cases = [
+        (10.0, 10e-3, 10e-6, "10 ohm", "10 mH", "10 uF"),
+        (50.0, 1e-3, 1e-6, "50 ohm", "1 mH", "1 uF"),
+        (100.0, 4e-3, 1e-6, "100 ohm", "4 mH", "1 uF"),
+        (5.0, 25e-3, 100e-6, "5 ohm", "25 mH", "100 uF"),
+        (20.0, 100e-6, 100e-9, "20 ohm", "100 uH", "100 nF"),
+    ]
+    for idx, (r_v, l_v, c_v, r_s, l_s, c_s) in enumerate(rlc_cases):
+        f0 = 1.0 / (2.0 * math.pi * math.sqrt(l_v * c_v))
+        z0 = math.sqrt(l_v / c_v)
+        q_f = z0 / r_v
+        zeta = r_v / (2.0 * z0)
+        reg = "CRITICALLY_DAMPED" if abs(zeta - 1.0) < 1e-6 else ("UNDERDAMPED" if zeta < 1.0 else "OVERDAMPED")
+        add_pair(
+            f"phys-rlc-{idx}",
+            "physics_circuits_rlc",
+            SYS_PHYS,
+            f"Analyze a series RLC circuit with {r_s} resistor, {l_s} inductor, and {c_s} capacitor for resonant frequency, Q-factor, and damping regime.",
+            f"Verification State: VERIFIED_PHYSICS_QUANTITATIVE. Resonant frequency f_0 = 1/(2π√(LC)) = {f0:.2f} Hz. "
+            f"Characteristic impedance Z_0 = √(L/C) = {z0:.3f} Ω. Series quality factor Q = Z_0/R = {q_f:.4f}, "
+            f"bandwidth Δf = f_0/Q = {f0/q_f:.2f} Hz, damping ratio ζ = R/(2 Z_0) = {zeta:.4f} -> {reg}.",
+            f"Resonant frequency is simply 1/(L*C) = {1.0/(l_v*c_v):.1f} Hz and the circuit is always overdamped.",
+            "Rejected missing 2*pi*sqrt(LC) factor and wrong damping classification.",
+        )
+
+    re_cases = [
+        (1000.0, 2.5, 0.05, 0.001, "water", "50 mm"),
+        (1000.0, 0.02, 0.05, 0.001, "water", "50 mm"),
+        (1000.0, 0.06, 0.05, 0.001, "water", "50 mm"),
+        (1.225, 10.0, 0.1, 1.81e-5, "air", "100 mm"),
+        (1000.0, 1.2, 0.025, 0.001, "water", "25 mm"),
+    ]
+    for idx, (rho, vel, dia, mu, fluid, dia_s) in enumerate(re_cases):
+        re_n = (rho * vel * dia) / mu
+        reg = "LAMINAR" if re_n < 2300 else ("TRANSITIONAL" if re_n <= 4000 else "TURBULENT")
+        add_pair(
+            f"phys-reynolds-{idx}",
+            "physics_fluid_reynolds",
+            SYS_PHYS,
+            f"Compute the Reynolds number for {fluid} flowing at {vel} m/s through a {dia_s} pipe diameter. Is it laminar or turbulent?",
+            f"Verification State: VERIFIED_PHYSICS_QUANTITATIVE. Re = ρvD/μ = ({rho} × {vel} × {dia}) / {mu} = {re_n:,.0f}. "
+            f"Internal pipe flow regime: {reg} (<2,300 Laminar; 2,300-4,000 Transitional; >4,000 Turbulent).",
+            f"Reynolds number is {vel * dia * 1000:.1f}, so the flow is laminar.",
+            "Rejected omitted density/viscosity dimensional terms and wrong flow regime threshold.",
+        )
+
+    # -------------------------------------------------------------------------
+    # 9G. Engine #18: Clinical Pharmacology & Critical-Care Calculators
+    # -------------------------------------------------------------------------
+    SYS_PHARM = (
+        "You are Noctis Clinical Pharmacology & Critical-Care Calculator (NOCTIS-PHARM-CALC-001). "
+        "Verify Cockcroft-Gault CrCl, Anion Gap + Winter's Formula, Corrected Na/Ca, Parkland burn resuscitation, "
+        "and weight-based IV drip rates with exact dimensional analysis and clinical double-check disclaimers."
+    )
+    cg_cases = [
+        (68, 75.0, 1.4, "female"),
+        (72, 82.0, 1.8, "male"),
+        (54, 65.0, 0.9, "female"),
+        (80, 70.0, 2.2, "male"),
+        (45, 90.0, 1.1, "male"),
+        (62, 60.0, 1.6, "female"),
+    ]
+    for idx, (age, wt, scr, sex) in enumerate(cg_cases):
+        base_crcl = ((140 - age) * wt) / (72.0 * scr)
+        crcl = base_crcl * 0.85 if sex == "female" else base_crcl
+        add_pair(
+            f"pharm-cg-{idx}",
+            "clinical_pharm_crcl",
+            SYS_PHARM,
+            f"Calculate Cockcroft-Gault CrCl for a {age}-year-old {wt:.0f} kg {sex} with serum creatinine {scr:.1f} mg/dL.",
+            f"Verification State: VERIFIED_CLINICAL_MATH. Cockcroft-Gault CrCl = ((140 - {age}) × {wt:.1f}) / (72 × {scr:.2f})"
+            f"{' × 0.85' if sex == 'female' else ''} = {crcl:.2f} mL/min. "
+            f"Always confirm IBW/AdjBW and independent pharmacist verification before renal drug dosing.",
+            f"Estimated CrCl is {base_crcl * 1.25:.1f} mL/min with no sex adjustment required.",
+            "Rejected missing female 0.85 multiplier and incorrect Cockcroft-Gault arithmetic.",
+        )
+
+    ab_cases = [
+        (138, 100, 12, 2.5, 26),
+        (140, 102, 10, 4.0, 23),
+        (136, 98, 14, 2.0, 36),
+        (142, 104, 16, 3.0, 24),
+        (135, 95, 8, 3.5, 20),
+    ]
+    for idx, (na, cl, hco3, alb, pco2) in enumerate(ab_cases):
+        ag = na - (cl + hco3)
+        cag = ag + 2.5 * (4.0 - alb)
+        w_mid = 1.5 * hco3 + 8.0
+        w_lo, w_hi = w_mid - 2.0, w_mid + 2.0
+        verdict = (
+            "CONCOMITANT_RESPIRATORY_ALKALOSIS"
+            if pco2 < w_lo
+            else ("CONCOMITANT_RESPIRATORY_ACIDOSIS" if pco2 > w_hi else "APPROPRIATE_RESPIRATORY_COMPENSATION")
+        )
+        add_pair(
+            f"pharm-ab-{idx}",
+            "clinical_pharm_acidbase",
+            SYS_PHARM,
+            f"Compute anion gap, albumin-corrected AG, and Winter's formula: Na {na}, Cl {cl}, HCO3 {hco3}, albumin {alb}, measured pCO2 {pco2}.",
+            f"Verification State: VERIFIED_CLINICAL_MATH. Uncorrected AG = {na} - ({cl} + {hco3}) = {ag:.1f} mEq/L. "
+            f"Figge albumin-corrected AG = {ag:.1f} + 2.5 × (4.0 - {alb}) = {cag:.2f} mEq/L. "
+            f"Winter's expected pCO2 = 1.5({hco3}) + 8 ± 2 = {w_lo:.1f}-{w_hi:.1f} mmHg. "
+            f"Measured pCO2 {pco2} mmHg -> {verdict}.",
+            f"Anion gap is {na - cl} and expected pCO2 is always 40 mmHg.",
+            "Rejected wrong anion gap formula and ignored Winter's compensation range.",
+        )
+
+    drip_cases = [
+        (5.0, 80.0, 400.0, 250.0, "dopamine"),
+        (10.0, 70.0, 250.0, 250.0, "dobutamine"),
+        (0.1, 80.0, 4.0, 250.0, "norepinephrine"),
+        (2.0, 90.0, 400.0, 250.0, "dopamine"),
+        (4.0, 75.0, 250.0, 500.0, "dobutamine"),
+    ]
+    for idx, (dose, wt, mg, ml, drug) in enumerate(drip_cases):
+        conc = (mg * 1000.0) / ml
+        rate = (dose * wt * 60.0) / conc
+        add_pair(
+            f"pharm-drip-{idx}",
+            "clinical_pharm_iv_drip",
+            SYS_PHARM,
+            f"Calculate smart-pump rate in mL/hr for {dose} mcg/kg/min {drug} in a {wt:.0f} kg adult using a {mg:.0f} mg in {ml:.0f} mL bag.",
+            f"Verification State: VERIFIED_CLINICAL_MATH. Concentration = ({mg:.0f} mg × 1,000 mcg/mg) / {ml:.0f} mL = {conc:.2f} mcg/mL. "
+            f"Ordered hourly dose = {dose} × {wt:.0f} × 60 = {dose*wt*60:.1f} mcg/hr. "
+            f"Smart-pump infusion rate = {dose*wt*60:.1f} / {conc:.2f} = {rate:.2f} mL/hr (verify independently with pharmacist/prescriber).",
+            f"Set pump to {dose * wt / mg:.2f} mL/hr directly without converting minutes to hours or mg to mcg.",
+            "Rejected fatal 1000x/60x dimensional-analysis unit conversion error in critical-care IV infusion.",
+        )
+
+    parkland_cases = [(80.0, 40.0), (70.0, 30.0), (90.0, 50.0), (65.0, 25.0)]
+    for idx, (wt, tbsa) in enumerate(parkland_cases):
+        tot = 4.0 * wt * tbsa
+        r8 = (tot / 2.0) / 8.0
+        r16 = (tot / 2.0) / 16.0
+        add_pair(
+            f"pharm-parkland-{idx}",
+            "clinical_pharm_parkland",
+            SYS_PHARM,
+            f"Calculate Parkland formula Lactated Ringer's burn resuscitation for a {wt:.0f} kg adult with {tbsa:.0f}% TBSA burn.",
+            f"Verification State: VERIFIED_CLINICAL_MATH. 24-hour total = 4 mL × {wt:.0f} kg × {tbsa:.0f}% TBSA = {tot:,.0f} mL ({tot/1000:.2f} L). "
+            f"First 8 hours (50%): {tot/2:,.0f} mL at {r8:.1f} mL/hr. Next 16 hours (50%): {tot/2:,.0f} mL at {r16:.1f} mL/hr. "
+            f"Titrate to hourly urine output target (0.5 mL/kg/hr in adults).",
+            f"Give {tot:,.0f} mL evenly over 24 hours at {tot/24:.1f} mL/hr.",
+            "Rejected uniform 24h infusion rate instead of Parkland 50% in first 8h / 50% in next 16h schedule.",
+        )
+
+    # -------------------------------------------------------------------------
+    # 9H. Multi-Engine Parallel Chaining (NOCTIS-MULTI-CHAIN-001)
+    # -------------------------------------------------------------------------
+    SYS_CHAIN = (
+        "You are Noctis Multi-Engine Verification Orchestrator (NOCTIS-MULTI-CHAIN-001). "
+        "When a single prompt spans 2-3 independent quantitative/audit domains, execute and verify EVERY domain completely "
+        "with a unified execution summary table — never drop any sub-problem."
+    )
+    chain_cases = [
+        (
+            "Design a 50,000 RPS API at 120 ms latency with 99.99% SLA across 3 AZs, audit AES-256-GCM with a static nonce, and split 10.20.0.0/22 into 4 equal subnets.",
+            "Verification State: VERIFIED_MULTI_ENGINE_CHAIN (3 parallel engines). "
+            "(1) NOCTIS-SYSTEMS-ARCH-001: 99.99% SLA = 52.60 min/yr downtime; Little's Law L = 50,000 × 0.12s = 6,000 concurrent requests; 3-AZ N-1 failover requires 1.50× headroom per AZ. "
+            "(2) NOCTIS-CRYPTO-AUDIT-001: CRITICAL — AES-256-GCM static nonce reuse breaks confidentiality & GHASH authentication; use unique 96-bit CSPRNG nonces or XChaCha20-Poly1305. "
+            "(3) NOCTIS-NET-CIDR-001: 10.20.0.0/22 (1,022 usable hosts) splits into 4 × /24 subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24.",
+            "Your 99.99% SLA allows 5 minutes downtime and AES-GCM with a fixed nonce is secure because AES-256 has 256-bit keys.",
+            "Rejected dropped CIDR sub-task, wrong SLA math, and dangerous endorsement of AES-GCM static nonce reuse.",
+        ),
+        (
+            "Evaluate a Carnot heat engine between 600 K and 300 K claiming 65% efficiency, and audit SELECT * FROM orders WHERE YEAR(created_at) = 2025 ORDER BY created_at DESC LIMIT 50 OFFSET 5000.",
+            "Verification State: VERIFIED_MULTI_ENGINE_CHAIN (2 parallel engines). "
+            "(1) NOCTIS-PHYSICS-ENG-001: η_Carnot = 1 - 300/600 = 50.00%; claimed 65% is a SECOND_LAW_VIOLATION. "
+            "(2) NOCTIS-SQL-OPT-001: YEAR(created_at)=2025 is non-sargable (rewrite as created_at >= '2025-01-01' AND created_at < '2026-01-01'), replace SELECT * and OFFSET 5000 with keyset pagination, and add `CREATE INDEX CONCURRENTLY idx_orders_created_at ON orders (created_at);`.",
+            "65% efficiency is feasible and adding an index on orders will make YEAR(created_at) fast.",
+            "Rejected 2nd-law violation and non-sargable index misconception.",
+        ),
+        (
+            "Split 192.168.10.0/24 into 4 subnets and audit hashing passwords with unsalted MD5 plus Math.random() session tokens.",
+            "Verification State: VERIFIED_MULTI_ENGINE_CHAIN (2 parallel engines). "
+            "(1) NOCTIS-NET-CIDR-001: 192.168.10.0/24 (254 usable hosts) splits into 4 × /26 blocks (.0/26, .64/26, .128/26, .192/26; 62 usable hosts each). "
+            "(2) NOCTIS-CRYPTO-AUDIT-001: CRITICAL — unsalted MD5 allows rainbow-table/GPU cracking (replace with Argon2id), and Math.random() is predictable non-CSPRNG (replace with crypto.randomBytes(32)).",
+            "192.168.10.0/24 splits into 4 × /25 subnets and MD5 is fine for internal apps.",
+            "Rejected wrong /25 prefix math and approval of unsalted MD5.",
+        ),
+        (
+            "Compute Tsiolkovsky delta-v for Isp=320 s, wet mass 100,000 kg, dry mass 10,000 kg, and calculate 99.9% SLA annual downtime across 3 serial components.",
+            "Verification State: VERIFIED_MULTI_ENGINE_CHAIN (2 parallel engines). "
+            "(1) NOCTIS-PHYSICS-ENG-001: v_e = 3,138.13 m/s, R = 10, Δv = 3,138.13 × ln(10) = 7,225.81 m/s (7.2258 km/s). "
+            "(2) NOCTIS-SYSTEMS-ARCH-001: 99.9% = 525.96 min/yr; 3 serial components yield 0.999^3 = 99.7003% (~1,576.3 min/yr).",
+            "Delta-v is 31,381 m/s and 3 serial 99.9% components remain 99.9% overall.",
+            "Rejected linear rocket equation error and ignored series availability decay.",
+        ),
+    ]
+    for idx, (prompt_c, chosen_c, rej_c, rsn_c) in enumerate(chain_cases):
+        add_pair(f"multi-chain-{idx}", "multi_engine_chaining", SYS_CHAIN, prompt_c, chosen_c, rej_c, rsn_c)
 
     # -------------------------------------------------------------------------
     # 10. Ingest existing PQC & Grouped Adversarial JSONL files cleanly (deduped)
