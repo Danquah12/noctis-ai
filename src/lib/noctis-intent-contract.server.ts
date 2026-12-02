@@ -1,0 +1,711 @@
+/**
+ * ============================================================================
+ * NOCTIS OPERATION-AWARE INTENT PLANNER, EXECUTION CONTRACTS &
+ * STOCHASTIC / DELIVERABLE COMPLETENESS GATE
+ * Subsystems:
+ *   - NOCTIS-INTENT-PLAN-001       (Operation-aware routing before domain keywords)
+ *   - NOCTIS-COMPLETENESS-001      (Immutable execution contracts & deliverable gate)
+ *   - NOCTIS-STOCHASTIC-VERIFY-001 (Probabilistic CI/SE/Z-score verification)
+ *   - NOCTIS-EXEC-INTEGRITY-001    (Cryptographic code/output hashes & runtime tier)
+ * ============================================================================
+ * Remediates P0 Incident FIN-QUANT-1796246008193-cba16be1:
+ *   Subject-matter keywords ("Black-Scholes", "harmonic oscillator", "integral")
+ *   MUST NEVER override explicit operational intent ("execute Monte Carlo",
+ *   "solve_ivp", "bootstrap resamples", "property-based tests", "NumPy default_rng").
+ */
+
+import crypto from "node:crypto";
+import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
+import { executeArbitraryCodeInMicroVm, type MicroVmExecutionResult } from "./noctis-microvm-sandbox.server.ts";
+
+export type OperationalDomain =
+  | "QUANTITATIVE_FINANCE"
+  | "PHYSICS_ENGINEERING"
+  | "STATISTICS_STOCHASTIC"
+  | "MATHEMATICS_NUMERICAL"
+  | "SOFTWARE_ENGINEERING"
+  | "GENERAL_COMPUTATION";
+
+export type PrimaryOperationType =
+  | "MONTE_CARLO_SIMULATION"
+  | "NUMERICAL_INTEGRATION_ODE"
+  | "BOOTSTRAP_RESAMPLING"
+  | "PROPERTY_BASED_TESTING"
+  | "INDEPENDENT_NUMERICAL_VERIFICATION";
+
+export type ContractVerificationState =
+  | "VERIFIED_EXECUTION_COMPLETE"
+  | "PARTIAL_VERIFICATION"
+  | "INCORRECT_OPERATION_ROUTING"
+  | "REQUIRED_TOOL_NOT_EXECUTED"
+  | "MANDATORY_DELIVERABLE_MISSING"
+  | "EXECUTION_CONTRACT_VIOLATION"
+  | "SIMULATION_NOT_EXECUTED"
+  | "SAMPLE_COUNT_MISMATCH"
+  | "RANDOM_SEED_MISMATCH"
+  | "STATISTICAL_EVIDENCE_MISSING";
+
+export interface DeliverableContractItem {
+  id: string;
+  label: string;
+  required: boolean;
+  satisfied: boolean;
+  evidence?: string;
+}
+
+export interface ExecutionContract {
+  contractId: string;
+  createdAt: string;
+  domain: OperationalDomain;
+  primaryOperation: PrimaryOperationType;
+  requiredRuntime: "PYTHON_NUMPY" | "PYTHON_SCIPY" | "PYTHON_STANDARD";
+  requiredPackages: string[];
+  requiredSeeds: number[];
+  requiredSampleCount: number | null;
+  requiredSampleLadder?: number[];
+  simulationCount: number;
+  preserveUnfavorableResults: boolean;
+  forbidClosedFormSubstitution: boolean;
+  deliverables: DeliverableContractItem[];
+}
+
+export interface IntentContractExecutionResult {
+  auditId: string;
+  timestamp: string;
+  prompt: string;
+  preservedContext?: string;
+  contract: ExecutionContract;
+  executedCode: string;
+  execution: MicroVmExecutionResult;
+  attempts: number;
+  deliverables: DeliverableContractItem[];
+  verificationState: ContractVerificationState;
+  missingDeliverables: string[];
+  synthesis: string;
+  totalDurationMs: number;
+}
+
+function extractIntegerSeeds(q: string): number[] {
+  const seeds: number[] = [];
+  const add = (n: number) => {
+    if (Number.isInteger(n) && n >= 0 && n <= 1_000_000_000 && !seeds.includes(n)) seeds.push(n);
+  };
+
+  // Pattern 1: "seeds 42, 123 and 999" or "seeds = [42, 123, 999]"
+  const multiM = q.match(/\bseeds?\s*(?:=|of|is|:)?\s*\[?\s*(\d+(?:\s*(?:,|and|&)\s*\d+)*)\s*\]?/i);
+  if (multiM?.[1]) {
+    for (const num of multiM[1].match(/\d+/g) || []) add(parseInt(num, 10));
+  }
+  // Pattern 2: "default_rng(42)" or "SeedSequence(2026)"
+  for (const m of q.matchAll(/(?:default_rng|SeedSequence)\(\s*(\d+)\s*\)/gi)) {
+    if (m[1]) add(parseInt(m[1], 10));
+  }
+  return seeds;
+}
+
+function extractSampleCount(q: string): number | null {
+  const m =
+    q.match(
+      /\b(\d{1,3}(?:,\d{3})+|\d{3,8})[-\s]*(?:path|paths|simulat\w*|bootstrap\s+resamples?|resamples?|randomized\s+[\w-]+\s+tests?|tests?|intervals?|(?:(?:uniform|standard\s+normal)\s+)?(?:random\s+)?(?:points?|samples?)|trials?)\b/i,
+    ) ||
+    q.match(/\bwith\s+(\d{1,3}(?:,\d{3})+|\d{3,8})\s+(?:intervals?|paths?|resamples?|samples?|points?|trials?|tests?)\b/i);
+  if (!m?.[1]) return null;
+  const n = parseInt(m[1].replace(/,/g, ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function extractSampleLadder(q: string): number[] {
+  const ladderMatch = q.match(
+    /\b((?:\d{1,3}(?:,\d{3})+|\d{2,7})(?:\s*,\s*(?:\d{1,3}(?:,\d{3})+|\d{2,7}))+(?:\s*,?\s*and\s+(?:\d{1,3}(?:,\d{3})+|\d{2,7}))?)\s*(?:independent\s+)?(?:paths?|samples?|trials?|resamples?)/i,
+  );
+  if (!ladderMatch?.[1]) return [];
+  const nums = (ladderMatch[1].match(/\d{1,3}(?:,\d{3})+|\d{2,7}/g) || [])
+    .map((s) => parseInt(s.replace(/,/g, ""), 10))
+    .filter((n) => Number.isFinite(n) && n >= 10);
+  return nums.length >= 2 ? [...new Set(nums)] : [];
+}
+
+export interface ExperimentContext {
+  S?: string;
+  K?: string;
+  T?: string;
+  r?: string;
+  sigma?: string;
+  q?: string;
+  sourceTurnSummary?: string;
+}
+
+/**
+ * Preserves established quantitative experiment parameters (S, K, T, r, sigma, q)
+ * from prior conversation turns when a follow-up omits them, preventing silent
+ * parameter drift (e.g., K=105 silently changing to K=100).
+ */
+export function extractExperimentContextFromTurns(
+  turns: Array<{ role: string; content: string }>,
+): ExperimentContext | null {
+  if (!Array.isArray(turns) || turns.length < 2) return null;
+  const latest = turns[turns.length - 1]?.content || "";
+  // If latest turn already specifies S and K explicitly, no carry-over needed
+  if (/\bS\s*=\s*\d+/i.test(latest) && /\bK\s*=\s*\d+/i.test(latest)) return null;
+
+  for (let i = turns.length - 2; i >= Math.max(0, turns.length - 8); i--) {
+    const txt = turns[i]?.content || "";
+    const sM = txt.match(/\bS\s*=\s*\$?(\d+(?:\.\d+)?)/i);
+    const kM = txt.match(/\bK\s*=\s*\$?(\d+(?:\.\d+)?)/i);
+    if (sM?.[1] && kM?.[1]) {
+      const tM = txt.match(/\bT\s*=\s*(\d+(?:\.\d+)?)/i);
+      const rM = txt.match(/\br\s*=\s*(\d+(?:\.\d+)?%?)/i);
+      const sigM = txt.match(/\b(?:sigma|σ)\s*=\s*(\d+(?:\.\d+)?%?)/i);
+      const qM = txt.match(/\bq\s*=\s*(\d+(?:\.\d+)?%?)/i);
+      return {
+        S: sM[1],
+        K: kM[1],
+        T: tM?.[1],
+        r: rM?.[1],
+        sigma: sigM?.[1],
+        q: qM?.[1],
+        sourceTurnSummary: `Preserved from prior turn: S=${sM[1]}, K=${kM[1]}${tM?.[1] ? `, T=${tM[1]}` : ""}${rM?.[1] ? `, r=${rM[1]}` : ""}${sigM?.[1] ? `, sigma=${sigM[1]}` : ""}${qM?.[1] ? `, q=${qM[1]}` : ""}`,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Centralized Operation-Aware Intent Planner (NOCTIS-INTENT-PLAN-001).
+ * Returns an immutable ExecutionContract whenever the prompt explicitly demands
+ * executable Python simulation, numerical integration/ODE, bootstrap resampling,
+ * property-based testing, or multi-method independent numerical verification.
+ */
+export function planOperationalIntent(rawPrompt: string): ExecutionContract | null {
+  const q = String(rawPrompt || "").trim();
+  if (q.length < 24 || q.length > 5000) return null;
+
+  const isMonteCarlo =
+    (/\b(?:monte\s+carlo|mc\s+simulat\w*|antithetic\s+variates?|control[- ]?variate|seedsequence|\d{1,3}(?:,\d{3})*[-\s]*path\s+simulat\w*|standard\s+normal\s+samples?|uniform\s+random\s+points?)\b/i.test(
+      q,
+    ) &&
+      /\b(?:execute|run|simulate|generate|python|numpy|default_rng|seed|seedsequence|paths?|standard\s+error|confidence\s+interval|sha-?256|estimate\s+pi|do\s+not\s+substitute|stdout)\b/i.test(
+        q,
+      )) ||
+    (/\bestimate\s+pi\b/i.test(q) && /\b(?:random\s+points?|monte\s+carlo|default_rng|seed)\b/i.test(q));
+
+  const isBootstrap =
+    /\b(?:bootstrap\s+resampl\w*|resamples?\s+of\s+the\s+dataset|bootstrap\s+mean)\b/i.test(q) &&
+    /\b(?:execute|run|numpy|default_rng|seed|python|actual\s+execution|confidence\s+interval|\d{1,3}(?:,\d{3})*)\b/i.test(q);
+
+  const isNumericalOdeOrQuad =
+    /\b(?:scipy\.integrate|solve_ivp|integrate\.quad|simpson'?s?\s+rule|rk45|numerically\s+solve[\s\S]{0,60}(?:oscillator|ode|motion|differential)|execute\s+numerical\s+integration|execute\s+the\s+solver)\b/i.test(
+      q,
+    );
+
+  const isPropertyBasedTests =
+    /\b(?:property[- ]?based\s+tests?|randomized[\s\w-]{0,30}tests?)\b/i.test(q) &&
+    /\b(?:execute|run|python|passed\s+and\s+failed|test\s+counts?|do\s+not\s+return\s+only)\b/i.test(q);
+
+  if (!isMonteCarlo && !isBootstrap && !isNumericalOdeOrQuad && !isPropertyBasedTests) {
+    return null;
+  }
+
+  let primaryOperation: PrimaryOperationType = "MONTE_CARLO_SIMULATION";
+  let domain: OperationalDomain = "GENERAL_COMPUTATION";
+  if (isMonteCarlo) {
+    primaryOperation = "MONTE_CARLO_SIMULATION";
+    domain = /\b(?:black[- ]?scholes|european\s+(?:call|put)|option|strike|sigma|volatility|portfolio|var\b)\b/i.test(q)
+      ? "QUANTITATIVE_FINANCE"
+      : "STATISTICS_STOCHASTIC";
+  } else if (isBootstrap) {
+    primaryOperation = "BOOTSTRAP_RESAMPLING";
+    domain = "STATISTICS_STOCHASTIC";
+  } else if (isPropertyBasedTests) {
+    primaryOperation = "PROPERTY_BASED_TESTING";
+    domain = "SOFTWARE_ENGINEERING";
+  } else {
+    primaryOperation = /\b(?:analytically|analytical[\s\S]{0,40}numerical|residuals?)\b/i.test(q)
+      ? "INDEPENDENT_NUMERICAL_VERIFICATION"
+      : "NUMERICAL_INTEGRATION_ODE";
+    domain = /\b(?:oscillator|mass|damping|spring|energy\s+decay|velocity|displacement|physics)\b/i.test(q)
+      ? "PHYSICS_ENGINEERING"
+      : "MATHEMATICS_NUMERICAL";
+  }
+
+  const requiredSeeds = extractIntegerSeeds(q);
+  const sampleLadder = extractSampleLadder(q);
+  const requiredSampleCount = sampleLadder.length > 0 ? sampleLadder[sampleLadder.length - 1]! : extractSampleCount(q);
+  const needsScipy = /\b(?:scipy|solve_ivp|integrate\.quad|simpson)\b/i.test(q);
+  const needsNumpy = needsScipy || /\b(?:numpy|default_rng|seedsequence|monte\s+carlo|bootstrap|float64)\b/i.test(q);
+  const requiredPackages = needsScipy ? ["numpy", "scipy"] : needsNumpy ? ["numpy"] : [];
+  const requiredRuntime: ExecutionContract["requiredRuntime"] = needsScipy
+    ? "PYTHON_SCIPY"
+    : needsNumpy
+      ? "PYTHON_NUMPY"
+      : "PYTHON_STANDARD";
+
+  const preserveUnfavorableResults = /\b(?:do\s+not\s+rerun|discard\s+unfavorable|preserve\s+(?:all|every)|independent)\b/i.test(q);
+  const forbidClosedFormSubstitution = /\b(?:do\s+not\s+substitute|do\s+not\s+return\s+(?:only|theoretical)|actual\s+execution|actual\s+estimate|actual\s+simulation|raw\s+stdout)\b/i.test(q);
+
+  const deliverables: DeliverableContractItem[] = [
+    { id: "DELIV-PYTHON-EXEC", label: "Real Python Execution (exitCode = 0)", required: true, satisfied: false },
+  ];
+
+  if (requiredSeeds.length > 0) {
+    for (const seed of requiredSeeds) {
+      deliverables.push({
+        id: `DELIV-SEED-${seed}`,
+        label: `Independent Execution with Seed ${seed}`,
+        required: true,
+        satisfied: false,
+      });
+    }
+  }
+  if (sampleLadder.length > 0) {
+    deliverables.push({
+      id: "DELIV-SAMPLE-COUNT",
+      label: `All Convergence Ladder Sample Sizes ([${sampleLadder.join(", ")}])`,
+      required: true,
+      satisfied: false,
+    });
+  } else if (requiredSampleCount) {
+    deliverables.push({
+      id: "DELIV-SAMPLE-COUNT",
+      label: `Exact Sample / Path / Test Count (${requiredSampleCount.toLocaleString("en-US")})`,
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (/\bsha-?256\b/i.test(q)) {
+    deliverables.push({
+      id: "DELIV-ARRAY-SHA256",
+      label: "SHA-256 Fingerprint of Generated NumPy Array",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (/\b(?:black[- ]?scholes|analytical|reference)\b/i.test(q)) {
+    deliverables.push({
+      id: "DELIV-ANALYTICAL-REF",
+      label: "Analytical Reference Value Computed",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (/\b(?:standard\s+deviation|sample\s+std)\b/i.test(q)) {
+    deliverables.push({
+      id: "DELIV-STD-DEV",
+      label: "Sample Standard Deviation (ddof=1)",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (/\b(?:standard\s+error)\b/i.test(q)) {
+    deliverables.push({
+      id: "DELIV-STD-ERR",
+      label: "Standard Error (SE = s / sqrt(N))",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (/\b(?:95%\s*confidence\s+interval|confidence\s+interval)\b/i.test(q)) {
+    deliverables.push({
+      id: "DELIV-CI-95",
+      label: "95% Confidence Interval Bounds",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (/\b(?:standardized\s+difference|z[- ]?score)\b/i.test(q)) {
+    deliverables.push({
+      id: "DELIV-Z-SCORE",
+      label: "Standardized Difference (Z-score vs Reference)",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (primaryOperation === "NUMERICAL_INTEGRATION_ODE" || primaryOperation === "INDEPENDENT_NUMERICAL_VERIFICATION") {
+    deliverables.push({
+      id: "DELIV-SOLVER-RESULTS",
+      label: "Numerical Solver Output & Residual/Energy Verification",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (primaryOperation === "PROPERTY_BASED_TESTING") {
+    deliverables.push({
+      id: "DELIV-PASS-FAIL-COUNTS",
+      label: "Actual Passed & Failed Property Test Counts",
+      required: true,
+      satisfied: false,
+    });
+  }
+
+  const contractId = `CTR-${Date.now()}-${crypto.createHash("sha256").update(q).digest("hex").slice(0, 8)}`;
+
+  return {
+    contractId,
+    createdAt: new Date().toISOString(),
+    domain,
+    primaryOperation,
+    requiredRuntime,
+    requiredPackages,
+    requiredSeeds,
+    requiredSampleCount,
+    ...(sampleLadder.length >= 2 ? { requiredSampleLadder: sampleLadder } : {}),
+    simulationCount: Math.max(1, requiredSeeds.length),
+    preserveUnfavorableResults,
+    forbidClosedFormSubstitution,
+    deliverables,
+  };
+}
+
+/**
+ * Independently verifies the executed Python code and raw stdout against EVERY
+ * mandatory item in the immutable ExecutionContract (NOCTIS-COMPLETENESS-001).
+ */
+export function verifyExecutionContractCompleteness(
+  contract: ExecutionContract,
+  executedCode: string,
+  execution: MicroVmExecutionResult,
+): {
+  deliverables: DeliverableContractItem[];
+  verificationState: ContractVerificationState;
+  missingDeliverables: string[];
+} {
+  const stdout = execution.stdout || "";
+  const combinedOut = `${stdout}\n${execution.stderr || ""}`;
+  const codeAndOut = `${executedCode}\n${stdout}`;
+  const execPassed = execution.exitCode === 0 && stdout.trim().length > 10;
+
+  let missingSeed = false;
+  let missingSample = false;
+  let missingStat = false;
+
+  const deliverables: DeliverableContractItem[] = contract.deliverables.map((d) => {
+    if (d.id === "DELIV-PYTHON-EXEC") {
+      return {
+        ...d,
+        satisfied: execPassed,
+        evidence: execPassed
+          ? `exitCode=0 · runtime=${execution.runtimeTier} · stdout=${stdout.length} chars`
+          : `exitCode=${execution.exitCode} · runtime=${execution.runtimeTier}`,
+      };
+    }
+
+    if (d.id.startsWith("DELIV-SEED-")) {
+      const seedNum = d.id.replace("DELIV-SEED-", "");
+      const inCode = new RegExp(`\\b${seedNum}\\b`).test(executedCode);
+      const inOut = new RegExp(`(?:seed\\s*[:=#]?\\s*${seedNum}|\\b${seedNum}\\b)`, "i").test(stdout);
+      const ok = execPassed && inCode && inOut;
+      if (!ok) missingSeed = true;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok ? `Seed ${seedNum} verified in code & raw stdout` : `Seed ${seedNum} missing from code or stdout`,
+      };
+    }
+
+    if (d.id === "DELIV-SAMPLE-COUNT" && contract.requiredSampleCount) {
+      const checkSizes =
+        contract.requiredSampleLadder && contract.requiredSampleLadder.length >= 2
+          ? contract.requiredSampleLadder
+          : [contract.requiredSampleCount];
+      const missingSizes = checkSizes.filter((sz) => {
+        const rawN = String(sz);
+        const commaN = sz.toLocaleString("en-US");
+        const underN = rawN.replace(/\B(?=(\d{3})+(?!\d))/g, "_");
+        return !(codeAndOut.includes(rawN) || codeAndOut.includes(commaN) || codeAndOut.includes(underN));
+      });
+      const ok = execPassed && missingSizes.length === 0;
+      if (!ok) missingSample = true;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? `Sample size(s) ${checkSizes.map((n) => n.toLocaleString("en-US")).join(", ")} verified`
+          : `Missing sample size(s): ${missingSizes.map((n) => n.toLocaleString("en-US")).join(", ")}`,
+      };
+    }
+
+    if (d.id === "DELIV-ARRAY-SHA256") {
+      const ok = execPassed && /\b[a-f0-9]{64}\b/i.test(stdout);
+      return { ...d, satisfied: ok, evidence: ok ? "Full 64-hex SHA-256 digest printed in stdout" : "Missing full 64-hex SHA-256 digest" };
+    }
+
+    if (d.id === "DELIV-ANALYTICAL-REF") {
+      const ok = execPassed && /(?:analytical|black[- ]?scholes|bs\b|exact|reference)/i.test(stdout);
+      return { ...d, satisfied: ok, evidence: ok ? "Analytical reference printed in stdout" : "Missing analytical reference" };
+    }
+
+    if (d.id === "DELIV-STD-DEV") {
+      const ok = execPassed && /(?:std(?:\s*dev)?|standard\s+deviation|sample_std)/i.test(stdout);
+      if (!ok) missingStat = true;
+      return { ...d, satisfied: ok, evidence: ok ? "Sample std printed in stdout" : "Missing sample std" };
+    }
+
+    if (d.id === "DELIV-STD-ERR") {
+      const ok = execPassed && /(?:standard\s+error|\bse\b|std_err)/i.test(stdout);
+      if (!ok) missingStat = true;
+      return { ...d, satisfied: ok, evidence: ok ? "Standard error printed in stdout" : "Missing standard error" };
+    }
+
+    if (d.id === "DELIV-CI-95") {
+      const ok = execPassed && /(?:95%|confidence\s+interval|\bci\b)/i.test(stdout);
+      if (!ok) missingStat = true;
+      return { ...d, satisfied: ok, evidence: ok ? "95% CI printed in stdout" : "Missing 95% CI" };
+    }
+
+    if (d.id === "DELIV-Z-SCORE") {
+      const ok = execPassed && /(?:standardized\s+diff|z[- _]?score|z\s*=|std_diff)/i.test(stdout);
+      if (!ok) missingStat = true;
+      return { ...d, satisfied: ok, evidence: ok ? "Standardized difference printed in stdout" : "Missing Z-score" };
+    }
+
+    if (d.id === "DELIV-SOLVER-RESULTS") {
+      const ok = execPassed && /(?:energy|residual|quad|simpson|solve_ivp|displacement|velocity|integral)/i.test(combinedOut);
+      return { ...d, satisfied: ok, evidence: ok ? "Numerical solver output verified" : "Solver output missing" };
+    }
+
+    if (d.id === "DELIV-PASS-FAIL-COUNTS") {
+      const ok = execPassed && /(?:passed|pass|failed|fail)/i.test(stdout);
+      return { ...d, satisfied: ok, evidence: ok ? "Test pass/fail counts verified in stdout" : "Missing test counts" };
+    }
+
+    return { ...d, satisfied: execPassed };
+  });
+
+  const missingDeliverables = deliverables.filter((d) => d.required && !d.satisfied).map((d) => d.id);
+
+  let verificationState: ContractVerificationState = "VERIFIED_EXECUTION_COMPLETE";
+  if (!execPassed) {
+    verificationState =
+      contract.primaryOperation === "MONTE_CARLO_SIMULATION"
+        ? "SIMULATION_NOT_EXECUTED"
+        : "REQUIRED_TOOL_NOT_EXECUTED";
+  } else if (missingSeed) {
+    verificationState = "RANDOM_SEED_MISMATCH";
+  } else if (missingSample) {
+    verificationState = "SAMPLE_COUNT_MISMATCH";
+  } else if (missingStat) {
+    verificationState = "STATISTICAL_EVIDENCE_MISSING";
+  } else if (missingDeliverables.length > 0) {
+    verificationState = "MANDATORY_DELIVERABLE_MISSING";
+  }
+
+  return { deliverables, verificationState, missingDeliverables };
+}
+
+function extractPythonCode(raw: string): string | null {
+  const m = raw.match(/```(?:python|py)?\s*([\s\S]*?)```/i);
+  if (m?.[1] && m[1].trim().length > 20) return m[1].trim();
+  if (/^\s*(?:import |from |def )/m.test(raw)) return raw.trim();
+  return null;
+}
+
+const CONTRACT_CODEGEN_SYSTEM_PROMPT = `You are Noctis Stochastic & Numerical Python Execution Engineer (NOCTIS-INTENT-PLAN-001).
+Write a SINGLE, COMPLETE, SELF-CONTAINED Python 3 script that faithfully executes EVERY SINGLE requirement in the user's prompt and execution contract.
+
+MANDATORY ENGINEERING RULES:
+1. Output ONLY one fenced \`\`\`python ... \`\`\` code block. Zero prose outside the block.
+2. Execute the EXACT requested computation (Monte Carlo simulations with np.random.default_rng(seed), scipy.integrate.solve_ivp / quad / simpson, bootstrap resamples, or property-based tests).
+3. NEVER substitute a closed-form answer for a requested simulation, and NEVER re-run or discard seeds whose estimate falls outside the 95% confidence interval (e.g., |z| > 1.96 is a normal stochastic event and MUST be preserved and reported honestly!).
+4. For Monte Carlo / stochastic calculations:
+   - Use sample standard deviation with ddof=1 (np.std(payoffs, ddof=1))
+   - Standard error = sample_std / math.sqrt(n_paths)
+   - 95% CI = (estimate - 1.96 * se, estimate + 1.96 * se)
+   - Standardized difference (z-score) = (estimate - analytical_ref) / se
+   - Print NumPy/SciPy versions, exact sample count, every seed explicitly ("Seed 42", "Seed 123", ...), estimate, sample std, standard error, 95% CI bounds, standardized difference, and whether |z| <= 1.96.
+5. For Black-Scholes European Call/Put reference, compute exact closed-form using math.erf with dividend yield q:
+   d1 = (math.log(S / K) + (r - q + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
+   d2 = d1 - sigma * math.sqrt(T)
+   Terminal price: S * np.exp((r - q - 0.5 * sigma**2) * T + sigma * math.sqrt(T) * z), discounted payoff = np.exp(-r * T) * np.maximum(ST - K, 0.0) (or K - ST for Put).
+6. For scipy.integrate.simpson, remember SciPy 1.14+ uses \`simpson(y, x=x)\` (keyword \`x=\`, NOT positional).
+7. Keep execution fast (< 8 seconds), clean, and print clear human-readable tables + labels for every required output.`;
+
+export async function executeIntentContractPipeline(
+  rawPrompt: string,
+  precomputedContract?: ExecutionContract | null,
+  priorTurns?: Array<{ role: string; content: string }>,
+): Promise<IntentContractExecutionResult | null> {
+  const t0 = performance.now();
+  const timestamp = new Date().toISOString();
+  const preservedCtx = priorTurns ? extractExperimentContextFromTurns(priorTurns) : null;
+  const effectivePrompt = preservedCtx?.sourceTurnSummary
+    ? `${rawPrompt}\n\n[${preservedCtx.sourceTurnSummary}]`
+    : rawPrompt;
+  const contract = precomputedContract || planOperationalIntent(effectivePrompt);
+  if (!contract) return null;
+
+  const auditId = `EXEC-CTR-${Date.now()}-${crypto.createHash("sha256").update(rawPrompt).digest("hex").slice(0, 8)}`;
+
+  const contractSummary = JSON.stringify(
+    {
+      domain: contract.domain,
+      primaryOperation: contract.primaryOperation,
+      requiredRuntime: contract.requiredRuntime,
+      requiredPackages: contract.requiredPackages,
+      requiredSeeds: contract.requiredSeeds,
+      requiredSampleCount: contract.requiredSampleCount,
+      preserveUnfavorableResults: contract.preserveUnfavorableResults,
+      deliverables: contract.deliverables.map((d) => d.label),
+    },
+    null,
+    2,
+  );
+
+  let executedCode = "";
+  let lastExec: MicroVmExecutionResult | null = null;
+  let lastCheck = {
+    deliverables: contract.deliverables,
+    verificationState: "REQUIRED_TOOL_NOT_EXECUTED" as ContractVerificationState,
+    missingDeliverables: contract.deliverables.map((d) => d.id),
+  };
+  let attempts = 0;
+  let repairFeedback = "";
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    attempts = attempt;
+    const userMsg =
+      `User Request:\n${effectivePrompt}\n\nImmutable Execution Contract:\n${contractSummary}` +
+      (repairFeedback ? `\n\nPREVIOUS ATTEMPT FAILED COMPLETENESS/EXECUTION GATE — FIX THESE EXACT ISSUES:\n${repairFeedback}` : "");
+
+    const llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
+      temperature: 0.05,
+      maxTokens: 1500,
+      timeoutMs: 14_000,
+    });
+    const code = llm?.content ? extractPythonCode(llm.content) : null;
+    if (!code) break;
+
+    executedCode = code;
+    const exec = await executeArbitraryCodeInMicroVm({
+      language: "python",
+      code,
+      packages: contract.requiredPackages,
+      packageManager: contract.requiredPackages.length > 0 ? "pip" : "none",
+      networkMode: contract.requiredPackages.length > 0 ? "package-registries-only" : "deny-all",
+      source: "fenced-block",
+    });
+    lastExec = exec;
+    lastCheck = verifyExecutionContractCompleteness(contract, code, exec);
+
+    if (lastCheck.verificationState === "VERIFIED_EXECUTION_COMPLETE") {
+      break;
+    }
+
+    repairFeedback = [
+      `Exit code: ${exec.exitCode}`,
+      exec.stderr ? `Stderr: ${exec.stderr.slice(0, 600)}` : "",
+      `Verification state: ${lastCheck.verificationState}`,
+      `Missing deliverables: ${lastCheck.missingDeliverables.join(", ")}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  if (!lastExec) {
+    lastExec = {
+      executionId: `EX-${Date.now()}`,
+      timestamp,
+      runtimeTier: "UNAVAILABLE_NO_RUNTIME",
+      sandboxName: "none",
+      osKernel: "unknown",
+      interpreterVersion: "unknown",
+      language: "python",
+      packageManager: "none",
+      installedPackages: [],
+      packageInstallLog: "",
+      networkPolicy: "deny-all",
+      exitCode: 1,
+      stdout: "",
+      stderr: "Failed to synthesize executable Python script for contract.",
+      durationMs: 0,
+      codeSha256: "",
+      outputSha256: "",
+    };
+  }
+
+  // Concise grounded synthesis strictly reconciled with actual raw stdout
+  let synthesis = "";
+  if (lastExec.exitCode === 0 && lastExec.stdout.trim()) {
+    const synthLlm = await callNoctisActiveLlm(
+      "You are Noctis Stochastic & Numerical Verifier (NOCTIS-STOCHASTIC-VERIFY-001). Present the EXACT observed numbers from the raw Python stdout in clean markdown tables. NEVER alter, round away, or hide any seed or outlier (e.g., if |z| > 1.96, explicitly note it as an expected statistical fluctuation preserved without selective rerun). Do NOT invent any number not present in stdout.",
+      `User Request:\n${effectivePrompt}\n\nContract Verification State: ${lastCheck.verificationState}\n\nRaw Verified Python Stdout:\n${lastExec.stdout.slice(0, 2600)}`,
+      { temperature: 0.05, maxTokens: 1100, timeoutMs: 11_000 },
+    );
+    synthesis = synthLlm?.content?.trim() || "";
+  }
+
+  return {
+    auditId,
+    timestamp,
+    prompt: rawPrompt,
+    ...(preservedCtx?.sourceTurnSummary ? { preservedContext: preservedCtx.sourceTurnSummary } : {}),
+    contract,
+    executedCode,
+    execution: lastExec,
+    attempts,
+    deliverables: lastCheck.deliverables,
+    verificationState: lastCheck.verificationState,
+    missingDeliverables: lastCheck.missingDeliverables,
+    synthesis,
+    totalDurationMs: Math.round(performance.now() - t0),
+  };
+}
+
+export function formatIntentContractReport(res: IntentContractExecutionResult): string {
+  const c = res.contract;
+  const delivRows = res.deliverables.map(
+    (d) =>
+      `| \`${d.id}\` | ${d.label} | **\`${d.satisfied ? "PASS" : "FAIL"}\`** | ${(d.evidence || "—").replace(/\|/g, "/")} |`,
+  );
+
+  const sections: string[] = [
+    `## Noctis Operation-Aware Execution & Completeness Engine (\`NOCTIS-INTENT-PLAN-001\` · \`NOCTIS-COMPLETENESS-001\`)`,
+    `**Audit ID:** \`${res.auditId}\` · **Contract ID:** \`${c.contractId}\` · **Verification State:** **\`${res.verificationState}\`** · **Runtime:** \`${res.execution.runtimeTier}\` (\`${res.execution.interpreterVersion}\`) · **Attempts:** \`${res.attempts}\` · **Latency:** \`${res.totalDurationMs} ms\``,
+    "",
+    `### Operational Intent Classification & Immutable Execution Contract`,
+    `| Contract Dimension | Resolved Value |`,
+    `| :--- | :--- |`,
+    `| **Domain** | \`${c.domain}\` |`,
+    `| **Primary Operation** | **\`${c.primaryOperation}\`** |`,
+    `| **Required Runtime** | \`${c.requiredRuntime}\` (${c.requiredPackages.length ? c.requiredPackages.map((p) => `\`${p}\``).join(", ") : "stdlib"}) |`,
+    ...(c.requiredSeeds.length ? [`| **Random Seeds** | \`[${c.requiredSeeds.join(", ")}]\` (\`${c.simulationCount}\` independent run${c.simulationCount > 1 ? "s" : ""}) |`] : []),
+    ...(c.requiredSampleLadder && c.requiredSampleLadder.length >= 2
+      ? [`| **Required Sample Ladder** | \`[${c.requiredSampleLadder.map((n) => n.toLocaleString("en-US")).join(", ")}]\` |`]
+      : c.requiredSampleCount
+        ? [`| **Required Sample / Path Count** | \`${c.requiredSampleCount.toLocaleString("en-US")}\` per run (\`${(c.requiredSampleCount * c.simulationCount).toLocaleString("en-US")}\` total) |`]
+        : []),
+    ...(res.preservedContext ? [`| **Experiment Context Carry-Over** | ${res.preservedContext} |`] : []),
+    `| **Execution Integrity (\`NOCTIS-EXEC-INTEGRITY-001\`)** | \`exitCode=${res.execution.exitCode}\` · \`codeSha256=${res.execution.codeSha256.slice(0, 12)}\` · \`outputSha256=${res.execution.outputSha256.slice(0, 12)}\` |`,
+    "",
+    `### Deliverable Completeness Gate (\`NOCTIS-COMPLETENESS-001\`)`,
+    `| Deliverable ID | Requirement | Status | Observed Evidence |`,
+    `| :--- | :--- | :--- | :--- |`,
+    ...delivRows,
+  ];
+
+  if (res.missingDeliverables.length > 0) {
+    sections.push(
+      "",
+      `> **Honest Completeness Warning (\`${res.verificationState}\`):** Mandatory deliverables unsatisfied: \`${res.missingDeliverables.join(", ")}\`. Complete verification has been withheld.`,
+    );
+  }
+
+  if (res.synthesis) {
+    sections.push("", `### Verified Execution Synthesis`, res.synthesis);
+  }
+
+  sections.push(
+    "",
+    `### Raw Python Sandbox Output (\`${res.execution.runtimeTier}\`)`,
+    "```text",
+    (res.execution.stdout || res.execution.stderr || "(no stdout captured)").slice(0, 3200),
+    "```",
+    "",
+    `### Executed Python Script`,
+    "```python",
+    res.executedCode.slice(0, 3500),
+    "```",
+  );
+
+  return sections.join("\n");
+}

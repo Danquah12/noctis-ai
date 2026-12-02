@@ -30,13 +30,29 @@ export interface NdkrsChatGroundingResult {
 
 const KNOWN_RULE_IDS = new Set(NDKRS_RULE_CATALOG.map((r) => r.ruleId.toUpperCase()));
 
-function filterRelevantNdkrsHits(query: string, candidates: HybridSearchHit[]): HybridSearchHit[] {
+function isDomainCompatibleCitation(query: string, hit: HybridSearchHit): boolean {
+  const label = `${hit.citationLabel} ${hit.canonicalKey} ${hit.title}`.toUpperCase();
+  if (/\bENG-OHMS|OHM'?S?\s+LAW|JOULE\s+HEATING\b/i.test(label)) {
+    return /\b(?:ohm|voltage|current|ampere|resistor|resistance|joule|watt|circuit|electrical)\b/i.test(query);
+  }
+  if (/\bNIST|FIPS|HIPAA|FISMA|CISA|IEC-62304|ISO-14971|21-USC\b/i.test(label)) {
+    return /\b(?:nist|rmf|fedramp|hipaa|fisma|cisa|kev|compliance|poa&m|800-53|governance|audit\s+control|fda|medical\s+device|cybersecurity)\b/i.test(query);
+  }
+  if (/\bKDIGO|SSC-2021|CLIN-|DIGOXIN|HYPERKALEMIA\b/i.test(label)) {
+    return /\b(?:patient|creatinine|aki|sepsis|anion\s+gap|winter'?s|digoxin|potassium|hyperkalemia|clinical|hospital|icu)\b/i.test(query);
+  }
+  return true;
+}
+
+export function filterRelevantNdkrsHits(query: string, candidates: HybridSearchHit[]): HybridSearchHit[] {
   const qLower = query.toLowerCase();
-  return candidates.filter(
-    (h) =>
-      (h.rrfScore >= 0.015 && (h.matchedTerms >= 2 || qLower.includes(h.canonicalKey.toLowerCase()))) ||
-      h.vectorScore >= 0.42,
-  );
+  return candidates.filter((h) => {
+    if (!isDomainCompatibleCitation(query, h)) return false;
+    return (
+      (h.rrfScore >= 0.018 && (h.matchedTerms >= 3 || qLower.includes(h.canonicalKey.toLowerCase()))) ||
+      h.vectorScore >= 0.68
+    );
+  });
 }
 
 /**

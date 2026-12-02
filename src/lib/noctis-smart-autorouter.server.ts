@@ -19,8 +19,10 @@ import { extractGitHubRepoRef } from "./noctis-github-pr-agent.server.ts";
 import { hasMultiDocumentPayload } from "./noctis-long-rag.server.ts";
 import { isPlainEnglishMultiStepAgentTask } from "./noctis-autonomous-react-agent.server.ts";
 import { isPlainEnglishSweBenchTask } from "./noctis-swebench-agent.server.ts";
+import { planOperationalIntent, type ExecutionContract } from "./noctis-intent-contract.server.ts";
 
 export type SmartAutoToolId =
+  | "intent_contract"
   | "swebench"
   | "multichain"
   | "pqc"
@@ -53,6 +55,7 @@ export interface SmartAutoRouteDecision {
   reason: string;
   confidence: number;
   chainedEngines?: ChainableEngineId[];
+  executionContract?: ExecutionContract;
 }
 
 const CLINICAL_VETO_RE =
@@ -124,6 +127,30 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     };
   }
 
+  // 00B. Operation-Aware Execution & Completeness Engine (NOCTIS-INTENT-PLAN-001):
+  // Runs BEFORE subject-matter fast-paths and ReAct so explicit operational directives
+  // (seeded Monte Carlo simulations, SciPy ODE/quad/Simpson, bootstrap resamples,
+  // randomized property-based tests, SHA-256 array fingerprints) NEVER get hijacked
+  // by closed-form subject engines (e.g. Black-Scholes closed-form overriding MC).
+  if (!isBb84Request) {
+    const executionContract = planOperationalIntent(q);
+    if (executionContract) {
+      const seedNote = executionContract.requiredSeeds.length
+        ? ` · seeds [${executionContract.requiredSeeds.join(", ")}]`
+        : "";
+      const sampleNote = executionContract.requiredSampleCount
+        ? ` · ${executionContract.requiredSampleCount.toLocaleString("en-US")} samples`
+        : "";
+      return {
+        tool: "intent_contract",
+        label: "Operation-Aware Execution & Completeness Engine",
+        reason: `Operational intent ${executionContract.primaryOperation} (${executionContract.domain}${seedNote}${sampleNote}) — enforcing real Python execution contract (${executionContract.requiredRuntime})`,
+        confidence: 98,
+        executionContract,
+      };
+    }
+  }
+
   // 0A. Autonomous Multi-Step ReAct Agentic Loop (NOCTIS-REACT-AGENT-001):
   // Runs BEFORE single-engine routes when user explicitly asks for multi-step
   // autonomous investigation, cross-checking with Python/Monte Carlo, or code+assert verification.
@@ -132,23 +159,6 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       tool: "react_agent",
       label: "Autonomous Multi-Step ReAct Agent",
       reason: "Detected multi-step engineering / code-and-verify workflow — running Think → Act → Observe loop",
-      confidence: 96,
-    };
-  }
-
-  // 0A2. Explicit Executable Python / NumPy / Monte Carlo Simulation Request:
-  // Must run BEFORE closed-form finance/stats fast-paths so prompts explicitly asking
-  // to execute seeded NumPy Monte Carlo simulations actually run inside Firecracker Python!
-  if (
-    !isBb84Request &&
-    /\b(?:monte\s+carlo\s+(?:simulation|simulations|portfolio|paths?)|default_rng|numpy[\s\S]{0,40}(?:seed|simulat|monte\s+carlo)|execute\s+(?:a|\d+|two|three|four|five|independent)[\s\S]{0,40}(?:monte\s+carlo|simulations?))\b/i.test(
-      q,
-    )
-  ) {
-    return {
-      tool: "code",
-      label: "Firecracker Python Sandbox",
-      reason: "Detected explicit seeded NumPy / Monte Carlo execution request — running live Python inside Firecracker MicroVM",
       confidence: 96,
     };
   }

@@ -1637,6 +1637,7 @@ async function executeVibeReply(
     if (!smart && rawLastContent.length > effectiveLatest.length + 40) {
       const fullSmart = classifySmartAutoTool(rawLastContent);
       if (
+        fullSmart?.tool === "intent_contract" ||
         fullSmart?.tool === "swebench" ||
         fullSmart?.tool === "longrag" ||
         fullSmart?.tool === "sbom" ||
@@ -1666,6 +1667,31 @@ async function executeVibeReply(
       const threadSlug = effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined;
       const smartInput = routedPrompt;
 
+      if (smart.tool === "intent_contract") {
+        const { executeIntentContractPipeline, formatIntentContractReport } = await import(
+          "@/lib/noctis-intent-contract.server"
+        );
+        const ic = await executeIntentContractPipeline(
+          rawLastContent || smartInput,
+          smart.executionContract,
+          effectiveKept,
+        );
+        if (ic) {
+          const panelRoute =
+            ic.contract.domain === "PHYSICS_ENGINEERING" || ic.contract.domain === "MATHEMATICS_NUMERICAL"
+              ? "science"
+              : "enterprise";
+          return {
+            text: finishText(
+              withThink(
+                `${smartBanner}${formatIntentContractReport(ic)}`,
+                `Smart Auto-Router executed ${ic.contract.primaryOperation} contract (${ic.contract.contractId}, state=${ic.verificationState}, runtime=${ic.execution.runtimeTier}, attempts=${ic.attempts}, ${ic.totalDurationMs}ms).`,
+              ),
+              panelRoute,
+            ),
+          };
+        }
+      }
       if (smart.tool === "swebench") {
         const { executeSweBenchRepoAgent, formatSweBenchReport } = await import("@/lib/noctis-swebench-agent.server");
         const swe = await executeSweBenchRepoAgent(rawLastContent || smartInput);
