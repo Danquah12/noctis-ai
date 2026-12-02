@@ -113,6 +113,18 @@ test("Engine #18 (NOCTIS-PHARM-CALC-001): Cockcroft-Gault, Anion Gap + Winter's,
   // 5 * 80 * 60 = 24000 mcg/hr; conc = 400000/250 = 1600 mcg/mL; rate = 15 mL/hr
   assert.ok(Math.abs(drip.ivDrip.pumpRateMlHr - 15.0) < 0.01);
   assert.match(formatPharmCalcReport(drip), /NOCTIS-PHARM-CALC-001/);
+
+  // Multi-patient combined prompt: 75 kg for CrCl vs 80 kg for Dopamine drip & Parkland burn
+  const multi = executePharmCalcCommand(
+    "Calculate Cockcroft-Gault CrCl for a 68-year-old 75 kg female with serum creatinine 1.4 mg/dL.\nCalculate pump rate in mL/hr for 5 mcg/kg/min dopamine in an 80 kg adult using a 400 mg in 250 mL bag, and also Parkland formula fluid resuscitation for an 80 kg adult with 40% TBSA burn",
+  );
+  assert.ok(multi?.cockcroft && multi?.ivDrip && multi?.parkland);
+  assert.equal(multi.cockcroft.weightKg, 75);
+  assert.ok(Math.abs(multi.cockcroft.crClMlMin - 45.54) < 0.05);
+  assert.equal(multi.ivDrip.weightKg, 80);
+  assert.ok(Math.abs(multi.ivDrip.pumpRateMlHr - 15.0) < 0.01);
+  assert.equal(multi.parkland.weightKg, 80);
+  assert.equal(multi.parkland.total24hMl, 12800);
 });
 
 test("Multi-Engine Chaining (NOCTIS-MULTI-CHAIN-001): executes 3 engines in parallel automatically", async () => {

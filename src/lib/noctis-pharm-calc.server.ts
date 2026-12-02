@@ -98,21 +98,27 @@ export function isPharmCalcCommand(prompt: string): boolean {
   return /^\/(?:pharm|dose|dosing|crcl|parkland|winters|drip)\s+\S+/i.test(String(prompt || "").trim());
 }
 
-function extractWeightKg(q: string): number | undefined {
-  const kgM = q.match(/(\d+(?:\.\d+)?)\s*(?:kg|kilograms?)\b/i);
-  if (kgM?.[1]) return parseFloat(kgM[1]);
-  const lbM = q.match(/(\d+(?:\.\d+)?)\s*(?:lbs?|pounds?)\b/i);
-  if (lbM?.[1]) return parseFloat(lbM[1]) / 2.2046226218;
-  return undefined;
+function extractNearestWeightKg(q: string, anchorIndex = 0): number | undefined {
+  const candidates: Array<{ kg: number; idx: number }> = [];
+  for (const m of q.matchAll(/(?<!\/)\b(\d+(?:\.\d+)?)\s*(kg|kilograms?|lbs?|pounds?)\b/gi)) {
+    const val = parseFloat(m[1]!);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    const isLb = /^lb|^pound/i.test(m[2]!);
+    candidates.push({ kg: isLb ? val / 2.2046226218 : val, idx: m.index ?? 0 });
+  }
+  if (candidates.length === 0) return undefined;
+  candidates.sort((a, b) => Math.abs(a.idx - anchorIndex) - Math.abs(b.idx - anchorIndex));
+  return candidates[0]!.kg;
 }
 
 function parseCockcroftGault(q: string): CockcroftGaultResult | undefined {
-  if (!/\b(?:cockcroft[- ]?gault|creatinine\s+clearance|\bcrcl\b)\b/i.test(q)) return undefined;
+  const anchorM = q.match(/\b(?:cockcroft[- ]?gault|creatinine\s+clearance|\bcrcl\b)\b/i);
+  if (!anchorM) return undefined;
 
   const ageM =
     q.match(/\b(\d{1,3})\s*(?:-?\s*year-?\s*old|yo\b|y\/o\b|yrs?\b|years?\s+old)/i) ||
     q.match(/\bage\s*(?:=|of|is|:)?\s*(\d{1,3})\b/i);
-  const weightKg = extractWeightKg(q);
+  const weightKg = extractNearestWeightKg(q, anchorM.index ?? 0);
   const scrMgM = q.match(/(?:scr|serum\s+creatinine|creatinine)\s*(?:=|of|is|:)?\s*(\d+(?:\.\d+)?)\s*(?:mg\/dl)?/i);
   const scrUmolM = q.match(/(?:scr|serum\s+creatinine|creatinine)\s*(?:=|of|is|:)?\s*(\d+(?:\.\d+)?)\s*(?:µmol\/l|umol\/l|μmol\/l)/i);
 
@@ -212,10 +218,11 @@ function parseElectrolyteCorrection(q: string): ElectrolyteCorrectionResult | un
 }
 
 function parseParkland(q: string): ParklandResult | undefined {
-  if (!/\b(?:parkland\s+formula|parkland\s+burn|burn\s+resuscitation|%\s*tbsa|\btbsa\b)\b/i.test(q)) {
+  const anchorM = q.match(/\b(?:parkland\s+formula|parkland\s+burn|burn\s+resuscitation|%\s*tbsa|\btbsa\b)\b/i);
+  if (!anchorM) {
     return undefined;
   }
-  const weightKg = extractWeightKg(q);
+  const weightKg = extractNearestWeightKg(q, anchorM.index ?? 0);
   const tbsaM = q.match(/(\d+(?:\.\d+)?)\s*%\s*(?:tbsa|burn|body\s+surface)/i) ||
     q.match(/\btbsa\s*(?:=|of|is|:)?\s*(\d+(?:\.\d+)?)\s*%?/i);
   if (!weightKg || !tbsaM?.[1]) return undefined;
@@ -250,7 +257,7 @@ function parseIvDrip(q: string): IvDripResult | undefined {
   const doseM = q.match(/(\d+(?:\.\d+)?)\s*(mcg\/kg\/min|μg\/kg\/min|ug\/kg\/min|mcg\/kg\/hr|mg\/kg\/hr)/i);
   if (!doseM?.[1] || !doseM?.[2]) return undefined;
 
-  const weightKg = extractWeightKg(q);
+  const weightKg = extractNearestWeightKg(q, doseM.index ?? 0);
   const bagM = q.match(/(\d+(?:\.\d+)?)\s*(mg|mcg)\s*(?:in|\/|per)\s*(\d+(?:\.\d+)?)\s*m?l\b/i);
   if (!weightKg || !bagM?.[1] || !bagM?.[3]) return undefined;
 
