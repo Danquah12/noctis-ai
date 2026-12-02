@@ -1622,7 +1622,7 @@ async function executeVibeReply(
     };
   }
 
-  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip|finops|vram|gpu|tco|llmcost|quorum|raft|paxos|bft|shard|regex|redos|regexp|dns|spf|dmarc|mx|emailsec|domainsec|autoverify|solve-verified|olympiad|aime)\b/i.test(
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip|finops|vram|gpu|tco|llmcost|quorum|raft|paxos|bft|shard|regex|redos|regexp|dns|spf|dmarc|mx|emailsec|domainsec|autoverify|solve-verified|olympiad|aime|repo|github|pr|ghaudit|rag|docs|longrag|contradictions)\b/i.test(
     effectiveLatest.trim(),
   );
 
@@ -1804,6 +1804,24 @@ async function executeVibeReply(
         if (dn) {
           return {
             text: finishText(withThink(`${smartBanner}${formatDnsEmailSecReport(dn)}`, `Smart Auto-Router selected ${smart.label} (domain=${dn.domain}, grade=${dn.grade}, state=${dn.verificationState}).`), "cve_cyber"),
+          };
+        }
+      }
+      if (smart.tool === "github") {
+        const { executeGitHubPrAgentCommand, formatGitHubPrAgentReport } = await import("@/lib/noctis-github-pr-agent.server");
+        const gh = await executeGitHubPrAgentCommand(smartInput);
+        if (gh) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatGitHubPrAgentReport(gh)}`, `Smart Auto-Router selected ${smart.label} (${gh.owner}/${gh.repo}, files=${gh.filesIndexed}, state=${gh.verificationState}).`), "enterprise"),
+          };
+        }
+      }
+      if (smart.tool === "longrag") {
+        const { executeLongRagCommand, formatLongRagReport } = await import("@/lib/noctis-long-rag.server");
+        const lr = await executeLongRagCommand(smartInput);
+        if (lr) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatLongRagReport(lr)}`, `Smart Auto-Router selected ${smart.label} (docs=${lr.documentsIndexed}, lines=${lr.totalLinesIndexed}, contradictions=${lr.contradictions.length}).`), "deep_research"),
           };
         }
       }
@@ -3008,6 +3026,42 @@ async function composeVibeReply(
         text: wrapDeterministicThink(
           fmtDnsStream(dnRes),
           `Executed Noctis Live DNS, SPF, DMARC & CAA Security Auditor (NOCTIS-DNS-EMAIL-001 · domain=${dnRes.domain} · grade=${dnRes.grade}).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isGitHubRepoAgentCommand: isGhStream,
+    executeGitHubPrAgentCommand: execGhStream,
+    formatGitHubPrAgentReport: fmtGhStream,
+  } = await import("@/lib/noctis-github-pr-agent.server");
+  if (!skipAutoSpecialists && isGhStream(fullQuestion)) {
+    const ghRes = await execGhStream(fullQuestion);
+    if (ghRes) {
+      setResolvedRoute("enterprise");
+      return {
+        text: wrapDeterministicThink(
+          fmtGhStream(ghRes),
+          `Executed Noctis Live GitHub Repo Auditor & PR Agent (NOCTIS-GITHUB-PR-001 · ${ghRes.owner}/${ghRes.repo} · files=${ghRes.filesIndexed}).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isLongRagCommand: isRagStream,
+    executeLongRagCommand: execRagStream,
+    formatLongRagReport: fmtRagStream,
+  } = await import("@/lib/noctis-long-rag.server");
+  if (!skipAutoSpecialists && isRagStream(fullQuestion)) {
+    const ragRes = await execRagStream(fullQuestion);
+    if (ragRes) {
+      setResolvedRoute("deep_research");
+      return {
+        text: wrapDeterministicThink(
+          fmtRagStream(ragRes),
+          `Executed Noctis Long-Context Document RAG & Contradiction Engine (NOCTIS-LONG-RAG-001 · docs=${ragRes.documentsIndexed} · contradictions=${ragRes.contradictions.length}).`,
         ),
       };
     }

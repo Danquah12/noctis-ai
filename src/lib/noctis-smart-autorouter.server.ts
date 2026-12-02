@@ -15,6 +15,8 @@ import { detectEvidenceGuardSignals } from "./noctis-evidence-guard.server.ts";
 import { extractTargetHostname } from "./noctis-quantum-pqc.server.ts";
 import { detectChainableEngines, type ChainableEngineId } from "./noctis-multi-engine-chain.server.ts";
 import { isUnseenQuantitativeProblem } from "./noctis-universal-verifier.server.ts";
+import { extractGitHubRepoRef } from "./noctis-github-pr-agent.server.ts";
+import { hasMultiDocumentPayload } from "./noctis-long-rag.server.ts";
 
 export type SmartAutoToolId =
   | "multichain"
@@ -35,6 +37,8 @@ export type SmartAutoToolId =
   | "quorum"
   | "regex"
   | "dns"
+  | "github"
+  | "longrag"
   | "code"
   | "autoverify"
   | "deepsearch";
@@ -376,6 +380,30 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       tool: "dns",
       label: "Live DNS, SPF & DMARC Auditor",
       reason: "Detected live DNS-over-HTTPS SPF/DMARC/CAA/MX domain security posture audit",
+      confidence: 95,
+    };
+  }
+
+  // 4O. Live GitHub Repo Security Auditor & Autonomous PR Agent (Gap #4)
+  const ghRef = extractGitHubRepoRef(q);
+  if (
+    ghRef &&
+    /\b(?:audit|scan|inspect|review|check|vulnerabilit|cve|sbom|security|patch|diff|pr\b|pull\s+request|workflow|actions?)\b/i.test(q)
+  ) {
+    return {
+      tool: "github",
+      label: "Live GitHub Repo & PR Agent",
+      reason: `Detected live GitHub repository audit / patch request for ${ghRef.owner}/${ghRef.repo}`,
+      confidence: 96,
+    };
+  }
+
+  // 4P. Long-Context Multi-Document RAG & Cross-Document Contradiction Engine (Gap #5)
+  if (hasMultiDocumentPayload(q)) {
+    return {
+      tool: "longrag",
+      label: "Long-Context Line-Cited RAG Engine",
+      reason: "Detected multi-document / long-context payload for BM25 line-cited retrieval & contradiction audit",
       confidence: 95,
     };
   }
