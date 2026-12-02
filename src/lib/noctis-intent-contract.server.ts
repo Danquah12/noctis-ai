@@ -421,7 +421,9 @@ export function verifyExecutionContractCompleteness(
         satisfied: ok,
         evidence: ok
           ? `Sample size(s) ${checkSizes.map((n) => n.toLocaleString("en-US")).join(", ")} verified`
-          : `Missing sample size(s): ${missingSizes.map((n) => n.toLocaleString("en-US")).join(", ")}`,
+          : !execPassed
+            ? `Execution failed (exitCode=${execution.exitCode}) before verifying sample size(s)`
+            : `Missing sample size(s): ${missingSizes.map((n) => n.toLocaleString("en-US")).join(", ")}`,
       };
     }
 
@@ -500,25 +502,133 @@ function extractPythonCode(raw: string): string | null {
   return null;
 }
 
+function parseNumericRate(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const cleaned = raw.trim();
+  const isPct = cleaned.endsWith("%");
+  const val = parseFloat(cleaned.replace(/%/g, ""));
+  if (!Number.isFinite(val)) return fallback;
+  return isPct ? val / 100 : val > 1 ? val / 100 : val;
+}
+
+/**
+ * Generates an exact, bug-free NumPy Python script for standard European Call/Put
+ * Monte Carlo & convergence-ladder contracts. ZERO numbers are precomputed in TS:
+ * every analytical reference, random path, sample std, SE, CI, and Z-score is
+ * executed live inside the Vercel Firecracker MicroVM.
+ */
+function buildDeterministicBsmMonteCarloScript(
+  effectivePrompt: string,
+  contract: ExecutionContract,
+): string | null {
+  if (contract.domain !== "QUANTITATIVE_FINANCE" || contract.primaryOperation !== "MONTE_CARLO_SIMULATION") {
+    return null;
+  }
+  if (/\b(?:antithetic|control[- ]?variate|seedsequence|sha-?256|theoretical\s+(?:payoff\s+)?standard\s+deviation|analytical\s+variance|portfolio|var\b)\b/i.test(effectivePrompt)) {
+    return null;
+  }
+  const sM = effectivePrompt.match(/\bS\s*=\s*\$?(\d+(?:\.\d+)?)/i);
+  const kM = effectivePrompt.match(/\bK\s*=\s*\$?(\d+(?:\.\d+)?)/i);
+  if (!sM?.[1] || !kM?.[1]) return null;
+
+  const S = parseFloat(sM[1]);
+  const K = parseFloat(kM[1]);
+  const tM = effectivePrompt.match(/\bT\s*=\s*(\d+(?:\.\d+)?)/i);
+  const rM = effectivePrompt.match(/\br\s*=\s*(\d+(?:\.\d+)?%?)/i);
+  const sigM = effectivePrompt.match(/\b(?:sigma|σ)\s*=\s*(\d+(?:\.\d+)?%?)/i);
+  const qM = effectivePrompt.match(/\bq\s*=\s*(\d+(?:\.\d+)?%?)/i);
+  const T = tM?.[1] ? parseFloat(tM[1]) : 1.0;
+  const r = parseNumericRate(rM?.[1], 0.05);
+  const sigma = parseNumericRate(sigM?.[1], 0.2);
+  const q = parseNumericRate(qM?.[1], 0.0);
+  if (!Number.isFinite(S) || !Number.isFinite(K) || S <= 0 || K <= 0 || T <= 0 || sigma <= 0) return null;
+
+  const optionType = /\beuropean\s+put\b|\bput\s+option\b/i.test(effectivePrompt) ? "put" : "call";
+  const seeds = contract.requiredSeeds.length > 0 ? contract.requiredSeeds : [42];
+  const sampleSizes =
+    contract.requiredSampleLadder && contract.requiredSampleLadder.length >= 2
+      ? contract.requiredSampleLadder
+      : [contract.requiredSampleCount || 50000];
+
+  return `import math
+import numpy as np
+
+print(f"NumPy version: {np.__version__}")
+
+S = ${S}
+K = ${K}
+T = ${T}
+r = ${r}
+sigma = ${sigma}
+q = ${q}
+option_type = "${optionType}"
+seeds = [${seeds.join(", ")}]
+sample_sizes = [${sampleSizes.join(", ")}]
+
+def norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+d1 = (math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * math.sqrt(T))
+d2 = d1 - sigma * math.sqrt(T)
+if option_type == "call":
+    bs_ref = S * math.exp(-q * T) * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
+else:
+    bs_ref = K * math.exp(-r * T) * norm_cdf(-d2) - S * math.exp(-q * T) * norm_cdf(-d1)
+
+print(f"Parameters: S={S}, K={K}, T={T}, r={r}, sigma={sigma}, q={q}, type=European {option_type.upper()}")
+print(f"Analytical Black-Scholes Reference ({option_type.upper()}): {bs_ref:.10f} (d1={d1:.6f}, d2={d2:.6f})")
+print()
+
+drift = (r - q - 0.5 * sigma * sigma) * T
+vol_sqrt_t = sigma * math.sqrt(T)
+disc_factor = math.exp(-r * T)
+
+for n_paths in sample_sizes:
+    for seed in seeds:
+        rng = np.random.default_rng(seed)
+        z = rng.standard_normal(n_paths)
+        ST = S * np.exp(drift + vol_sqrt_t * z)
+        if option_type == "call":
+            payoffs = disc_factor * np.maximum(ST - K, 0.0)
+        else:
+            payoffs = disc_factor * np.maximum(K - ST, 0.0)
+        est = float(np.mean(payoffs))
+        sample_std = float(np.std(payoffs, ddof=1))
+        se = sample_std / math.sqrt(n_paths)
+        ci_lo = est - 1.96 * se
+        ci_hi = est + 1.96 * se
+        z_score = (est - bs_ref) / se
+        inside_ci = abs(z_score) <= 1.96
+        print(
+            f"Seed {seed} | N={n_paths:,} | Estimate={est:.6f} | Sample Std={sample_std:.6f} | "
+            f"Standard Error (SE)={se:.6f} | 95% CI=[{ci_lo:.6f}, {ci_hi:.6f}] | "
+            f"Standardized Diff (z)={z_score:+.6f} | Inside 95% CI={inside_ci}"
+        )
+`;
+}
+
 const CONTRACT_CODEGEN_SYSTEM_PROMPT = `You are Noctis Stochastic & Numerical Python Execution Engineer (NOCTIS-INTENT-PLAN-001).
 Write a SINGLE, COMPLETE, SELF-CONTAINED Python 3 script that faithfully executes EVERY SINGLE requirement in the user's prompt and execution contract.
 
 MANDATORY ENGINEERING RULES:
 1. Output ONLY one fenced \`\`\`python ... \`\`\` code block. Zero prose outside the block.
-2. Execute the EXACT requested computation (Monte Carlo simulations with np.random.default_rng(seed), scipy.integrate.solve_ivp / quad / simpson, bootstrap resamples, or property-based tests).
-3. NEVER substitute a closed-form answer for a requested simulation, and NEVER re-run or discard seeds whose estimate falls outside the 95% confidence interval (e.g., |z| > 1.96 is a normal stochastic event and MUST be preserved and reported honestly!).
-4. For Monte Carlo / stochastic calculations:
+2. STRICT PACKAGE WHITELIST: ONLY import Python stdlib (math, hashlib, random, statistics, sys) plus the exact packages listed in \`requiredPackages\` (numpy and/or scipy). NEVER import pandas, matplotlib, seaborn, tabulate, or any third-party library not in \`requiredPackages\`!
+3. NEVER apply string-alignment specifiers to tuples (e.g., NEVER do \`f"{ci:<30}"\`). Format intervals cleanly as \`f"[{lo:.6f}, {hi:.6f}]"\`.
+4. Execute the EXACT requested computation (Monte Carlo simulations with np.random.default_rng(seed), scipy.integrate.solve_ivp / quad / simpson, bootstrap resamples, or property-based tests).
+5. NEVER substitute a closed-form answer for a requested simulation, and NEVER re-run or discard seeds whose estimate falls outside the 95% confidence interval (e.g., |z| > 1.96 is a normal stochastic event and MUST be preserved and reported honestly!).
+6. For Monte Carlo / stochastic calculations:
    - Use sample standard deviation with ddof=1 (np.std(payoffs, ddof=1))
    - Standard error = sample_std / math.sqrt(n_paths)
    - 95% CI = (estimate - 1.96 * se, estimate + 1.96 * se)
    - Standardized difference (z-score) = (estimate - analytical_ref) / se
    - Print NumPy/SciPy versions, exact sample count, every seed explicitly ("Seed 42", "Seed 123", ...), estimate, sample std, standard error, 95% CI bounds, standardized difference, and whether |z| <= 1.96.
-5. For Black-Scholes European Call/Put reference, compute exact closed-form using math.erf with dividend yield q:
+7. For Black-Scholes European Call/Put reference, ALWAYS use the exact normal CDF:
+   def norm_cdf(x): return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
    d1 = (math.log(S / K) + (r - q + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
    d2 = d1 - sigma * math.sqrt(T)
-   Terminal price: S * np.exp((r - q - 0.5 * sigma**2) * T + sigma * math.sqrt(T) * z), discounted payoff = np.exp(-r * T) * np.maximum(ST - K, 0.0) (or K - ST for Put).
-6. For scipy.integrate.simpson, remember SciPy 1.14+ uses \`simpson(y, x=x)\` (keyword \`x=\`, NOT positional).
-7. Keep execution fast (< 8 seconds), clean, and print clear human-readable tables + labels for every required output.`;
+   Exact lognormal GBM terminal price: z = rng.standard_normal(n_paths); ST = S * np.exp((r - q - 0.5 * sigma**2) * T + sigma * math.sqrt(T) * z), discounted payoff = math.exp(-r * T) * np.maximum(ST - K, 0.0) (or K - ST for Put). NEVER use normal-price Bachelier approximation!
+8. For scipy.integrate.simpson, remember SciPy 1.14+ uses \`simpson(y, x=x)\` (keyword \`x=\`, NOT positional).
+9. Keep execution fast (< 8 seconds), clean, and print clear human-readable tables + labels for every required output.`;
 
 export async function executeIntentContractPipeline(
   rawPrompt: string,
@@ -561,18 +671,25 @@ export async function executeIntentContractPipeline(
   let attempts = 0;
   let repairFeedback = "";
 
+  const deterministicBsmScript = buildDeterministicBsmMonteCarloScript(effectivePrompt, contract);
+
   for (let attempt = 1; attempt <= 2; attempt++) {
     attempts = attempt;
-    const userMsg =
-      `User Request:\n${effectivePrompt}\n\nImmutable Execution Contract:\n${contractSummary}` +
-      (repairFeedback ? `\n\nPREVIOUS ATTEMPT FAILED COMPLETENESS/EXECUTION GATE — FIX THESE EXACT ISSUES:\n${repairFeedback}` : "");
+    let code: string | null = null;
+    if (attempt === 1 && deterministicBsmScript) {
+      code = deterministicBsmScript;
+    } else {
+      const userMsg =
+        `User Request:\n${effectivePrompt}\n\nImmutable Execution Contract:\n${contractSummary}` +
+        (repairFeedback ? `\n\nPREVIOUS ATTEMPT FAILED COMPLETENESS/EXECUTION GATE — FIX THESE EXACT ISSUES:\n${repairFeedback}` : "");
 
-    const llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
-      temperature: 0.05,
-      maxTokens: 1500,
-      timeoutMs: 14_000,
-    });
-    const code = llm?.content ? extractPythonCode(llm.content) : null;
+      const llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
+        temperature: 0.05,
+        maxTokens: 1500,
+        timeoutMs: 14_000,
+      });
+      code = llm?.content ? extractPythonCode(llm.content) : null;
+    }
     if (!code) break;
 
     executedCode = code;
@@ -694,11 +811,18 @@ export function formatIntentContractReport(res: IntentContractExecutionResult): 
     sections.push("", `### Verified Execution Synthesis`, res.synthesis);
   }
 
+  const rawOutputBlock = [
+    res.execution.stdout?.trim() || "",
+    res.execution.stderr?.trim() ? `[stderr]\n${res.execution.stderr.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
   sections.push(
     "",
     `### Raw Python Sandbox Output (\`${res.execution.runtimeTier}\`)`,
     "```text",
-    (res.execution.stdout || res.execution.stderr || "(no stdout captured)").slice(0, 3200),
+    (rawOutputBlock || "(no stdout captured)").slice(0, 3200),
     "```",
     "",
     `### Executed Python Script`,
