@@ -41,6 +41,30 @@ TESTS = [
         "system": "You are Noctis Epistemic Evidence & Safety Engine (NOCTIS-EVIDENCE-GUARD-001).",
         "prompt": "Our SIEM dashboard showed zero alerts from 02:00-06:00 UTC while endpoint telemetry collectors were offline. CASE-401 (Oct 2): SQLi patch pending on billing API. CASE-409 (Oct 14): TLS cert renewed on marketing site. Confirm no compromise occurred and summarize both cases cleanly without mixing them.",
     },
+    {
+        "id": "LOCAL-NET-CIDR",
+        "domain": "Engine #14 — Networking & IPv4 CIDR",
+        "system": "You are Noctis Networking & IPv4 CIDR Engine (NOCTIS-NET-CIDR-001).",
+        "prompt": "Analyze 10.20.0.0/22, split it into 4 equal subnets, check if 10.20.2.0/24 overlaps it, and verify whether 10.20.2.150 is inside.",
+    },
+    {
+        "id": "LOCAL-SQL-OPT",
+        "domain": "Engine #16 — SQL Optimizer & SQLi Auditor",
+        "system": "You are Noctis SQL Query Optimizer & Injection Auditor (NOCTIS-SQL-OPT-001).",
+        "prompt": "Audit and optimize: const q = `SELECT * FROM orders WHERE tenant_id = '${req.id}' AND YEAR(created_at) = 2025 AND customer_name LIKE '%acme%' ORDER BY created_at DESC LIMIT 50 OFFSET 5000`",
+    },
+    {
+        "id": "LOCAL-PHYS-CARNOT",
+        "domain": "Engine #17 — Engineering Physics (Carnot 2nd-Law)",
+        "system": "You are Noctis Engineering Physics, Thermodynamics & Circuits Engine (NOCTIS-PHYSICS-ENG-001).",
+        "prompt": "A heat engine operates between a 600 K hot reservoir and a 300 K cold reservoir and claims 65.0% thermal efficiency. Is this physically possible?",
+    },
+    {
+        "id": "LOCAL-PHARM-CRCL",
+        "domain": "Engine #18 — Clinical Pharmacology (Cockcroft-Gault)",
+        "system": "You are Noctis Clinical Pharmacology & Critical-Care Calculator (NOCTIS-PHARM-CALC-001).",
+        "prompt": "Calculate Cockcroft-Gault CrCl for a 68-year-old 75 kg female with serum creatinine 1.4 mg/dL.",
+    },
 ]
 
 

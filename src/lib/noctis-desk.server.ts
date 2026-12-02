@@ -1622,7 +1622,7 @@ async function executeVibeReply(
     };
   }
 
-  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip)\b/i.test(
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip|finops|vram|gpu|tco|llmcost|quorum|raft|paxos|bft|shard|regex|redos|regexp|dns|spf|dmarc|mx|emailsec|domainsec)\b/i.test(
     effectiveLatest.trim(),
   );
 
@@ -1752,6 +1752,42 @@ async function executeVibeReply(
         if (ph) {
           return {
             text: finishText(withThink(`${smartBanner}${formatPharmCalcReport(ph)}`, `Smart Auto-Router selected ${smart.label} (mode=${ph.mode}, state=${ph.verificationState}, latency=${ph.durationMs}ms).`), "clinical"),
+          };
+        }
+      }
+      if (smart.tool === "finops") {
+        const { executeFinOpsGpuCommand, formatFinOpsGpuReport } = await import("@/lib/noctis-finops-gpu.server");
+        const fg = executeFinOpsGpuCommand(effectiveLatest);
+        if (fg) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatFinOpsGpuReport(fg)}`, `Smart Auto-Router selected ${smart.label} (state=${fg.verificationState}, latency=${fg.durationMs}ms).`), "enterprise"),
+          };
+        }
+      }
+      if (smart.tool === "quorum") {
+        const { executeDistributedQuorumCommand, formatDistributedQuorumReport } = await import("@/lib/noctis-distributed-quorum.server");
+        const dq = executeDistributedQuorumCommand(effectiveLatest);
+        if (dq) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatDistributedQuorumReport(dq)}`, `Smart Auto-Router selected ${smart.label} (state=${dq.verificationState}, latency=${dq.durationMs}ms).`), "enterprise"),
+          };
+        }
+      }
+      if (smart.tool === "regex") {
+        const { executeRegexRedosCommand, formatRegexRedosReport } = await import("@/lib/noctis-regex-redos.server");
+        const rx = executeRegexRedosCommand(effectiveLatest);
+        if (rx) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatRegexRedosReport(rx)}`, `Smart Auto-Router selected ${smart.label} (verdict=${rx.verdict}, latency=${rx.durationMs}ms).`), "cve_cyber"),
+          };
+        }
+      }
+      if (smart.tool === "dns") {
+        const { executeDnsEmailSecCommand, formatDnsEmailSecReport } = await import("@/lib/noctis-dns-email-sec.server");
+        const dn = await executeDnsEmailSecCommand(effectiveLatest);
+        if (dn) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatDnsEmailSecReport(dn)}`, `Smart Auto-Router selected ${smart.label} (domain=${dn.domain}, grade=${dn.grade}, state=${dn.verificationState}).`), "cve_cyber"),
           };
         }
       }
@@ -2875,6 +2911,78 @@ async function composeVibeReply(
         text: wrapDeterministicThink(
           fmtPharmStream(pharmRes),
           `Executed Noctis Clinical Pharmacology & Critical-Care Calculator (NOCTIS-PHARM-CALC-001 · mode=${pharmRes.mode} · latency=${pharmRes.durationMs}ms).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isFinOpsGpuCommand: isFinOpsStream,
+    executeFinOpsGpuCommand: execFinOpsStream,
+    formatFinOpsGpuReport: fmtFinOpsStream,
+  } = await import("@/lib/noctis-finops-gpu.server");
+  if (!skipAutoSpecialists && isFinOpsStream(fullQuestion)) {
+    const fgRes = execFinOpsStream(fullQuestion);
+    if (fgRes) {
+      setResolvedRoute("enterprise");
+      return {
+        text: wrapDeterministicThink(
+          fmtFinOpsStream(fgRes),
+          `Executed Noctis Cloud, GPU VRAM & LLM FinOps TCO Engine (NOCTIS-FINOPS-GPU-001 · latency=${fgRes.durationMs}ms).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isDistributedQuorumCommand: isQuorumStream,
+    executeDistributedQuorumCommand: execQuorumStream,
+    formatDistributedQuorumReport: fmtQuorumStream,
+  } = await import("@/lib/noctis-distributed-quorum.server");
+  if (!skipAutoSpecialists && isQuorumStream(fullQuestion)) {
+    const dqRes = execQuorumStream(fullQuestion);
+    if (dqRes) {
+      setResolvedRoute("enterprise");
+      return {
+        text: wrapDeterministicThink(
+          fmtQuorumStream(dqRes),
+          `Executed Noctis Distributed Consensus, Quorum & Sharding Engine (NOCTIS-QUORUM-DIST-001 · latency=${dqRes.durationMs}ms).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isRegexRedosCommand: isRegexStream,
+    executeRegexRedosCommand: execRegexStream,
+    formatRegexRedosReport: fmtRegexStream,
+  } = await import("@/lib/noctis-regex-redos.server");
+  if (!skipAutoSpecialists && isRegexStream(fullQuestion)) {
+    const rxRes = execRegexStream(fullQuestion);
+    if (rxRes) {
+      setResolvedRoute("cve_cyber");
+      return {
+        text: wrapDeterministicThink(
+          fmtRegexStream(rxRes),
+          `Executed Noctis Regex Static Analyzer & ReDoS Security Auditor (NOCTIS-REGEX-REDOS-001 · verdict=${rxRes.verdict}).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isDnsEmailSecCommand: isDnsStream,
+    executeDnsEmailSecCommand: execDnsStream,
+    formatDnsEmailSecReport: fmtDnsStream,
+  } = await import("@/lib/noctis-dns-email-sec.server");
+  if (!skipAutoSpecialists && isDnsStream(fullQuestion)) {
+    const dnRes = await execDnsStream(fullQuestion);
+    if (dnRes) {
+      setResolvedRoute("cve_cyber");
+      return {
+        text: wrapDeterministicThink(
+          fmtDnsStream(dnRes),
+          `Executed Noctis Live DNS, SPF, DMARC & CAA Security Auditor (NOCTIS-DNS-EMAIL-001 · domain=${dnRes.domain} · grade=${dnRes.grade}).`,
         ),
       };
     }

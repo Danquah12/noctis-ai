@@ -30,6 +30,10 @@ export type SmartAutoToolId =
   | "sql"
   | "physics"
   | "pharm"
+  | "finops"
+  | "quorum"
+  | "regex"
+  | "dns"
   | "code"
   | "deepsearch";
 
@@ -316,6 +320,60 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       tool: "pharm",
       label: "Clinical Pharmacology Calculator",
       reason: "Detected deterministic Cockcroft-Gault, Anion Gap/Winter's, Electrolyte, Parkland, or IV Drip formula",
+      confidence: 95,
+    };
+  }
+
+  // 4K. Cloud / GPU VRAM, KV-Cache & LLM FinOps TCO Engine (Engine #19)
+  if (
+    (/\b\d+(?:\.\d+)?\s*B\b/i.test(q) &&
+      /\b(?:vram|gpu\s+memory|kv[- ]?cache|tensor[- ]?parallel|how\s+many\s+(?:h100|a100|l4|4090|gpus?)|fit\s+(?:on|in)\s+(?:an?\s+)?(?:h100|a100|4090|2060|gpu)|fp16|bf16|int4|int8|q4|nf4|qlora)\b/i.test(q)) ||
+    (/\b(?:api\s+cost|token\s+cost|monthly\s+(?:llm|api|inference)\s+cost|finops|tco|per\s+(?:1m|million)\s+tokens?)\b/i.test(q) &&
+      /\b(?:input|prompt)\s+tokens?\b/i.test(q))
+  ) {
+    return {
+      tool: "finops",
+      label: "GPU VRAM & LLM FinOps Engine",
+      reason: "Detected deterministic LLM VRAM/KV-cache sizing or monthly API token FinOps TCO calculation",
+      confidence: 95,
+    };
+  }
+
+  // 4L. Distributed Consensus, Raft/Paxos Quorum, BFT & Sharding Engine (Engine #20)
+  if (
+    /\b(?:quorum|raft|paxos|pbft|bft|byzantine|dynamo|cassandra|split[- ]?brain|consistent\s+hash|reshard)\b/i.test(q) &&
+    /\b(?:\d+[-\s]*(?:nodes?|replicas?|servers?|shards?|partitions?)|R\s*=\s*\d+|W\s*=\s*\d+|N\s*=\s*\d+)\b/i.test(q)
+  ) {
+    return {
+      tool: "quorum",
+      label: "Distributed Consensus & Quorum Engine",
+      reason: "Detected Raft/Paxos/BFT fault-tolerance proof, Dynamo R+W>N quorum check, or consistent-hashing analysis",
+      confidence: 95,
+    };
+  }
+
+  // 4M. Regex Static Analyzer, Tester & ReDoS Catastrophic-Backtracking Auditor (Engine #21)
+  if (
+    /\b(?:redos|regex|regexp|regular\s+expression|catastrophic\s+backtracking)\b/i.test(q) &&
+    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{2,140}[+*?][`'"])/.test(q)
+  ) {
+    return {
+      tool: "regex",
+      label: "Regex & ReDoS Security Auditor",
+      reason: "Detected regex pattern for ReDoS exponential-backtracking audit and test-vector verification",
+      confidence: 95,
+    };
+  }
+
+  // 4N. Live DNS, SPF, DMARC, MX & CAA Domain Security Auditor (Engine #22)
+  if (
+    /\b(?:spf|dmarc|dkim|caa\s+record|mx\s+record|email\s+security|dns\s+(?:security|audit|posture|records?))\b/i.test(q) &&
+    /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|org|net|io|app|gov|edu|ai|dev|co|uk|de|cloud)\b/i.test(q)
+  ) {
+    return {
+      tool: "dns",
+      label: "Live DNS, SPF & DMARC Auditor",
+      reason: "Detected live DNS-over-HTTPS SPF/DMARC/CAA/MX domain security posture audit",
       confidence: 95,
     };
   }

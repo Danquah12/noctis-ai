@@ -213,6 +213,10 @@ def main() -> None:
     parser.add_argument("--lora-all-linear", action="store_true", help="Target both Attention and MLP projections for stronger math/logic")
     parser.add_argument("--lora-rank", type=int, default=16)
     parser.add_argument("--eval-every", type=int, default=1, help="Run held-out validation & checkpoint gate every N epochs (e.g. 4 for 3x-5x speed)")
+    parser.add_argument("--load-in-4bit", action="store_true", help="Load base model in 4-bit NF4 QLoRA (enables 3B/7B models on 6GB RTX 2060)")
+    parser.add_argument("--allow-download", action="store_true", help="Allow HuggingFace Hub download if base model is not yet cached locally")
+    parser.add_argument("--dpo-margin-cap", type=float, default=0.0, help="Hinge-cap positive DPO margin (e.g. 10.0) to prevent reward-hacking/arithmetic drift")
+    parser.add_argument("--kl-coef", type=float, default=0.0, help="L2 logprob KL-anchor weight on chosen vs. frozen base reference (e.g. 0.002)")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -271,22 +275,45 @@ def main() -> None:
         flush=True,
     )
 
-    tokenizer = AutoTokenizer.from_pretrained(args.base_model, local_files_only=True)
+    local_only = not args.allow_download
+    tokenizer = AutoTokenizer.from_pretrained(args.base_model, local_files_only=local_only)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    base = AutoModelForCausalLM.from_pretrained(
-        args.base_model,
-        local_files_only=True,
-        dtype=torch.float16 if use_amp else torch.float32,
-    ).to(device)
-    if args.grad_checkpointing:
-        base.config.use_cache = False
-        base.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    if args.load_in_4bit and use_amp:
+        from transformers import BitsAndBytesConfig
+        from peft import prepare_model_for_kbit_training
+
+        bnb_cfg = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.float16,
+        )
+        base = AutoModelForCausalLM.from_pretrained(
+            args.base_model,
+            local_files_only=local_only,
+            quantization_config=bnb_cfg,
+            device_map={"": 0},
+        )
+        base = prepare_model_for_kbit_training(base, use_gradient_checkpointing=args.grad_checkpointing)
+        if args.grad_checkpointing:
+            base.config.use_cache = False
+    else:
+        base = AutoModelForCausalLM.from_pretrained(
+            args.base_model,
+            local_files_only=local_only,
+            dtype=torch.float16 if use_amp else torch.float32,
+        ).to(device)
+        if args.grad_checkpointing:
+            base.config.use_cache = False
+            base.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 
     adapter_file = out_dir / "adapter_model.safetensors"
     if adapter_file.exists():
-        model = PeftModel.from_pretrained(base, str(out_dir), is_trainable=True).to(device)
+        model = PeftModel.from_pretrained(base, str(out_dir), is_trainable=True)
+        if not args.load_in_4bit:
+            model = model.to(device)
         print(f"[NOCTIS-TURBO-GPU] Resumed best LoRA weights ({adapter_file.stat().st_size:,} B)", flush=True)
     else:
         target_mods = (
@@ -302,7 +329,9 @@ def main() -> None:
             bias="none",
             task_type="CAUSAL_LM",
         )
-        model = get_peft_model(base, cfg).to(device)
+        model = get_peft_model(base, cfg)
+        if not args.load_in_4bit:
+            model = model.to(device)
         trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
         total_p = sum(p.numel() for p in model.parameters())
         print(
@@ -448,7 +477,10 @@ def main() -> None:
             ref_r = torch.tensor([ref_lp_cache[k][1] for k in keys], dtype=torch.float32, device=device)
             pol_c = batch_response_logprobs(model, tokenizer, ps, cs, args.max_length, device, use_amp)
             pol_r = batch_response_logprobs(model, tokenizer, ps, rs, args.max_length, device, use_amp)
-            dpo_loss = -F.logsigmoid(args.dpo_beta * ((pol_c - ref_c) - (pol_r - ref_r))).mean()
+            raw_margin = (pol_c - ref_c) - (pol_r - ref_r)
+            eff_margin = torch.clamp(raw_margin, max=args.dpo_margin_cap) if args.dpo_margin_cap > 0 else raw_margin
+            kl_anchor = ((pol_c - ref_c).pow(2)).mean() if args.kl_coef > 0 else 0.0
+            dpo_loss = -F.logsigmoid(args.dpo_beta * eff_margin).mean() + args.kl_coef * kl_anchor
             dpo_losses.append(float(dpo_loss.item()))
             scaler.scale(dpo_loss / grad_accum).backward()
             if (ci + 1) % grad_accum == 0 or (ci + 1) == len(dpo_chunks):

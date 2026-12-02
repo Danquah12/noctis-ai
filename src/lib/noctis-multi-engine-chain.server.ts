@@ -19,6 +19,10 @@ import { executeSbomCveCommand, formatSbomCveReport } from "./noctis-sbom-cve.se
 import { executeSqlOptimizerCommand, formatSqlOptimizerReport } from "./noctis-sql-optimizer.server.ts";
 import { executePhysicsEngCommand, formatPhysicsEngReport } from "./noctis-physics-eng.server.ts";
 import { executePharmCalcCommand, formatPharmCalcReport } from "./noctis-pharm-calc.server.ts";
+import { executeFinOpsGpuCommand, formatFinOpsGpuReport } from "./noctis-finops-gpu.server.ts";
+import { executeDistributedQuorumCommand, formatDistributedQuorumReport } from "./noctis-distributed-quorum.server.ts";
+import { executeRegexRedosCommand, formatRegexRedosReport } from "./noctis-regex-redos.server.ts";
+import { executeDnsEmailSecCommand, formatDnsEmailSecReport } from "./noctis-dns-email-sec.server.ts";
 
 export type ChainableEngineId =
   | "systems"
@@ -29,7 +33,11 @@ export type ChainableEngineId =
   | "sql"
   | "physics"
   | "pharm"
-  | "sbom";
+  | "sbom"
+  | "finops"
+  | "quorum"
+  | "regex"
+  | "dns";
 
 export interface ChainedEngineExecution {
   engineId: ChainableEngineId;
@@ -147,6 +155,40 @@ export function detectChainableEngines(rawPrompt: string): CandidateMatch[] {
     )
   ) {
     add("sbom", "Live SBOM & CVE Auditor (OSV.dev)");
+  }
+
+  // 10. Cloud / GPU VRAM & LLM FinOps TCO Engine (#19)
+  if (
+    (/\b\d+(?:\.\d+)?\s*B\b/i.test(q) &&
+      /\b(?:vram|gpu\s+memory|kv[- ]?cache|tensor[- ]?parallel|how\s+many\s+(?:h100|a100|l4|4090|gpus?)|fit\s+(?:on|in)\s+(?:an?\s+)?(?:h100|a100|4090|2060|gpu)|fp16|bf16|int4|int8|q4|nf4|qlora)\b/i.test(q)) ||
+    (/\b(?:api\s+cost|token\s+cost|monthly\s+(?:llm|api|inference)\s+cost|finops|tco|per\s+(?:1m|million)\s+tokens?)\b/i.test(q) &&
+      /\b(?:input|prompt)\s+tokens?\b/i.test(q))
+  ) {
+    add("finops", "GPU VRAM & LLM FinOps Engine");
+  }
+
+  // 11. Distributed Consensus, Raft/Paxos Quorum & Sharding (#20)
+  if (
+    /\b(?:quorum|raft|paxos|pbft|bft|byzantine|dynamo|cassandra|split[- ]?brain|consistent\s+hash|reshard)\b/i.test(q) &&
+    /\b(?:\d+[-\s]*(?:nodes?|replicas?|servers?|shards?|partitions?)|R\s*=\s*\d+|W\s*=\s*\d+|N\s*=\s*\d+)\b/i.test(q)
+  ) {
+    add("quorum", "Distributed Consensus & Quorum Engine");
+  }
+
+  // 12. Regex Static Analyzer & ReDoS Auditor (#21)
+  if (
+    /\b(?:redos|regex|regexp|regular\s+expression|catastrophic\s+backtracking)\b/i.test(q) &&
+    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{2,140}[+*?][`'"])/.test(q)
+  ) {
+    add("regex", "Regex & ReDoS Security Auditor");
+  }
+
+  // 13. Live DNS, SPF, DMARC & CAA Auditor (#22)
+  if (
+    /\b(?:spf|dmarc|dkim|caa\s+record|mx\s+record|email\s+security|dns\s+(?:security|audit|posture|records?))\b/i.test(q) &&
+    /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|org|net|io|app|gov|edu|ai|dev|co|uk|de|cloud)\b/i.test(q)
+  ) {
+    add("dns", "Live DNS, SPF & DMARC Auditor");
   }
 
   return matched.slice(0, 3);
@@ -269,6 +311,58 @@ async function runSingleChainEngine(id: ChainableEngineId, prompt: string): Prom
         verificationState: r.verificationState,
         durationMs: r.durationMs,
         reportMarkdown: formatSbomCveReport(r),
+      };
+    }
+    case "finops": {
+      const r = executeFinOpsGpuCommand(prompt);
+      if (!r) return null;
+      return {
+        engineId: id,
+        subsystemId: "NOCTIS-FINOPS-GPU-001",
+        label: "GPU VRAM & LLM FinOps Engine",
+        auditId: r.auditId,
+        verificationState: r.verificationState,
+        durationMs: r.durationMs,
+        reportMarkdown: formatFinOpsGpuReport(r),
+      };
+    }
+    case "quorum": {
+      const r = executeDistributedQuorumCommand(prompt);
+      if (!r) return null;
+      return {
+        engineId: id,
+        subsystemId: "NOCTIS-QUORUM-DIST-001",
+        label: "Distributed Consensus & Quorum Engine",
+        auditId: r.auditId,
+        verificationState: r.verificationState,
+        durationMs: r.durationMs,
+        reportMarkdown: formatDistributedQuorumReport(r),
+      };
+    }
+    case "regex": {
+      const r = executeRegexRedosCommand(prompt);
+      if (!r) return null;
+      return {
+        engineId: id,
+        subsystemId: "NOCTIS-REGEX-REDOS-001",
+        label: "Regex & ReDoS Security Auditor",
+        auditId: r.auditId,
+        verificationState: r.verificationState,
+        durationMs: r.durationMs,
+        reportMarkdown: formatRegexRedosReport(r),
+      };
+    }
+    case "dns": {
+      const r = await executeDnsEmailSecCommand(prompt);
+      if (!r) return null;
+      return {
+        engineId: id,
+        subsystemId: "NOCTIS-DNS-EMAIL-001",
+        label: "Live DNS, SPF & DMARC Auditor",
+        auditId: r.auditId,
+        verificationState: r.verificationState,
+        durationMs: r.durationMs,
+        reportMarkdown: formatDnsEmailSecReport(r),
       };
     }
   }
