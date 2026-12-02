@@ -135,14 +135,24 @@ export function tryParseBlackScholes(q: string): BlackScholesResult | null {
   if (!/\b(?:black[- ]?scholes|option\s+price|call\s+and\s+put|european\s+(?:call|put)|option\s+greeks|implied\s+volatility|strike\s+price)\b/i.test(q)) {
     return null;
   }
-  const sM = q.match(/(?:spot(?:\s+price)?|stock(?:\s+price)?|underlying|S)\s*(?:=|is|of|:)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)/i);
-  const kM = q.match(/(?:strike(?:\s+price)?|K)\s*(?:=|is|of|:)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)/i);
-  const tYr = q.match(/(?:maturity|expiry|expiration|time|T)\s*(?:=|is|of|:)?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y\b)/i) ||
+  const sM =
+    q.match(/\b(?:spot(?:\s+price)?|stock(?:\s+price)?|underlying)\s*(?:=|:|\bis\b|\bof\b|\bat\b)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)(?!\s*%)/i) ||
+    q.match(/\bS(?:_?0)?\s*(?:=|:|\bis\b|\bof\b)\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)(?!\s*%)/i);
+  const kM =
+    q.match(/\bstrike(?:\s+price)?\s*(?:=|:|\bis\b|\bof\b|\bat\b)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)(?!\s*%)/i) ||
+    q.match(/\bK\s*(?:=|:|\bis\b|\bof\b)\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)(?!\s*%)/i);
+  const tYr =
+    q.match(/\b(?:maturity|expiry|expiration|time)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y\b)/i) ||
+    q.match(/\bT\s*(?:=|:|\bis\b|\bof\b)\s*(\d+(?:\.\d+)?)(?:\s*(?:years?|yrs?|y\b))?/i) ||
     q.match(/(\d+(?:\.\d+)?)[-\s]+(?:years?|yrs?)\b/i);
   const tMo = q.match(/(\d+(?:\.\d+)?)[-\s]+(?:months?|mos?)\b/i);
   const tDay = q.match(/(\d+(?:\.\d+)?)[-\s]+days?\b/i);
-  const rM = q.match(/(?:risk[- ]?free(?:\s+rate)?|interest\s+rate|r)\s*(?:=|is|of|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
-  const volM = q.match(/(?:volatility|vol|sigma|σ)\s*(?:=|is|of|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
+  const rM =
+    q.match(/\b(?:risk[- ]?free(?:\s+rate)?|interest\s+rate)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*%/i) ||
+    q.match(/\br\s*(?:=|:|\bis\b|\bof\b)\s*(\d+(?:\.\d+)?)\s*%/i);
+  const volM =
+    q.match(/\b(?:volatility|vol|sigma)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*%/i) ||
+    q.match(/(?<![A-Za-z0-9_])σ\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*%/i);
 
   const S = sM?.[1] ? parseFloat(sM[1].replace(/,/g, "")) : null;
   const K = kM?.[1] ? parseFloat(kM[1].replace(/,/g, "")) : null;
@@ -158,7 +168,7 @@ export function tryParseDcf(q: string): DcfResult | null {
   if (!/\b(?:dcf|discounted\s+cash\s+flow|enterprise\s+value|npv|net\s+present\s+value|terminal\s+value|wacc)\b/i.test(q)) {
     return null;
   }
-  const cfBlock = q.match(/(?:cash\s+flows?|fcfs?|cfs?)\s*(?:of|:|=|are)?\s*\[?\s*([\d.,\s$mMbB]+(?:\s*,\s*[\d.,\s$mMbB]+)+)\s*\]?/i);
+  const cfBlock = q.match(/\b(?:cash\s+flows?|fcfs?|cfs?)\s*(?:of|:|=|are)?\s*\[?\s*([\d.,\s$mMbB]+(?:\s*,\s*[\d.,\s$mMbB]+)+)\s*\]?/i);
   if (!cfBlock?.[1]) return null;
   const cashFlows = cfBlock[1]
     .split(",")
@@ -166,9 +176,11 @@ export function tryParseDcf(q: string): DcfResult | null {
     .filter((v) => Number.isFinite(v));
   if (cashFlows.length < 2) return null;
 
-  const waccM = q.match(/(?:wacc|discount\s+rate)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
-  const gM = q.match(/(?:terminal\s+growth(?:\s+rate)?|perpetual\s+growth|g)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
-  const initM = q.match(/(?:initial\s+(?:investment|cost|outlay|capex))\s*(?:of|is|=|:)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)/i);
+  const waccM = q.match(/\b(?:wacc|discount\s+rate)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
+  const gM =
+    q.match(/\b(?:terminal\s+growth(?:\s+rate)?|perpetual\s+growth)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*%/i) ||
+    q.match(/\bg\s*(?:=|:|\bis\b|\bof\b)\s*(\d+(?:\.\d+)?)\s*%/i);
+  const initM = q.match(/\binitial\s+(?:investment|cost|outlay|capex)\s*(?:of|is|=|:)?\s*\$?(\d+(?:,\d{3})*(?:\.\d+)?)/i);
 
   const wacc = waccM?.[1] ? parseFloat(waccM[1]) / 100 : 0.10;
   const terminalGrowth = gM?.[1] ? parseFloat(gM[1]) / 100 : 0.0;
@@ -201,6 +213,8 @@ export function executeQuantFinanceCommand(rawPrompt: string): QuantFinanceResul
   const question = String(rawPrompt || "").replace(/^\/(?:finance|bsm|dcf|quant)\s+/i, "").trim();
   const auditId = `FIN-QUANT-${Date.now()}-${crypto.createHash("sha256").update(question).digest("hex").slice(0, 8)}`;
 
+  const fmtUsd = (n: number) => (n < 0 ? `-$${Math.abs(n).toFixed(4)}` : `$${n.toFixed(4)}`);
+
   const bs = tryParseBlackScholes(question);
   if (bs) {
     const narrative = [
@@ -210,12 +224,12 @@ export function executeQuantFinanceCommand(rawPrompt: string): QuantFinanceResul
       "",
       `| Instrument / Greek | European Call | European Put | Interpretation |`,
       `| :--- | :--- | :--- | :--- |`,
-      `| **Fair Price** | **\`$${bs.callPrice.toFixed(4)}\`** | **\`$${bs.putPrice.toFixed(4)}\`** | Exact closed-form BSM value |`,
+      `| **Fair Price** | **\`${fmtUsd(bs.callPrice)}\`** | **\`${fmtUsd(bs.putPrice)}\`** | Exact closed-form BSM value |`,
       `| **Delta (Δ)** | \`${bs.callDelta.toFixed(4)}\` | \`${bs.putDelta.toFixed(4)}\` | Hedge ratio (∂V / ∂S) |`,
       `| **Gamma (Γ)** | \`${bs.gamma.toFixed(6)}\` | \`${bs.gamma.toFixed(6)}\` | Convexity (∂²V / ∂S²) |`,
-      `| **Vega (per +1% σ)** | \`$${bs.vegaPerPct.toFixed(4)}\` | \`$${bs.vegaPerPct.toFixed(4)}\` | Sensitivity per +1 vol point |`,
-      `| **Theta (per calendar day)** | \`$${bs.callThetaPerDay.toFixed(4)}/day\` | \`$${bs.putThetaPerDay.toFixed(4)}/day\` | Daily time decay |`,
-      `| **Rho (per +1% r)** | \`$${bs.callRhoPerPct.toFixed(4)}\` | \`$${bs.putRhoPerPct.toFixed(4)}\` | Rate sensitivity per +100 bps |`,
+      `| **Vega (per +1% σ)** | \`${fmtUsd(bs.vegaPerPct)}\` | \`${fmtUsd(bs.vegaPerPct)}\` | Sensitivity per +1 vol point |`,
+      `| **Theta (per calendar day)** | \`${fmtUsd(bs.callThetaPerDay)}/day\` | \`${fmtUsd(bs.putThetaPerDay)}/day\` | Daily time decay |`,
+      `| **Rho (per +1% r)** | \`${fmtUsd(bs.callRhoPerPct)}\` | \`${fmtUsd(bs.putRhoPerPct)}\` | Rate sensitivity per +100 bps |`,
       "",
       `> **Put-Call Parity Verification:** \`|C − P − (S − K·e^(−rT))| = ${bs.parityResidual.toExponential(2)}\` (**\`PASS\`** — exact no-arbitrage parity verified to machine precision).`,
     ].join("\n");

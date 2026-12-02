@@ -39,4 +39,23 @@ describe("NOCTIS QUANTITATIVE FINANCE ENGINE (NOCTIS-FINANCE-QUANT-001)", () => 
     assert.match(md, /Sensitivity Matrix/i);
     assert.match(md, /ACCEPT \(NPV > 0\)/);
   });
+
+  it("does not misparse trailing 's' in preceding words (e.g. 'achieves 62%') as Spot S in chained prompts", () => {
+    const q =
+      "A vendor claims a heat engine operating between 600 K and 300 K achieves 62% thermal efficiency — audit this claim, and price a 1-year European call option with S=100, K=105, r=5%, sigma=20%.";
+    const res = executeQuantFinanceCommand(q)!;
+    assert.ok(res);
+    assert.equal(res.mode, "BLACK_SCHOLES_GREEKS");
+    assert.equal(res.blackScholes!.S, 100);
+    assert.equal(res.blackScholes!.K, 105);
+    assert.equal(res.blackScholes!.T, 1);
+    assert.ok(Math.abs(res.blackScholes!.r - 0.05) < 1e-9);
+    assert.ok(Math.abs(res.blackScholes!.sigma - 0.2) < 1e-9);
+    // Exact BSM for S=100, K=105, T=1, r=5%, sigma=20%: Call ≈ $8.0214, Put ≈ $7.9004
+    assert.ok(Math.abs(res.blackScholes!.callPrice - 8.0214) < 0.002);
+    assert.ok(Math.abs(res.blackScholes!.putPrice - 7.9004) < 0.002);
+    const md = formatQuantFinanceReport(res);
+    assert.match(md, /-\$0\.\d{4}\/day/);
+    assert.doesNotMatch(md, /\$-0\./);
+  });
 });
