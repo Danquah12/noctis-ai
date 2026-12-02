@@ -136,6 +136,23 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     };
   }
 
+  // 0A2. Explicit Executable Python / NumPy / Monte Carlo Simulation Request:
+  // Must run BEFORE closed-form finance/stats fast-paths so prompts explicitly asking
+  // to execute seeded NumPy Monte Carlo simulations actually run inside Firecracker Python!
+  if (
+    !isBb84Request &&
+    /\b(?:monte\s+carlo\s+(?:simulation|simulations|portfolio|paths?)|default_rng|numpy[\s\S]{0,40}(?:seed|simulat|monte\s+carlo)|execute\s+(?:a|\d+|two|three|four|five|independent)[\s\S]{0,40}(?:monte\s+carlo|simulations?))\b/i.test(
+      q,
+    )
+  ) {
+    return {
+      tool: "code",
+      label: "Firecracker Python Sandbox",
+      reason: "Detected explicit seeded NumPy / Monte Carlo execution request — running live Python inside Firecracker MicroVM",
+      confidence: 96,
+    };
+  }
+
   // 0B. Multi-Engine Chaining Orchestrator (NOCTIS-MULTI-CHAIN-001):
   // Fires automatically when a single prompt combines 2-3 independent quantitative/audit domains
   if (!isBb84Request) {
