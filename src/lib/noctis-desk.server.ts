@@ -1747,6 +1747,15 @@ async function executeVibeReply(
           text: finishText(withThink(`${smartBanner}${formatSystemsReliabilityReport(sys)}`, `Smart Auto-Router selected ${smart.label} (state=${sys.verificationState}, latency=${sys.durationMs}ms).`), "enterprise"),
         };
       }
+      if (smart.tool === "finance") {
+        const { executeQuantFinanceCommand, formatQuantFinanceReport } = await import("@/lib/noctis-quant-finance.server");
+        const fin = executeQuantFinanceCommand(effectiveLatest);
+        if (fin) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatQuantFinanceReport(fin)}`, `Smart Auto-Router selected ${smart.label} (mode=${fin.mode}, state=${fin.verificationState}, latency=${fin.durationMs}ms).`), "enterprise"),
+          };
+        }
+      }
       if (smart.tool === "code") {
         const { runAutonomousCodeInterpreterLoop, formatCodeInterpreterReport } = await import("@/lib/noctis-code-interpreter.server");
         const ci = await runAutonomousCodeInterpreterLoop(rawLastContent || effectiveLatest, { threadKey: threadSlug, maxAttempts: 3 });

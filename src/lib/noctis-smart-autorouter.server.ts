@@ -21,6 +21,7 @@ export type SmartAutoToolId =
   | "math"
   | "stats"
   | "systems"
+  | "finance"
   | "code"
   | "deepsearch";
 
@@ -184,6 +185,24 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       tool: "systems",
       label: "Systems Reliability & SLA Engine",
       reason: "Detected quantitative SLA availability, Little's Law concurrency, or multi-AZ failover sizing",
+      confidence: 95,
+    };
+  }
+
+  // 4D. Quantitative Finance: Black-Scholes Option Pricing + Greeks & DCF / NPV / WACC Valuation
+  const hasBlackScholes =
+    /\b(?:black[- ]?scholes|option\s+greeks|european\s+(?:call|put)|call\s+and\s+put\s+price)\b/i.test(q) &&
+    /\b(?:strike|volatility|sigma|risk[- ]?free)\b/i.test(q);
+  const hasDcfValuation =
+    /\b(?:dcf|discounted\s+cash\s+flow|enterprise\s+value|net\s+present\s+value|\bnpv\b)\b/i.test(q) &&
+    /\b(?:cash\s+flows?|fcfs?|wacc|discount\s+rate)\b/i.test(q);
+  if (hasBlackScholes || hasDcfValuation) {
+    return {
+      tool: "finance",
+      label: "Quantitative Finance Engine",
+      reason: hasBlackScholes
+        ? "Detected Black-Scholes European option pricing & Greeks calculation"
+        : "Detected Discounted Cash Flow (DCF) / NPV valuation & sensitivity analysis",
       confidence: 95,
     };
   }
