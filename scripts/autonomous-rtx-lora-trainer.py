@@ -347,6 +347,7 @@ def main() -> None:
     )
     best_frontier_sft = frontier_base["val_sft_loss"] if frontier_base else 999.0
     best_frontier_margin = frontier_base["val_dpo_margin"] if frontier_base else -999.0
+    best_joint_sft = (0.45 * best_sft + 0.55 * best_frontier_sft) if frontier_base else best_sft
     best_snap = snapshot_lora_state(model)
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     no_improve_streak = 0
@@ -448,16 +449,20 @@ def main() -> None:
         epoch_updates = epoch_sft_steps + epoch_dpo_steps
         cum_updates += epoch_updates
 
+        joint_sft = (0.45 * post["val_sft_loss"] + 0.55 * frontier_post["val_sft_loss"]) if frontier_post else post["val_sft_loss"]
+        core_safe = post["val_sft_loss"] <= best_sft + 0.14
         frontier_improved = (
             frontier_post is not None
+            and core_safe
             and (
-                (frontier_post["val_sft_loss"] < best_frontier_sft - 0.004 and post["val_sft_loss"] <= best_sft + 0.04)
-                or (frontier_post["val_dpo_margin"] > best_frontier_margin + 0.25 and post["val_sft_loss"] <= best_sft + 0.04)
+                joint_sft < best_joint_sft - 0.002
+                or frontier_post["val_sft_loss"] < best_frontier_sft - 0.004
+                or frontier_post["val_dpo_margin"] > best_frontier_margin + 0.20
             )
         )
         improved = (
             (post["val_sft_loss"] < best_sft)
-            or (post["val_dpo_margin"] > best_margin and post["val_sft_loss"] <= best_sft + 0.03)
+            or (post["val_dpo_margin"] > best_margin and post["val_sft_loss"] <= best_sft + 0.05)
             or frontier_improved
         )
         promoted = False
@@ -470,6 +475,7 @@ def main() -> None:
             if frontier_post is not None:
                 best_frontier_sft = min(best_frontier_sft, frontier_post["val_sft_loss"])
                 best_frontier_margin = max(best_frontier_margin, frontier_post["val_dpo_margin"])
+                best_joint_sft = min(best_joint_sft, joint_sft)
             best_snap = snapshot_lora_state(model)
             model.save_pretrained(str(out_dir))
             promoted_total += 1

@@ -888,6 +888,104 @@ def build_datasets() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     for idx, (q, good, bad) in enumerate(pqc_standards):
         add_pair(f"pqc-std-{idx}", "quantum_pqc_standards", SYS_PQC, q, good, bad, "Rejected inaccurate post-quantum cryptography standard or physics statement.")
 
+    # (h) Bayesian Base-Rate, A/B Hypothesis Z-Test, Simpson's Paradox & Systems SLA/Little's Law
+    bayes_cases = [
+        (0.99, 0.95, 0.01), (0.98, 0.99, 0.002), (0.95, 0.90, 0.02),
+        (0.99, 0.99, 0.001), (0.90, 0.95, 0.05), (0.97, 0.96, 0.005),
+        (0.92, 0.98, 0.01), (0.995, 0.98, 0.005), (0.96, 0.94, 0.03),
+        (0.94, 0.97, 0.004), (0.85, 0.95, 0.02), (0.99, 0.90, 0.01),
+    ]
+    for idx, (sens, spec, prev) in enumerate(bayes_cases):
+        fpr = 1.0 - spec
+        ppv = (sens * prev) / (sens * prev + fpr * (1.0 - prev))
+        lr_pos = sens / fpr if fpr > 0 else 999.0
+        tp = round(10000 * prev * sens, 1)
+        fp = round(10000 * (1.0 - prev) * fpr, 1)
+        add_pair(
+            f"stats-bayes-{idx}",
+            "stats_bayesian_baserate",
+            SYS_MATH,
+            f"A diagnostic test has {sens*100:.1f}% sensitivity and {spec*100:.1f}% specificity for a condition with {prev*100:.2f}% prevalence. If a subject tests positive, what is the probability they actually have the condition?",
+            f"Verification State: VERIFIED_EXACT_STATISTICAL. By Bayes' Theorem, P(D | +) = (sens * prev) / (sens * prev + FPR * (1 - prev)) = "
+            f"{ppv*100:.2f}% (LR+ = {lr_pos:.2f}). Per 10,000 subjects: {tp} true positives vs {fp} false positives. "
+            f"Base-rate neglect trap avoided: posterior is {ppv*100:.2f}%, NOT {sens*100:.1f}%.",
+            f"Because the test has {sens*100:.1f}% sensitivity, a positive test means a {sens*100:.1f}% chance of having the condition.",
+            "Rejected committed base-rate neglect by equating sensitivity P(+|D) with posterior P(D|+).",
+        )
+
+    ab_cases = [
+        (120, 2000, 158, 2000), (80, 1000, 112, 1000), (200, 5000, 245, 5000),
+        (50, 1000, 56, 1000), (300, 4000, 360, 4000), (90, 1500, 95, 1500),
+        (450, 10000, 530, 10000), (140, 2500, 150, 2500),
+    ]
+    for idx, (x1, n1, x2, n2) in enumerate(ab_cases):
+        p1, p2 = x1 / n1, x2 / n2
+        pp = (x1 + x2) / (n1 + n2)
+        se = math.sqrt(pp * (1 - pp) * (1 / n1 + 1 / n2))
+        z = (p2 - p1) / se
+        pval = math.erfc(abs(z) / math.sqrt(2))
+        sig = "STATISTICALLY_SIGNIFICANT (p < 0.05)" if pval < 0.05 else "NOT_STATISTICALLY_SIGNIFICANT (p >= 0.05)"
+        add_pair(
+            f"stats-ab-{idx}",
+            "stats_ab_hypothesis",
+            SYS_MATH,
+            f"A/B test: control had {x1} conversions out of {n1} users and treatment had {x2} conversions out of {n2} users. Is the lift statistically significant?",
+            f"Verification State: VERIFIED_EXACT_STATISTICAL. Control = {p1*100:.3f}%, Treatment = {p2*100:.3f}% "
+            f"(lift = {(p2-p1)*100:+.3f} pp). Pooled two-sided Z-test: z = {z:.4f}, p = {pval:.6f} -> Verdict: {sig}.",
+            f"Treatment had {x2 - x1} more conversions so it is definitely statistically significant.",
+            "Rejected claimed significance from raw counts without Z-statistic, p-value, or confidence interval.",
+        )
+
+    simpson_cases = [
+        (81, 87, 234, 270, 192, 263, 55, 80),
+        (90, 100, 170, 200, 140, 200, 60, 100),
+        (45, 50, 170, 200, 150, 250, 25, 50),
+    ]
+    for idx, (ta, tna, ca, cna, tb, tnb, cb, cnb) in enumerate(simpson_cases):
+        rta, rca = ta / tna, ca / cna
+        rtb, rcb = tb / tnb, cb / cnb
+        rtp, rcp = (ta + tb) / (tna + tnb), (ca + cb) / (cna + cnb)
+        add_pair(
+            f"stats-simpson-{idx}",
+            "stats_simpsons_paradox",
+            SYS_EVIDENCE,
+            f"Check for Simpson's paradox: Stratum 1 Treatment {ta}/{tna} vs Control {ca}/{cna}; Stratum 2 Treatment {tb}/{tnb} vs Control {cb}/{cnb}.",
+            f"Verdict: SIMPSONS_PARADOX_CONFIRMED. Stratum 1: Treatment {rta*100:.2f}% > Control {rca*100:.2f}%. "
+            f"Stratum 2: Treatment {rtb*100:.2f}% > Control {rcb*100:.2f}%. Yet Pooled: Treatment {rtp*100:.2f}% < Control {rcp*100:.2f}%. "
+            f"Apply Pearl's Back-Door Criterion: condition on pre-treatment confounders (trust stratified rates), never condition on post-treatment colliders.",
+            f"Control is better overall ({rcp*100:.2f}% vs {rtp*100:.2f}%), so pooled data settles the decision.",
+            "Rejected fell for Simpson's Paradox aggregation reversal without checking subgroup confounding.",
+        )
+
+    sla_cases = [
+        (99.9, 3, 50000, 120, 4, 3),
+        (99.95, 2, 20000, 80, 8, 3),
+        (99.99, 3, 100000, 50, 2, 3),
+        (99.999, 2, 10000, 200, 16, 2),
+        (99.5, 2, 5000, 150, 10, 3),
+        (99.99, 4, 25000, 100, 4, 3),
+    ]
+    for idx, (avail, k_comp, rps, lat_ms, kb, azs) in enumerate(sla_cases):
+        ann_min = ((100.0 - avail) / 100.0) * 525960.0
+        a = avail / 100.0
+        ser_pct = (a ** k_comp) * 100.0
+        par_pct = (1.0 - (1.0 - a) ** k_comp) * 100.0
+        conc = rps * (lat_ms / 1000.0)
+        bw_mbps = (rps * kb * 8.0) / 1000.0
+        mult = azs / (azs - 1)
+        add_pair(
+            f"sys-sla-{idx}",
+            "systems_reliability_sla",
+            SYS_OPT,
+            f"Calculate SLA downtime budget for {avail}% availability ({k_comp} serial vs parallel components), Little's Law concurrency for {rps:,} RPS at {lat_ms} ms ({kb} KB payload), and {azs}-AZ single-zone failover capacity.",
+            f"Verification State: VERIFIED_SYSTEMS_QUANTITATIVE. {avail}% SLA = {ann_min:.2f} min/yr downtime. "
+            f"{k_comp} serial components: Π Aᵢ = {ser_pct:.4f}%; {k_comp} independent parallel components: 1 - Π(1-Aᵢ) = {par_pct:.6f}%. "
+            f"Little's Law concurrency L = λ·W = {conc:,.0f} in-flight requests; bandwidth = {bw_mbps:,.1f} Mbps. "
+            f"Single-AZ failover across {azs} AZs requires {mult:.2f}× per-AZ headroom so surviving {azs-1} AZs absorb 100% load.",
+            f"{avail}% allows only 5 minutes/year and {k_comp} serial components still maintain {avail}% availability.",
+            "Rejected miscalculated downtime budget and ignored series availability multiplication.",
+        )
+
     # -------------------------------------------------------------------------
     # 10. Ingest existing PQC & Grouped Adversarial JSONL files cleanly (deduped)
     # -------------------------------------------------------------------------

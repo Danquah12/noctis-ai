@@ -1740,6 +1740,13 @@ async function executeVibeReply(
           text: finishText(withThink(`${smartBanner}${formatStatsCausalReport(st)}`, `Smart Auto-Router selected ${smart.label} (mode=${st.mode}, state=${st.verificationState}, latency=${st.durationMs}ms).`), "science"),
         };
       }
+      if (smart.tool === "systems") {
+        const { executeSystemsReliabilityCommand, formatSystemsReliabilityReport } = await import("@/lib/noctis-systems-reliability.server");
+        const sys = executeSystemsReliabilityCommand(effectiveLatest);
+        return {
+          text: finishText(withThink(`${smartBanner}${formatSystemsReliabilityReport(sys)}`, `Smart Auto-Router selected ${smart.label} (state=${sys.verificationState}, latency=${sys.durationMs}ms).`), "enterprise"),
+        };
+      }
       if (smart.tool === "code") {
         const { runAutonomousCodeInterpreterLoop, formatCodeInterpreterReport } = await import("@/lib/noctis-code-interpreter.server");
         const ci = await runAutonomousCodeInterpreterLoop(rawLastContent || effectiveLatest, { threadKey: threadSlug, maxAttempts: 3 });
@@ -2650,6 +2657,22 @@ async function composeVibeReply(
       text: wrapDeterministicThink(
         fmtStatsStream(stRes),
         `Executed Noctis Statistical Inference, Bayesian & Causal Engine (NOCTIS-STATS-CAUSAL-001 · mode=${stRes.mode} · state=${stRes.verificationState}).`,
+      ),
+    };
+  }
+
+  const {
+    isSystemsReliabilityCommand: isSysStream,
+    executeSystemsReliabilityCommand: execSysStream,
+    formatSystemsReliabilityReport: fmtSysStream,
+  } = await import("@/lib/noctis-systems-reliability.server");
+  if (!skipAutoSpecialists && isSysStream(fullQuestion)) {
+    setResolvedRoute("enterprise");
+    const sysRes = execSysStream(fullQuestion);
+    return {
+      text: wrapDeterministicThink(
+        fmtSysStream(sysRes),
+        `Executed Noctis Systems Engineering, Reliability & Capacity Engine (NOCTIS-SYSTEMS-ARCH-001 · latency=${sysRes.durationMs}ms).`,
       ),
     };
   }

@@ -20,6 +20,7 @@ export type SmartAutoToolId =
   | "optimize"
   | "math"
   | "stats"
+  | "systems"
   | "code"
   | "deepsearch";
 
@@ -165,6 +166,24 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
         : hasAbStats
           ? "Detected two-sample A/B proportion hypothesis test & confidence interval analysis"
           : "Detected Simpson's Paradox / observational causal-inference audit",
+      confidence: 95,
+    };
+  }
+
+  // 4C. Systems Engineering, SLA Availability / Downtime Budget, Little's Law Concurrency & Multi-AZ Failover
+  const hasSlaMetrics =
+    /\b(?:99\.\d{1,5}%|three\s+nines|four\s+nines|five\s+nines|downtime\s+budget|composite\s+(?:sla|availability)|serial\s+components?|parallel\s+redundant|little'?s?\s+law|\d+(?:,\d{3})*\s*k?\s*(?:rps|qps)|availability\s+zones?|\bazs?\b|\brpo\b|\brto\b)\b/i.test(
+      q,
+    );
+  const hasSystemsDesignIntent =
+    /\b(?:sla\b|availability|downtime|concurrency|failover|redundan|capacity|throughput|latency|distributed\s+(?:api|system|architecture)|multi-az)\b/i.test(
+      q,
+    );
+  if (hasSlaMetrics && hasSystemsDesignIntent) {
+    return {
+      tool: "systems",
+      label: "Systems Reliability & SLA Engine",
+      reason: "Detected quantitative SLA availability, Little's Law concurrency, or multi-AZ failover sizing",
       confidence: 95,
     };
   }
