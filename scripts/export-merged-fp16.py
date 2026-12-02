@@ -120,15 +120,22 @@ def export_streaming_fp16(base_model_id: str, adapter_dir: Path, merged_dir: Pat
         out_buf_bytes = 0
         gc.collect()
 
+    math_device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
+    print(f"[STREAMING-MERGE] Using per-tensor math device: {math_device}", flush=True)
+
     for shard_name in shard_names:
         src_shard = snap_dir / shard_name
         with safe_open(str(src_shard), framework="pt", device="cpu") as f:
             for k in f.keys():
                 t = f.get_tensor(k)
                 if k in lora_a and k in lora_b:
-                    delta = (lora_b[k].float() @ lora_a[k].float()) * scaling
-                    t = (t.float() + delta).to(torch.float16)
-                    del delta
+                    with torch.no_grad():
+                        tg = t.to(math_device, dtype=torch.float32)
+                        bg = lora_b[k].to(math_device, dtype=torch.float32)
+                        ag = lora_a[k].to(math_device, dtype=torch.float32)
+                        tg.addmm_(bg, ag, alpha=scaling)
+                        t = tg.to(torch.float16).cpu()
+                        del tg, bg, ag
                     merged_count += 1
                 else:
                     t = t.to(torch.float16).clone() if t.is_floating_point() else t.clone()
@@ -139,6 +146,8 @@ def export_streaming_fp16(base_model_id: str, adapter_dir: Path, merged_dir: Pat
                     flush_shard()
                 out_tensors[k] = t
                 out_buf_bytes += t_bytes
+        if math_device.type == "cuda":
+            torch.cuda.empty_cache()
         gc.collect()
 
     if was_tied and "lm_head.weight" not in weight_map and "lm_head.weight" not in out_tensors and embed_clone is not None:
