@@ -400,5 +400,108 @@ class CompletionMaskTests(unittest.TestCase):
             self.verify()
 
 
+
+class LocalSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        from noctis_local_model_snapshot import verify_local_model_snapshot
+        self.verify_snapshot = verify_local_model_snapshot
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.model = "Qwen/Qwen2.5-0.5B-Instruct"
+        self.revision = "a" * 40
+        # Deliberately fake bytes: this is an integrity test, not model parsing.
+        self.assets = {"config.json": b"{}", "tokenizer_config.json": b"{}",
+                       "tokenizer.json": b"{}", "model.safetensors": b"synthetic"}
+        self.stage()
+
+    def stage(self):
+        for name, data in self.assets.items():
+            (self.root / name).write_bytes(data)
+
+    def manifest(self):
+        return canonical({"schema": "noctis.local.model.snapshot.v1", "model": self.model,
+                          "revision": self.revision, "files": {
+                              n: {"bytes": len(b), "sha256": sha(b)}
+                              for n, b in self.assets.items()}})
+
+    def verify(self, *, raw=None, pin=None, revision=None):
+        raw = self.manifest() if raw is None else raw
+        return self.verify_snapshot(self.root, raw, sha(raw) if pin is None else pin,
+                                    expected_model=self.model,
+                                    expected_revision=self.revision if revision is None else revision)
+
+    def test_snapshot_exact_bytes(self):
+        evidence = self.verify()
+        self.assertEqual(evidence["files_checked"], 4)
+        self.assertEqual(evidence["bytes_checked"], sum(map(len, self.assets.values())))
+        self.assertEqual(evidence["outcome"], "local_snapshot_bytes_verified_only")
+        self.assertFalse(evidence["weights_loaded"])
+        self.assertFalse(evidence["upstream_revision_authenticated"])
+        self.assertFalse(evidence["execution_authorized"])
+
+    def test_snapshot_wrong_pin_and_revision(self):
+        with self.assertRaisesRegex(InputBlocked, "snapshot_pin_mismatch"):
+            self.verify(pin="b" * 64)
+        with self.assertRaisesRegex(InputBlocked, "snapshot_job_identity_mismatch"):
+            self.verify(revision="b" * 40)
+
+    def test_snapshot_same_size_tamper(self):
+        (self.root / "model.safetensors").write_bytes(b"corrupted")
+        with self.assertRaisesRegex(InputBlocked, "snapshot_asset_digest_mismatch"):
+            self.verify()
+
+    def test_snapshot_missing_and_extra_asset(self):
+        (self.root / "tokenizer.json").unlink()
+        with self.assertRaisesRegex(InputBlocked, "snapshot_inventory_mismatch"):
+            self.verify()
+        self.stage()
+        (self.root / "unapproved.py").write_text("pass")
+        with self.assertRaisesRegex(InputBlocked, "snapshot_inventory_mismatch"):
+            self.verify()
+
+    def test_snapshot_disallowed_manifest_path(self):
+        self.assets["../outside"] = b"no"
+        with self.assertRaisesRegex(InputBlocked, "unsupported_snapshot_asset"):
+            self.verify()
+
+    def test_snapshot_symlink_rejected(self):
+        target = self.root / "model.safetensors"
+        target.unlink()
+        target.symlink_to(self.root / "config.json")
+        with self.assertRaises(InputBlocked):
+            self.verify()
+
+    def test_snapshot_writable_asset_rejected(self):
+        (self.root / "model.safetensors").chmod(0o666)
+        with self.assertRaisesRegex(InputBlocked, "invalid_snapshot_asset_type_or_size"):
+            self.verify()
+
+    def stage_shards(self, weight_map):
+        (self.root / "model.safetensors").unlink()
+        del self.assets["model.safetensors"]
+        self.assets["model-00001-of-00002.safetensors"] = b"a"
+        self.assets["model-00002-of-00002.safetensors"] = b"b"
+        self.assets["model.safetensors.index.json"] = canonical({"weight_map": weight_map})
+        self.stage()
+
+    def test_snapshot_sharded_valid(self):
+        self.stage_shards({"a": "model-00001-of-00002.safetensors",
+                           "b": "model-00002-of-00002.safetensors"})
+        self.assertEqual(self.verify()["files_checked"], 6)
+
+    def test_snapshot_sharded_invalid_index(self):
+        self.stage_shards({"a": "model-00001-of-00002.safetensors", "b": "../other"})
+        with self.assertRaisesRegex(InputBlocked, "snapshot_weight_index_mismatch"):
+            self.verify()
+
+    def test_snapshot_sharded_missing_number(self):
+        self.stage_shards({"a": "model-00001-of-00002.safetensors"})
+        del self.assets["model-00002-of-00002.safetensors"]
+        (self.root / "model-00002-of-00002.safetensors").unlink()
+        with self.assertRaisesRegex(InputBlocked, "incomplete_snapshot_shards"):
+            self.verify()
+
+
 if __name__ == "__main__":
     unittest.main()
