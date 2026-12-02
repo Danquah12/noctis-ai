@@ -8,15 +8,17 @@ so it does not disturb or compete for VRAM with the RTX 2060 CUDA trainer!).
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
 import torch
-from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from safetensors import safe_open
+from safetensors.torch import save_file
 
 
 def sha256_file(path: Path) -> str:
@@ -27,12 +29,137 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def find_cached_snapshot(base_model_id: str) -> Path:
+    hub_dir = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"
+    repo_dir = hub_dir / ("models--" + base_model_id.replace("/", "--")) / "snapshots"
+    if not repo_dir.exists():
+        raise FileNotFoundError(f"Cached HF snapshot not found under {repo_dir}")
+    snaps = sorted([p for p in repo_dir.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
+    if not snaps:
+        raise FileNotFoundError(f"No snapshot directories inside {repo_dir}")
+    return snaps[0]
+
+
+def export_streaming_fp16(base_model_id: str, adapter_dir: Path, merged_dir: Path, state_path: Path) -> None:
+    snap_dir = find_cached_snapshot(base_model_id)
+    adapter_file = adapter_dir / "adapter_model.safetensors"
+    adapter_cfg = json.loads((adapter_dir / "adapter_config.json").read_text(encoding="utf-8"))
+    scaling = float(adapter_cfg["lora_alpha"]) / float(adapter_cfg["r"])
+    adapter_sha = sha256_file(adapter_file)
+
+    # Load 119MB LoRA A/B weights into RAM indexed by base weight key
+    lora_a: dict[str, torch.Tensor] = {}
+    lora_b: dict[str, torch.Tensor] = {}
+    with safe_open(str(adapter_file), framework="pt", device="cpu") as f:
+        for k in f.keys():
+            norm = k.replace("base_model.model.", "")
+            if norm.endswith(".lora_A.weight"):
+                base_key = norm[: -len(".lora_A.weight")] + ".weight"
+                lora_a[base_key] = f.get_tensor(k)
+            elif norm.endswith(".lora_B.weight"):
+                base_key = norm[: -len(".lora_B.weight")] + ".weight"
+                lora_b[base_key] = f.get_tensor(k)
+
+    print(f"[STREAMING-MERGE] Loaded {len(lora_a)} LoRA pairs (scaling={scaling}) from {adapter_file.name}", flush=True)
+
+    # Clear stale safetensors in merged_dir
+    for old in merged_dir.glob("model*.safetensors*"):
+        old.unlink()
+
+    # Copy config & tokenizer assets cleanly
+    for fname in (
+        "config.json",
+        "generation_config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json",
+        "merges.txt",
+        "special_tokens_map.json",
+        "added_tokens.json",
+    ):
+        src = snap_dir / fname
+        if src.exists():
+            shutil.copy2(src, merged_dir / fname)
+
+    cfg_path = merged_dir / "config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    was_tied = bool(cfg.get("tie_word_embeddings", False))
+    cfg["tie_word_embeddings"] = False
+    cfg["torch_dtype"] = "float16"
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+    index_file = snap_dir / "model.safetensors.index.json"
+    if index_file.exists():
+        idx = json.loads(index_file.read_text(encoding="utf-8"))
+        shard_names = sorted(set(idx["weight_map"].values()))
+    else:
+        shard_names = ["model.safetensors"]
+
+    weight_map: dict[str, str] = {}
+    embed_clone: torch.Tensor | None = None
+    merged_count = 0
+    total_bytes = 0
+
+    for si, shard_name in enumerate(shard_names):
+        src_shard = snap_dir / shard_name
+        out_tensors: dict[str, torch.Tensor] = {}
+        with safe_open(str(src_shard), framework="pt", device="cpu") as f:
+            for k in f.keys():
+                t = f.get_tensor(k)
+                if k in lora_a and k in lora_b:
+                    delta = (lora_b[k].float() @ lora_a[k].float()) * scaling
+                    t = (t.float() + delta).to(torch.float16)
+                    del delta
+                    merged_count += 1
+                else:
+                    t = t.to(torch.float16) if t.is_floating_point() else t
+                if k == "model.embed_tokens.weight" and was_tied:
+                    embed_clone = t.clone()
+                out_tensors[k] = t
+                weight_map[k] = shard_name
+
+        # Append untied lm_head.weight to the last shard if needed
+        if si == len(shard_names) - 1 and was_tied and "lm_head.weight" not in weight_map and embed_clone is not None:
+            out_tensors["lm_head.weight"] = embed_clone
+            weight_map["lm_head.weight"] = shard_name
+            embed_clone = None
+
+        dst_shard = merged_dir / shard_name
+        save_file(out_tensors, str(dst_shard), metadata={"format": "pt"})
+        total_bytes += dst_shard.stat().st_size
+        print(f"[STREAMING-MERGE] Wrote {shard_name} ({dst_shard.stat().st_size / (1024**3):.2f} GB, {len(out_tensors)} tensors)", flush=True)
+        del out_tensors
+        gc.collect()
+
+    if len(shard_names) > 1:
+        out_idx = {"metadata": {"total_size": total_bytes}, "weight_map": weight_map}
+        (merged_dir / "model.safetensors.index.json").write_text(json.dumps(out_idx, indent=2), encoding="utf-8")
+
+    assert merged_count == len(lora_a), f"Expected {len(lora_a)} merged LoRA tensors, got {merged_count}"
+    live_meta = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    manifest = {
+        "exportedAt": datetime.now(timezone.utc).isoformat(),
+        "baseModel": base_model_id,
+        "mode": "streaming_fp16_untied",
+        "mergedLoraLayers": merged_count,
+        "sourceAdapterSha256": adapter_sha,
+        "mergedModelBytes": total_bytes,
+        "epoch": live_meta.get("completedGpuEpochs"),
+        "cumulativeGradientUpdates": live_meta.get("cumulativeNeuralGradientUpdates"),
+        "promotedCheckpointsTotal": live_meta.get("promotedCheckpointsTotal"),
+        "bestHeldOut": live_meta.get("bestHeldOut"),
+    }
+    (merged_dir / "export-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(json.dumps(manifest, indent=2), flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export merged FP16 Noctis model on CPU")
     parser.add_argument("--base-model", default="Qwen/Qwen2.5-0.5B-Instruct")
     parser.add_argument("--adapter-dir", default="models/noctis-qwen2.5-0.5b-lora-sft-dpo")
     parser.add_argument("--merged-dir", default="models/noctis-qwen2.5-0.5b-merged-latest")
     parser.add_argument("--state-path", default="data/continuous-gpu-training-live.json")
+    parser.add_argument("--streaming", action="store_true", help="Ultra-low-RAM shard-by-shard safetensors LoRA merge")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -41,6 +168,13 @@ def main() -> None:
     merged_dir = root / args.merged_dir
     state_path = root / args.state_path
     merged_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.streaming:
+        export_streaming_fp16(base_model_id, adapter_dir, merged_dir, state_path)
+        return
+
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     adapter_file = adapter_dir / "adapter_model.safetensors"
     adapter_sha = sha256_file(adapter_file) if adapter_file.exists() else "missing"
