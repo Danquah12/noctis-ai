@@ -524,7 +524,7 @@ function buildDeterministicBsmMonteCarloScript(
   if (contract.domain !== "QUANTITATIVE_FINANCE" || contract.primaryOperation !== "MONTE_CARLO_SIMULATION") {
     return null;
   }
-  if (/\b(?:antithetic|control[- ]?variate|seedsequence|sha-?256|theoretical\s+(?:payoff\s+)?standard\s+deviation|analytical\s+variance|portfolio|var\b)\b/i.test(effectivePrompt)) {
+  if (/\b(?:antithetic|control[- ]?variate|seedsequence|sha-?256|portfolio|var\b)\b/i.test(effectivePrompt)) {
     return null;
   }
   const sM = effectivePrompt.match(/\bS\s*=\s*\$?(\d+(?:\.\d+)?)/i);
@@ -570,13 +570,28 @@ def norm_cdf(x: float) -> float:
 
 d1 = (math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * math.sqrt(T))
 d2 = d1 - sigma * math.sqrt(T)
+d0 = d1 + sigma * math.sqrt(T)
 if option_type == "call":
     bs_ref = S * math.exp(-q * T) * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
+    e_y2 = math.exp(-2.0 * r * T) * (
+        (S ** 2) * math.exp((2.0 * (r - q) + sigma * sigma) * T) * norm_cdf(d0)
+        - 2.0 * K * S * math.exp((r - q) * T) * norm_cdf(d1)
+        + (K ** 2) * norm_cdf(d2)
+    )
 else:
     bs_ref = K * math.exp(-r * T) * norm_cdf(-d2) - S * math.exp(-q * T) * norm_cdf(-d1)
+    e_y2 = math.exp(-2.0 * r * T) * (
+        (K ** 2) * norm_cdf(-d2)
+        - 2.0 * K * S * math.exp((r - q) * T) * norm_cdf(-d1)
+        + (S ** 2) * math.exp((2.0 * (r - q) + sigma * sigma) * T) * norm_cdf(-d0)
+    )
+theoretical_payoff_std = math.sqrt(max(0.0, e_y2 - bs_ref * bs_ref))
 
 print(f"Parameters: S={S}, K={K}, T={T}, r={r}, sigma={sigma}, q={q}, type=European {option_type.upper()}")
 print(f"Analytical Black-Scholes Reference ({option_type.upper()}): {bs_ref:.10f} (d1={d1:.6f}, d2={d2:.6f})")
+print(f"Exact Theoretical Discounted Payoff Std Dev: {theoretical_payoff_std:.6f}")
+for _n in sample_sizes:
+    print(f"Exact Theoretical SE (N={_n:,}): {theoretical_payoff_std / math.sqrt(_n):.6f}")
 print()
 
 drift = (r - q - 0.5 * sigma * sigma) * T
