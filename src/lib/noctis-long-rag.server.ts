@@ -195,7 +195,10 @@ export function detectCrossDocContradictions(docs: IndexedDocument[]): CrossDocC
   return findings;
 }
 
-export async function executeLongRagCommand(rawPrompt: string): Promise<LongRagResult | null> {
+export async function executeLongRagCommand(
+  rawPrompt: string,
+  options?: { skipLlm?: boolean },
+): Promise<LongRagResult | null> {
   const t0 = performance.now();
   const timestamp = new Date().toISOString();
   const { query, docs } = parseDocumentsAndQuery(rawPrompt);
@@ -278,11 +281,13 @@ export async function executeLongRagCommand(rawPrompt: string): Promise<LongRagR
           .join("\n")}`
       : "";
 
-  const llm = await callNoctisActiveLlm(
-    "You are Noctis Long-Context Document RAG Engine (NOCTIS-LONG-RAG-001). Answer strictly from the provided line-numbered excerpts and detected contradictions. Cite EVERY factual claim with exact `[Document:Lstart-Lend]` tags. Never invent facts not in the excerpts.",
-    `Question: ${query}\n\nRetrieved Line-Cited Passages:\n${contextBlock}${contradictionBlock}`,
-    { temperature: 0.1, maxTokens: 550, timeoutMs: 12_000 },
-  );
+  const llm = options?.skipLlm
+    ? null
+    : await callNoctisActiveLlm(
+        "You are Noctis Long-Context Document RAG Engine (NOCTIS-LONG-RAG-001). Answer strictly from the provided line-numbered excerpts and detected contradictions. Cite EVERY factual claim with exact `[Document:Lstart-Lend]` tags. Never invent facts not in the excerpts.",
+        `Question: ${query}\n\nRetrieved Line-Cited Passages:\n${contextBlock}${contradictionBlock}`,
+        { temperature: 0.1, maxTokens: 550, timeoutMs: 12_000 },
+      );
 
   if (llm?.content) {
     groundedAnswer = llm.content;

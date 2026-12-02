@@ -348,7 +348,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // 4L. Distributed Consensus, Raft/Paxos Quorum, BFT & Sharding Engine (Engine #20)
   if (
     /\b(?:quorum|raft|paxos|pbft|bft|byzantine|dynamo|cassandra|split[- ]?brain|consistent\s+hash|reshard)\b/i.test(q) &&
-    /\b(?:\d+[-\s]*(?:nodes?|replicas?|servers?|shards?|partitions?)|R\s*=\s*\d+|W\s*=\s*\d+|N\s*=\s*\d+)\b/i.test(q)
+    /\b(?:\d+[-\s]*(?:(?:validator|consensus|raft|paxos|etcd|pbft|bft|broker|cluster)\s+)?(?:nodes?|validators?|replicas?|servers?|shards?|partitions?)|R\s*=\s*\d+|W\s*=\s*\d+|N\s*=\s*\d+)\b/i.test(q)
   ) {
     return {
       tool: "quorum",
@@ -361,7 +361,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // 4M. Regex Static Analyzer, Tester & ReDoS Catastrophic-Backtracking Auditor (Engine #21)
   if (
     /\b(?:redos|regex|regexp|regular\s+expression|catastrophic\s+backtracking)\b/i.test(q) &&
-    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{2,140}[+*?][`'"])/.test(q)
+    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{2,140}[+*?][`'"]|\^[^\s]{2,120}\$)/.test(q)
   ) {
     return {
       tool: "regex",

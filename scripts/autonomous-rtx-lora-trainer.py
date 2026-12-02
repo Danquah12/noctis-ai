@@ -404,9 +404,24 @@ def main() -> None:
         flush=True,
     )
 
+    last_frontier_sft_size = frontier_sft_path.stat().st_size if (frontier_sft_path and frontier_sft_path.exists()) else 0
+
     while True:
         epoch_num += 1
         t0 = time.perf_counter()
+
+        # Hot-reload newly harvested adversarial fuzz SFT pairs without restarting training
+        if frontier_sft_path and frontier_sft_path.exists():
+            cur_sz = frontier_sft_path.stat().st_size
+            if cur_sz > last_frontier_sft_size:
+                raw_fsft_new = preload_jsonl(frontier_sft_path, max_rows=10000)
+                reloaded = [p for r in raw_fsft_new if (p := extract_sft_pair(r)) is not None]
+                if len(reloaded) > len(frontier_sft_all):
+                    added = len(reloaded) - len(frontier_sft_all)
+                    frontier_sft_all = reloaded
+                    frontier_sft_pool = frontier_sft_all[16:] if len(frontier_sft_all) > 24 else frontier_sft_all
+                    last_frontier_sft_size = cur_sz
+                    print(f"[NOCTIS-TURBO-GPU] Hot-reloaded +{added} fuzz-verified Frontier SFT pairs (pool={len(frontier_sft_pool):,})", flush=True)
 
         for pg in optimizer.param_groups:
             pg["lr"] = current_lr

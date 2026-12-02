@@ -64,6 +64,11 @@ export function extractRegexFromPrompt(prompt: string): { pattern: string; flags
   if (labeled?.[1]) {
     return { pattern: labeled[1].replace(/^\/|\/[gimsuy]*$/g, ""), flags: "" };
   }
+  // 3. Bare anchored/quantified regex right after "regex" / "pattern" (e.g. `Audit regex ^(a+)+$ for ReDoS`)
+  const bare = prompt.match(/\b(?:regex|regexp|regular\s+expression|pattern)\s+(?:is\s+)?(\^?[^\s`'"<>]{3,160}\$?)(?=\s|$)/i);
+  if (bare?.[1] && /[+*?^$()[\]\\|]/.test(bare[1])) {
+    return { pattern: bare[1].replace(/^\/|\/[gimsuy]*$/g, ""), flags: "" };
+  }
   return null;
 }
 

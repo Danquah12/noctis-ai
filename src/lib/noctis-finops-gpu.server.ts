@@ -105,7 +105,9 @@ function parseLlmVram(q: string): LlmVramAnalysis | undefined {
   }
 
   const ctxK = q.match(/(\d+(?:\.\d+)?)\s*k\s*(?:context|ctx|tokens?)\b/i);
-  const ctxRaw = q.match(/(?:context|ctx|seq(?:uence)?\s+length)\s*(?:=|of|is|:)?\s*(\d[\d,]*)\b/i);
+  const ctxRaw =
+    q.match(/(?:context|ctx|seq(?:uence)?\s+length)\s*(?:=|of|is|:)?\s*(\d[\d,]*)\b/i) ||
+    q.match(/\b(\d[\d,]{2,})\s*(?:tokens?\s+)?(?:context|ctx)(?:\s+(?:length|window|size))?\b/i);
   const contextTokens = ctxK?.[1]
     ? Math.round(parseFloat(ctxK[1]) * 1024)
     : ctxRaw?.[1]
