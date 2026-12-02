@@ -149,7 +149,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
 
   // 2. Formal Logic, Proof Verification & Counterexample Search (Z3)
   if (
-    /\b(?:prove\s+or\s+disprove|find\s+a\s+counterexample|is\s+it\s+(?:mathematically\s+)?true\s+that\s+for\s+all|for\s+all\s+(?:integers?|reals?|natural\s+numbers?|primes?)\s+[a-z]\b[\s\S]{0,60}\b(?:prime|divisible|>=|<=|>|<|irrational|always)|check\s+(?:whether|if)\s+(?:these\s+)?(?:rules?|policies|constraints?|requirements?|firewall\s+rules?|access[- ]control)\s+(?:contradict|conflict|are\s+satisfiable|are\s+consistent))\b/i.test(
+    /\b(?:use\s+z3|z3\s+smt|formal(?:ly)?\s+(?:prove|verify|disprove)|prove\s+or\s+disprove|find\s+a\s+counterexample|is\s+it\s+(?:mathematically\s+)?true\s+that\s+for\s+all|for\s+all\s+(?:integers?|reals?|natural\s+numbers?|primes?)\s+[a-z]\b[\s\S]{0,60}\b(?:prime|divisible|>=|<=|>|<|irrational|always)|check\s+(?:whether|if)\s+(?:these\s+)?(?:rules?|policies|constraints?|requirements?|firewall\s+rules?|access[- ]control(?:\s+(?:rules?|policies))?)\s+(?:contradict|conflict|are\s+contradictory|are\s+satisfiable|are\s+unsatisfiable|are\s+consistent))\b/i.test(
       q,
     )
   ) {
