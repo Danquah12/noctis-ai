@@ -13,8 +13,10 @@
 
 import { detectEvidenceGuardSignals } from "./noctis-evidence-guard.server.ts";
 import { extractTargetHostname } from "./noctis-quantum-pqc.server.ts";
+import { detectChainableEngines, type ChainableEngineId } from "./noctis-multi-engine-chain.server.ts";
 
 export type SmartAutoToolId =
+  | "multichain"
   | "pqc"
   | "verify"
   | "optimize"
@@ -23,6 +25,11 @@ export type SmartAutoToolId =
   | "systems"
   | "finance"
   | "crypto"
+  | "net"
+  | "sbom"
+  | "sql"
+  | "physics"
+  | "pharm"
   | "code"
   | "deepsearch";
 
@@ -31,6 +38,7 @@ export interface SmartAutoRouteDecision {
   label: string;
   reason: string;
   confidence: number;
+  chainedEngines?: ChainableEngineId[];
 }
 
 const CLINICAL_VETO_RE =
@@ -55,13 +63,31 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // Explicit slash commands are handled directly by their dedicated routers
   if (q.startsWith("/")) return null;
 
-  // Strict non-hijack safety vetoes (exempt pure Bayesian sensitivity/specificity/prevalence math problems from clinical triage veto)
+  // Strict non-hijack safety vetoes:
+  // 1) Exempt pure Bayesian sensitivity/specificity/prevalence math problems from clinical triage veto
   const isPureBayesianProbability =
     /\b(?:sensitivity|true\s+positive\s+rate)\b/i.test(q) &&
     /\b(?:specificity|false\s+positive\s+rate)\b/i.test(q) &&
     /\b(?:prevalence|base\s+rate|prior)\b/i.test(q);
-  if (CLINICAL_VETO_RE.test(q) && !isPureBayesianProbability) return null;
-  if (RMF_CVE_VETO_RE.test(q)) return null;
+  // 2) Exempt pure deterministic pharmacology/dosing calculators ONLY when NOT an acute ER triage encounter
+  const hasAcuteTriageRedFlag =
+    /\b(?:triage|chest\s+pain|bp\s+\d{2,3}\/\d{2,3}|hr\s+\d{2,3}|spo2|troponin|ecg|ekg|sepsis|septic\s+shock|stemi|myocardial|diaphoretic|hyperkalemia|tumor\s+lysis|rasburicase|code\s+blue)\b/i.test(
+      q,
+    );
+  const isExplicitPharmFormula =
+    !hasAcuteTriageRedFlag &&
+    /\b(?:cockcroft[- ]?gault|creatinine\s+clearance|\bcrcl\b|winter'?s?\s+formula|anion\s+gap|parkland\s+(?:formula|burn)|corrected\s+(?:sodium|calcium)|katz\s+formula|mcg\/kg\/min|μg\/kg\/min|ug\/kg\/min|mcg\/kg\/hr|mg\/kg\/hr)\b/i.test(
+      q,
+    );
+  if (CLINICAL_VETO_RE.test(q) && !isPureBayesianProbability && !isExplicitPharmFormula) return null;
+
+  // Exempt pasted dependency manifests / SBOM lists from RMF veto unless NIST/FedRAMP compliance is asked
+  const hasPastedDependencies =
+    /(?:"dependencies"\s*:|"devDependencies"\s*:|\b[a-zA-Z][a-zA-Z0-9._-]{1,35}\s*==\s*\d+\.\d+|\b(?:lodash|express|axios|minimist|django|flask|requests|urllib3|next|react|jsonwebtoken)[@\s]+v?\d+\.\d+\.\d+)/i.test(
+      q,
+    );
+  const hasRmfComplianceTerms = /\b(?:nist\s+sp\s*800-53|800-53|poa&m|poam|fedramp|oscal|ac-2|dodi\s*8510|icd\s*503|terminated\s+sysadmin)\b/i.test(q);
+  if (RMF_CVE_VETO_RE.test(q) && !(hasPastedDependencies && !hasRmfComplianceTerms)) return null;
   if (AUTOMOTIVE_VETO_RE.test(q)) return null;
   if (PHYSICS_EXPLICIT_VETO_RE.test(q)) return null;
 
@@ -71,6 +97,21 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // Interactive HTML/SVG app requests stay on the HTML Live Preview path (unless explicitly requesting BB84 QKD)
   const isBb84Request = /\b(?:bb84|qkd\s+(?:simulat\w*|eavesdropper|channel)|qber\s+abort|shor[- ]preskill)\b/i.test(q);
   if (INTERACTIVE_HTML_VETO_RE.test(q) && !isBb84Request) return null;
+
+  // 0. Multi-Engine Chaining Orchestrator (NOCTIS-MULTI-CHAIN-001):
+  // Fires automatically when a single prompt combines 2-3 independent quantitative/audit domains
+  if (!isBb84Request) {
+    const chainCandidates = detectChainableEngines(q);
+    if (chainCandidates.length >= 2) {
+      return {
+        tool: "multichain",
+        label: `Multi-Engine Chain (${chainCandidates.map((c) => c.label).join(" + ")})`,
+        reason: `Detected ${chainCandidates.length} independent quantitative/audit domains in a single prompt — executing in parallel`,
+        confidence: 97,
+        chainedEngines: chainCandidates.map((c) => c.id),
+      };
+    }
+  }
 
   // 1. Quantum PQC / Live HTTPS TLS Audit / BB84 QKD Simulator
   if (isBb84Request) {
@@ -218,6 +259,63 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       tool: "crypto",
       label: "Cryptography & Threat-Model Auditor",
       reason: "Detected cryptographic parameter strength, entropy, or implementation-flaw threat audit",
+      confidence: 95,
+    };
+  }
+
+  // 4F. Networking, IPv4 CIDR Subnetting, Overlap & Reachability (Engine #14)
+  if (/\b\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}\b/.test(q)) {
+    return {
+      tool: "net",
+      label: "Networking & IPv4 CIDR Engine",
+      reason: "Detected IPv4 CIDR block analysis, subnet splitting, overlap, or IP reachability check",
+      confidence: 96,
+    };
+  }
+
+  // 4G. Live SBOM / Dependency & CVE Vulnerability Auditor via OSV.dev (Engine #15)
+  if (hasPastedDependencies) {
+    return {
+      tool: "sbom",
+      label: "Live SBOM & CVE Auditor (OSV.dev)",
+      reason: "Detected pinned npm/PyPI dependencies for live OSV.dev CVE & patch audit",
+      confidence: 95,
+    };
+  }
+
+  // 4H. SQL Query Optimizer, Index Advisor & Injection Auditor (Engine #16)
+  if (
+    /\b(?:SELECT\s+[\s\S]{1,160}\s+FROM\s+\w+|UPDATE\s+\w+\s+SET\b|DELETE\s+FROM\s+\w+)\b/i.test(q) &&
+    /\b(?:sql|query|index|optimize|audit|sargable|where|order\s+by|injection|slow|explain|postgres|mysql)\b/i.test(q)
+  ) {
+    return {
+      tool: "sql",
+      label: "SQL Optimizer & Injection Auditor",
+      reason: "Detected SQL statement for static injection, sargability, and ESR composite-index audit",
+      confidence: 95,
+    };
+  }
+
+  // 4I. Engineering Physics: Carnot Thermodynamics, Tsiolkovsky Rocket Δv, RC/RLC Circuits & Reynolds Flow (Engine #17)
+  if (
+    /\b(?:carnot|heat\s+engine|thermal\s+efficiency|tsiolkovsky|specific\s+impulse|\bisp\b|exhaust\s+velocity|resonant\s+frequency|cutoff\s+frequency|rlc\s+circuit|rc\s+(?:filter|circuit)|reynolds\s+number|laminar\s+or\s+turbulent)\b/i.test(
+      q,
+    )
+  ) {
+    return {
+      tool: "physics",
+      label: "Engineering Physics & Circuits Engine",
+      reason: "Detected Carnot thermodynamics, Tsiolkovsky Δv, RC/RLC circuit, or Reynolds fluid calculation",
+      confidence: 95,
+    };
+  }
+
+  // 4J. Clinical Pharmacology, Renal & Critical-Care Dosing Calculator (Engine #18)
+  if (isExplicitPharmFormula) {
+    return {
+      tool: "pharm",
+      label: "Clinical Pharmacology Calculator",
+      reason: "Detected deterministic Cockcroft-Gault, Anion Gap/Winter's, Electrolyte, Parkland, or IV Drip formula",
       confidence: 95,
     };
   }

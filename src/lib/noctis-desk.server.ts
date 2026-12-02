@@ -1622,82 +1622,14 @@ async function executeVibeReply(
     };
   }
 
-  if (!intent.override && intent.routeId === "science") {
-    const { solveScienceQuestion, formatScienceResponse } = await import("@/lib/noctis-universal-science-engine");
-    const sol = solveScienceQuestion(effectiveLatest);
-    return {
-      text: finishText(withThink(formatScienceResponse(sol), "Executed deterministic scientific formula verification"), "science"),
-    };
-  }
-
-  if (!intent.override && intent.routeId === "space_universe") {
-    const { executeSpaceUniverseQuery } = await import("./noctis-space-universe.server.ts");
-    const spaceOut = await executeSpaceUniverseQuery(effectiveLatest);
-    return {
-      text: finishText(
-        withThink(spaceOut, "Fetched live NOAA SWPC geomagnetic index, NASA JPL NEO close approaches, ISS position, and orbital calculations."),
-        "space_universe",
-      ),
-    };
-  }
-
-  if (!intent.override && intent.routeId === "earth_hazards") {
-    const { executeEarthHazardsQuery } = await import("./noctis-earth-hazards.server.ts");
-    const earthOut = await executeEarthHazardsQuery(effectiveLatest);
-    return {
-      text: finishText(
-        withThink(earthOut, "Fetched live USGS earthquakes, NASA EONET natural hazards, and Open-Meteo atmospheric air quality telemetry."),
-        "earth_hazards",
-      ),
-    };
-  }
-
-  if (!intent.override && intent.routeId === "global_nav") {
-    const { executeGlobalNavQuery } = await import("./noctis-global-nav.server.ts");
-    const navOut = await executeGlobalNavQuery(effectiveLatest);
-    return {
-      text: finishText(
-        withThink(navOut, "Fetched live NOAA METAR airport telemetry and computed runway wind/density altitude and great-circle vectors."),
-        "global_nav",
-      ),
-    };
-  }
-
-  if (!intent.override && intent.routeId === "architect") {
-    const { architectIntelligenceGadget, buildArchitecturalIntelligenceReport } = await import("./noctis-architect-engine.ts");
-    const archOut = architectIntelligenceGadget(effectiveLatest) || buildArchitecturalIntelligenceReport(effectiveLatest);
-    return {
-      text: finishText(
-        withThink(
-          archOut,
-          "Executed Noctis Architectural Intelligence Engine (NOCTIS-ARCH-001): Shared IFC 4.3, buildingSMART IDS, 4-Sheet CAD SVG, cost QTO & 15-gate verification.",
-        ),
-        "architect",
-      ),
-    };
-  }
-
-  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search)\b/i.test(
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip)\b/i.test(
     effectiveLatest.trim(),
   );
 
-  const { detectEvidenceGuardSignals } = await import("@/lib/noctis-evidence-guard.server");
-  const preEvidenceSignals = detectEvidenceGuardSignals(effectiveLatest);
-  const bypassStaticCyberTemplate = preEvidenceSignals.some(
-    (s) => s.ruleId === "TELEMETRY_BLIND_SPOT" || s.ruleId === "MULTI_CASE_ISOLATION",
-  );
-
-  if (!intent.override && bypassStaticCyberTemplate && !isExplicitFrontierSlash) {
-    const guardedOut = await composeVibeReply(effectiveKept, keyOverride, {
-      ...style,
-      _skipAutoSpecialists: true,
-      _routeTracker: routeTracker,
-    });
-    if ("error" in guardedOut) return guardedOut;
-    return { text: finishText(guardedOut.text, "general_chat") };
-  }
-
-  // Zero-Command Smart Auto-Router: lets users talk in plain English without memorizing /math, /verify, /optimize, /code, /pqc, or /deepsearch
+  // Zero-Command Smart Auto-Router (18 Specialist Engines + Multi-Engine Chaining):
+  // Runs BEFORE generic science/space_universe routers so deterministic Carnot, Tsiolkovsky Δv,
+  // RLC circuits, Reynolds, Pharmacology, CIDR, SQL, SBOM, and Multi-Engine Chained queries
+  // always hit their exact verified solvers (strict safety vetoes run inside classifySmartAutoTool).
   if (!intent.override && !isExplicitFrontierSlash) {
     const { classifySmartAutoTool } = await import("@/lib/noctis-smart-autorouter.server");
     const smart = classifySmartAutoTool(effectiveLatest);
@@ -1705,6 +1637,21 @@ async function executeVibeReply(
       const smartBanner = `> **✦ Smart Auto-Router (\`NOCTIS-SMART-ROUTER-001\`):** Automatically selected **${smart.label}** *(${smart.reason})* — no \`/\` command needed.\n\n`;
       const threadSlug = effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined;
 
+      if (smart.tool === "multichain") {
+        const { executeMultiEngineChain, formatMultiEngineChainReport } = await import("@/lib/noctis-multi-engine-chain.server");
+        const chainRes = await executeMultiEngineChain(effectiveLatest, smart.chainedEngines);
+        if (chainRes) {
+          return {
+            text: finishText(
+              withThink(
+                `${smartBanner}${formatMultiEngineChainReport(chainRes)}`,
+                `Smart Auto-Router executed ${chainRes.engines.length} parallel specialist engines (${chainRes.engines.map((e) => e.subsystemId).join(" + ")}, total=${chainRes.totalDurationMs}ms).`,
+              ),
+              "enterprise",
+            ),
+          };
+        }
+      }
       if (smart.tool === "pqc") {
         const { executeQuantumPqcCommand } = await import("@/lib/noctis-quantum-pqc.server");
         const out = await executeQuantumPqcCommand(effectiveLatest);
@@ -1760,8 +1707,53 @@ async function executeVibeReply(
         const { executeCryptoAuditCommand, formatCryptoAuditReport } = await import("@/lib/noctis-crypto-audit.server");
         const cr = executeCryptoAuditCommand(effectiveLatest);
         return {
-          text: finishText(withThink(`${smartBanner}${formatCryptoAuditReport(cr)}`, `Smart Auto-Router selected ${smart.label} (verdict=${cr.verdict}, latency=${cr.durationMs}ms).`), "cyber"),
+          text: finishText(withThink(`${smartBanner}${formatCryptoAuditReport(cr)}`, `Smart Auto-Router selected ${smart.label} (verdict=${cr.verdict}, latency=${cr.durationMs}ms).`), "cve_cyber"),
         };
+      }
+      if (smart.tool === "net") {
+        const { executeNetCidrCommand, formatNetCidrReport } = await import("@/lib/noctis-net-cidr.server");
+        const net = executeNetCidrCommand(effectiveLatest);
+        if (net) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatNetCidrReport(net)}`, `Smart Auto-Router selected ${smart.label} (blocks=${net.blocks.length}, latency=${net.durationMs}ms).`), "enterprise"),
+          };
+        }
+      }
+      if (smart.tool === "sbom") {
+        const { executeSbomCveCommand, formatSbomCveReport } = await import("@/lib/noctis-sbom-cve.server");
+        const sbom = await executeSbomCveCommand(effectiveLatest);
+        if (sbom) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatSbomCveReport(sbom)}`, `Smart Auto-Router selected ${smart.label} (scanned=${sbom.parsedDependencies.length}, vulnerable=${sbom.findings.length}, state=${sbom.verificationState}).`), "cve_cyber"),
+          };
+        }
+      }
+      if (smart.tool === "sql") {
+        const { executeSqlOptimizerCommand, formatSqlOptimizerReport } = await import("@/lib/noctis-sql-optimizer.server");
+        const sqlRes = executeSqlOptimizerCommand(effectiveLatest);
+        if (sqlRes) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatSqlOptimizerReport(sqlRes)}`, `Smart Auto-Router selected ${smart.label} (findings=${sqlRes.findings.length}, latency=${sqlRes.durationMs}ms).`), "enterprise"),
+          };
+        }
+      }
+      if (smart.tool === "physics") {
+        const { executePhysicsEngCommand, formatPhysicsEngReport } = await import("@/lib/noctis-physics-eng.server");
+        const phys = executePhysicsEngCommand(effectiveLatest);
+        if (phys) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatPhysicsEngReport(phys)}`, `Smart Auto-Router selected ${smart.label} (mode=${phys.mode}, state=${phys.verificationState}, latency=${phys.durationMs}ms).`), "science"),
+          };
+        }
+      }
+      if (smart.tool === "pharm") {
+        const { executePharmCalcCommand, formatPharmCalcReport } = await import("@/lib/noctis-pharm-calc.server");
+        const ph = executePharmCalcCommand(effectiveLatest);
+        if (ph) {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatPharmCalcReport(ph)}`, `Smart Auto-Router selected ${smart.label} (mode=${ph.mode}, state=${ph.verificationState}, latency=${ph.durationMs}ms).`), "clinical"),
+          };
+        }
       }
       if (smart.tool === "code") {
         const { runAutonomousCodeInterpreterLoop, formatCodeInterpreterReport } = await import("@/lib/noctis-code-interpreter.server");
@@ -1778,6 +1770,77 @@ async function executeVibeReply(
         };
       }
     }
+  }
+
+  if (!intent.override && intent.routeId === "science") {
+    const { solveScienceQuestion, formatScienceResponse } = await import("@/lib/noctis-universal-science-engine");
+    const sol = solveScienceQuestion(effectiveLatest);
+    return {
+      text: finishText(withThink(formatScienceResponse(sol), "Executed deterministic scientific formula verification"), "science"),
+    };
+  }
+
+  if (!intent.override && intent.routeId === "space_universe") {
+    const { executeSpaceUniverseQuery } = await import("./noctis-space-universe.server.ts");
+    const spaceOut = await executeSpaceUniverseQuery(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(spaceOut, "Fetched live NOAA SWPC geomagnetic index, NASA JPL NEO close approaches, ISS position, and orbital calculations."),
+        "space_universe",
+      ),
+    };
+  }
+
+  if (!intent.override && intent.routeId === "earth_hazards") {
+    const { executeEarthHazardsQuery } = await import("./noctis-earth-hazards.server.ts");
+    const earthOut = await executeEarthHazardsQuery(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(earthOut, "Fetched live USGS earthquakes, NASA EONET natural hazards, and Open-Meteo atmospheric air quality telemetry."),
+        "earth_hazards",
+      ),
+    };
+  }
+
+  if (!intent.override && intent.routeId === "global_nav") {
+    const { executeGlobalNavQuery } = await import("./noctis-global-nav.server.ts");
+    const navOut = await executeGlobalNavQuery(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(navOut, "Fetched live NOAA METAR airport telemetry and computed runway wind/density altitude and great-circle vectors."),
+        "global_nav",
+      ),
+    };
+  }
+
+  if (!intent.override && intent.routeId === "architect") {
+    const { architectIntelligenceGadget, buildArchitecturalIntelligenceReport } = await import("./noctis-architect-engine.ts");
+    const archOut = architectIntelligenceGadget(effectiveLatest) || buildArchitecturalIntelligenceReport(effectiveLatest);
+    return {
+      text: finishText(
+        withThink(
+          archOut,
+          "Executed Noctis Architectural Intelligence Engine (NOCTIS-ARCH-001): Shared IFC 4.3, buildingSMART IDS, 4-Sheet CAD SVG, cost QTO & 15-gate verification.",
+        ),
+        "architect",
+      ),
+    };
+  }
+
+  const { detectEvidenceGuardSignals } = await import("@/lib/noctis-evidence-guard.server");
+  const preEvidenceSignals = detectEvidenceGuardSignals(effectiveLatest);
+  const bypassStaticCyberTemplate = preEvidenceSignals.some(
+    (s) => s.ruleId === "TELEMETRY_BLIND_SPOT" || s.ruleId === "MULTI_CASE_ISOLATION",
+  );
+
+  if (!intent.override && bypassStaticCyberTemplate && !isExplicitFrontierSlash) {
+    const guardedOut = await composeVibeReply(effectiveKept, keyOverride, {
+      ...style,
+      _skipAutoSpecialists: true,
+      _routeTracker: routeTracker,
+    });
+    if ("error" in guardedOut) return guardedOut;
+    return { text: finishText(guardedOut.text, "general_chat") };
   }
 
   if (!intent.override && intent.routeId === "cve_cyber" && !bypassStaticCyberTemplate) {
@@ -2691,6 +2754,130 @@ async function composeVibeReply(
         `Executed Noctis Systems Engineering, Reliability & Capacity Engine (NOCTIS-SYSTEMS-ARCH-001 · latency=${sysRes.durationMs}ms).`,
       ),
     };
+  }
+
+  const {
+    isQuantFinanceCommand: isFinStream,
+    executeQuantFinanceCommand: execFinStream,
+    formatQuantFinanceReport: fmtFinStream,
+  } = await import("@/lib/noctis-quant-finance.server");
+  if (!skipAutoSpecialists && isFinStream(fullQuestion)) {
+    const finRes = execFinStream(fullQuestion);
+    if (finRes) {
+      setResolvedRoute("enterprise");
+      return {
+        text: wrapDeterministicThink(
+          fmtFinStream(finRes),
+          `Executed Noctis Quantitative Finance Engine (NOCTIS-FINANCE-QUANT-001 · mode=${finRes.mode} · latency=${finRes.durationMs}ms).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isCryptoAuditCommand: isCryptoStream,
+    executeCryptoAuditCommand: execCryptoStream,
+    formatCryptoAuditReport: fmtCryptoStream,
+  } = await import("@/lib/noctis-crypto-audit.server");
+  if (!skipAutoSpecialists && isCryptoStream(fullQuestion)) {
+    setResolvedRoute("cve_cyber");
+    const crRes = execCryptoStream(fullQuestion);
+    return {
+      text: wrapDeterministicThink(
+        fmtCryptoStream(crRes),
+        `Executed Noctis Cryptography & Threat-Model Auditor (NOCTIS-CRYPTO-AUDIT-001 · verdict=${crRes.verdict} · latency=${crRes.durationMs}ms).`,
+      ),
+    };
+  }
+
+  const {
+    isNetCidrCommand: isNetStream,
+    executeNetCidrCommand: execNetStream,
+    formatNetCidrReport: fmtNetStream,
+  } = await import("@/lib/noctis-net-cidr.server");
+  if (!skipAutoSpecialists && isNetStream(fullQuestion)) {
+    const netRes = execNetStream(fullQuestion);
+    if (netRes) {
+      setResolvedRoute("enterprise");
+      return {
+        text: wrapDeterministicThink(
+          fmtNetStream(netRes),
+          `Executed Noctis Networking & IPv4 CIDR Engine (NOCTIS-NET-CIDR-001 · blocks=${netRes.blocks.length} · latency=${netRes.durationMs}ms).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isSbomCveCommand: isSbomStream,
+    executeSbomCveCommand: execSbomStream,
+    formatSbomCveReport: fmtSbomStream,
+  } = await import("@/lib/noctis-sbom-cve.server");
+  if (!skipAutoSpecialists && isSbomStream(fullQuestion)) {
+    const sbomRes = await execSbomStream(fullQuestion);
+    if (sbomRes) {
+      setResolvedRoute("cve_cyber");
+      return {
+        text: wrapDeterministicThink(
+          fmtSbomStream(sbomRes),
+          `Executed Noctis Live SBOM & CVE Vulnerability Auditor (NOCTIS-SBOM-CVE-001 · scanned=${sbomRes.parsedDependencies.length} · vulnerable=${sbomRes.findings.length}).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isSqlOptimizerCommand: isSqlStream,
+    executeSqlOptimizerCommand: execSqlStream,
+    formatSqlOptimizerReport: fmtSqlStream,
+  } = await import("@/lib/noctis-sql-optimizer.server");
+  if (!skipAutoSpecialists && isSqlStream(fullQuestion)) {
+    const sqlRes = execSqlStream(fullQuestion);
+    if (sqlRes) {
+      setResolvedRoute("enterprise");
+      return {
+        text: wrapDeterministicThink(
+          fmtSqlStream(sqlRes),
+          `Executed Noctis SQL Query Optimizer & Injection Auditor (NOCTIS-SQL-OPT-001 · findings=${sqlRes.findings.length} · latency=${sqlRes.durationMs}ms).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isPhysicsEngCommand: isPhysStream,
+    executePhysicsEngCommand: execPhysStream,
+    formatPhysicsEngReport: fmtPhysStream,
+  } = await import("@/lib/noctis-physics-eng.server");
+  if (!skipAutoSpecialists && isPhysStream(fullQuestion)) {
+    const physRes = execPhysStream(fullQuestion);
+    if (physRes) {
+      setResolvedRoute("science");
+      return {
+        text: wrapDeterministicThink(
+          fmtPhysStream(physRes),
+          `Executed Noctis Engineering Physics, Thermodynamics & Circuits Engine (NOCTIS-PHYSICS-ENG-001 · mode=${physRes.mode} · latency=${physRes.durationMs}ms).`,
+        ),
+      };
+    }
+  }
+
+  const {
+    isPharmCalcCommand: isPharmStream,
+    executePharmCalcCommand: execPharmStream,
+    formatPharmCalcReport: fmtPharmStream,
+  } = await import("@/lib/noctis-pharm-calc.server");
+  if (!skipAutoSpecialists && isPharmStream(fullQuestion)) {
+    const pharmRes = execPharmStream(fullQuestion);
+    if (pharmRes) {
+      setResolvedRoute("clinical");
+      return {
+        text: wrapDeterministicThink(
+          fmtPharmStream(pharmRes),
+          `Executed Noctis Clinical Pharmacology & Critical-Care Calculator (NOCTIS-PHARM-CALC-001 · mode=${pharmRes.mode} · latency=${pharmRes.durationMs}ms).`,
+        ),
+      };
+    }
   }
 
   const {
