@@ -250,3 +250,85 @@ export async function executeNoctisMemoryCommand(
     `Use \`/remember <fact>\` to add more or \`/forget <Memory ID or keyword>\` to remove any item.`,
   ].join("\n");
 }
+
+const MEMORY_ISOLATION_VETO_RE =
+  /\b(?:patient|chest\s+pain|bp\s+\d{2,3}\/\d{2,3}|troponin|stemi|hyperkalemia|top\s+secret|sci\b|ts\/sci|classified|nist\s+sp\s*800-53|poa&m)\b/i;
+
+function tokenizeMemoryText(s: string): string[] {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+export interface RecalledMemoryHit {
+  memory: NoctisMemoryRecord;
+  score: number;
+}
+
+/**
+ * BM25 + category-boost semantic cross-session memory recall.
+ * Strictly isolated from clinical patient encounters and classified/RMF prompts.
+ */
+export async function recallRelevantNoctisMemories(
+  query: string,
+  scopeKey = "default",
+  topK = 5,
+): Promise<{ hits: RecalledMemoryHit[]; totalStored: number; sqlBacked: boolean }> {
+  if (!query || MEMORY_ISOLATION_VETO_RE.test(query)) {
+    return { hits: [], totalStored: 0, sqlBacked: false };
+  }
+  const { memories, sqlBacked } = await listNoctisMemories(scopeKey);
+  if (memories.length === 0) return { hits: [], totalStored: 0, sqlBacked };
+
+  const qTokens = tokenizeMemoryText(query);
+  if (qTokens.length === 0) {
+    return {
+      hits: memories.slice(0, topK).map((m) => ({ memory: m, score: 1 })),
+      totalStored: memories.length,
+      sqlBacked,
+    };
+  }
+
+  const docs = memories.map((m) => ({ m, tokens: tokenizeMemoryText(m.fact) }));
+  const N = docs.length;
+  const avgDl = docs.reduce((s, d) => s + d.tokens.length, 0) / Math.max(1, N);
+  const k1 = 1.4;
+  const b = 0.7;
+
+  const df = new Map<string, number>();
+  for (const d of docs) {
+    for (const tok of new Set(d.tokens)) df.set(tok, (df.get(tok) || 0) + 1);
+  }
+
+  const scored: RecalledMemoryHit[] = docs.map(({ m, tokens }) => {
+    const tf = new Map<string, number>();
+    for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1);
+    let score = 0;
+    for (const qt of qTokens) {
+      const f = tf.get(qt) || 0;
+      if (f > 0) {
+        const nq = df.get(qt) || 0;
+        const idf = Math.log(1 + (N - nq + 0.5) / (nq + 0.5));
+        score += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + b * (tokens.length / Math.max(1, avgDl)))));
+      }
+    }
+    // Always softly surface persistent user style/preference memories when relevant
+    if (m.category === "preference") score += 0.35;
+    if (m.category === "profile" && /\b(?:my|me|i\s+am|who\s+am\s+i|remember)\b/i.test(query)) score += 0.75;
+    return { memory: m, score: Math.round(score * 1000) / 1000 };
+  });
+
+  scored.sort((a, b2) => b2.score - a.score);
+  const hits = scored.filter((h) => h.score > 0.3).slice(0, topK);
+  return { hits, totalStored: memories.length, sqlBacked };
+}
+
+export function formatRecalledMemoryContext(hits: RecalledMemoryHit[]): string {
+  if (!hits.length) return "";
+  return [
+    `[NOCTIS PERSISTENT WORKSPACE MEMORY (NOCTIS-MEMORY-001 · ${hits.length} recalled)]`,
+    ...hits.map((h) => `- (${h.memory.category}) ${h.memory.fact}`),
+  ].join("\n");
+}

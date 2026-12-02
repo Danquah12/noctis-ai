@@ -18,8 +18,10 @@ import { isUnseenQuantitativeProblem } from "./noctis-universal-verifier.server.
 import { extractGitHubRepoRef } from "./noctis-github-pr-agent.server.ts";
 import { hasMultiDocumentPayload } from "./noctis-long-rag.server.ts";
 import { isPlainEnglishMultiStepAgentTask } from "./noctis-autonomous-react-agent.server.ts";
+import { isPlainEnglishSweBenchTask } from "./noctis-swebench-agent.server.ts";
 
 export type SmartAutoToolId =
+  | "swebench"
   | "multichain"
   | "pqc"
   | "verify"
@@ -109,6 +111,18 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // Interactive HTML/SVG app requests stay on the HTML Live Preview path (unless explicitly requesting BB84 QKD)
   const isBb84Request = /\b(?:bb84|qkd\s+(?:simulat\w*|eavesdropper|channel)|qber\s+abort|shor[- ]preskill)\b/i.test(q);
   if (INTERACTIVE_HTML_VETO_RE.test(q) && !isBb84Request) return null;
+
+  // 00. SWE-bench Multi-File Repo Engineering Agent (NOCTIS-SWEBENCH-001):
+  // Must run BEFORE Long-RAG so multi-file `--- file.py ---` + `--- test_file.py ---`
+  // bug-fix payloads execute real reproduce -> patch -> test -> diff in Firecracker.
+  if (isPlainEnglishSweBenchTask(q)) {
+    return {
+      tool: "swebench",
+      label: "SWE-bench Multi-File Repo Agent",
+      reason: "Detected multi-file codebase + failing test suite — running reproduce → patch → verify loop in Firecracker",
+      confidence: 97,
+    };
+  }
 
   // 0A. Autonomous Multi-Step ReAct Agentic Loop (NOCTIS-REACT-AGENT-001):
   // Runs BEFORE single-engine routes when user explicitly asks for multi-step

@@ -1,0 +1,49 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { extractMultiFileRepoFromPrompt, isPlainEnglishSweBenchTask } from "./noctis-swebench-agent.server.ts";
+import { classifySmartAutoTool } from "./noctis-smart-autorouter.server.ts";
+import { saveNoctisMemory, recallRelevantNoctisMemories, forgetNoctisMemory } from "./noctis-memory.server.ts";
+
+describe("NOCTIS SWE-BENCH AGENT (#3) & BM25 PERSISTENT MEMORY (#4)", () => {
+  it("routes multi-file bug+test repos to swebench (ahead of longrag) while keeping policy docs on longrag", () => {
+    const swePrompt = [
+      "Fix the bug in pricing.py so all pytest tests in test_pricing.py pass:",
+      "--- pricing.py ---",
+      "def apply_discount(price, pct):",
+      "    return price - pct",
+      "--- test_pricing.py ---",
+      "from pricing import apply_discount",
+      "def test_discount():",
+      "    assert apply_discount(200, 10) == 180",
+    ].join("\n");
+
+    const parsed = extractMultiFileRepoFromPrompt(swePrompt);
+    assert.equal(parsed.files.length, 2);
+    assert.equal(parsed.files[0]!.path, "pricing.py");
+    assert.equal(parsed.files[1]!.path, "test_pricing.py");
+    assert.equal(isPlainEnglishSweBenchTask(swePrompt), true);
+    assert.equal(classifySmartAutoTool(swePrompt)?.tool, "swebench");
+
+    // Plain policy documents must still route to longrag, NOT swebench
+    const ragPrompt =
+      "Compare contradictions:\n--- Policy_v1.md ---\nBackups retained for 30 days.\n--- Policy_v2.md ---\nBackups retained for 90 days.";
+    assert.equal(classifySmartAutoTool(ragPrompt)?.tool, "longrag");
+  });
+
+  it("recalls scoped workspace memories via BM25 and enforces clinical/classified isolation", async () => {
+    const scope = `test_scope_${Date.now()}`;
+    await saveNoctisMemory("I always prefer TypeScript strict mode and PowerShell 5.1 syntax.", scope);
+    await saveNoctisMemory("My flagship project is Noctis AI hosted at dstrike.app.", scope);
+
+    const hit1 = await recallRelevantNoctisMemories("How should I write my dstrike.app deployment script?", scope, 3);
+    assert.ok(hit1.hits.length >= 1);
+    assert.ok(hit1.hits.some((h) => h.memory.fact.includes("dstrike.app")));
+
+    // Strict isolation on clinical patient encounter
+    const clin = await recallRelevantNoctisMemories("68yo patient with chest pain, BP 82/48, STEMI on ECG", scope, 3);
+    assert.equal(clin.hits.length, 0);
+
+    // Clean up test scope
+    await forgetNoctisMemory("all", scope);
+  });
+});

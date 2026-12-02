@@ -1063,7 +1063,7 @@ async function resolveSecOpsSuiteMarkdown(promptText: string, rawHint = ""): Pro
 async function executeVibeReply(
   turns: VibeTurn[],
   keyOverride = "",
-  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string } } = {},
+  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string } } = {},
 ): Promise<{ text: string } | { error: string }> {
   const kept = retainSources(turns);
   if (style.plainRewrite) {
@@ -1636,7 +1636,13 @@ async function executeVibeReply(
     let smart = classifySmartAutoTool(routedPrompt);
     if (!smart && rawLastContent.length > effectiveLatest.length + 40) {
       const fullSmart = classifySmartAutoTool(rawLastContent);
-      if (fullSmart?.tool === "longrag" || fullSmart?.tool === "sbom" || fullSmart?.tool === "sql" || fullSmart?.tool === "github") {
+      if (
+        fullSmart?.tool === "swebench" ||
+        fullSmart?.tool === "longrag" ||
+        fullSmart?.tool === "sbom" ||
+        fullSmart?.tool === "sql" ||
+        fullSmart?.tool === "github"
+      ) {
         routedPrompt = rawLastContent;
         smart = fullSmart;
       }
@@ -1660,6 +1666,21 @@ async function executeVibeReply(
       const threadSlug = effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined;
       const smartInput = routedPrompt;
 
+      if (smart.tool === "swebench") {
+        const { executeSweBenchRepoAgent, formatSweBenchReport } = await import("@/lib/noctis-swebench-agent.server");
+        const swe = await executeSweBenchRepoAgent(rawLastContent || smartInput);
+        if (swe) {
+          return {
+            text: finishText(
+              withThink(
+                `${smartBanner}${formatSweBenchReport(swe)}`,
+                `Smart Auto-Router ran SWE-bench Multi-File Repo Agent (${swe.filesLoaded.length} files, state=${swe.verificationState}, iterations=${swe.iterations.length}, ${swe.totalDurationMs}ms).`,
+              ),
+              "enterprise",
+            ),
+          };
+        }
+      }
       if (smart.tool === "multichain") {
         const { executeMultiEngineChain, formatMultiEngineChainReport } = await import("@/lib/noctis-multi-engine-chain.server");
         const chainRes = await executeMultiEngineChain(smartInput, smart.chainedEngines);
@@ -2252,7 +2273,7 @@ async function executeVibeReply(
   const { parseNoctisMemoryCommand, executeNoctisMemoryCommand } = await import("@/lib/noctis-memory.server");
   const memoryCmd = parseNoctisMemoryCommand(effectiveLatest);
   if (memoryCmd) {
-    const memOut = await executeNoctisMemoryCommand(memoryCmd, "default");
+    const memOut = await executeNoctisMemoryCommand(memoryCmd, style.memoryScope || "default");
     return {
       text: finishText(
         withThink(
@@ -2600,7 +2621,7 @@ async function executeVibeReply(
 export async function vibeReply(
   turns: VibeTurn[],
   keyOverride = "",
-  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string } } = {},
+  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string } } = {},
 ): Promise<{ text: string } | { error: string }> {
   if (style.plainRewrite) {
     return executeVibeReply(turns, keyOverride, style);

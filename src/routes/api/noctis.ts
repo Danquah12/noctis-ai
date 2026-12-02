@@ -44,8 +44,24 @@ export const Route = createFileRoute("/api/noctis")({
           return Response.json({ ok: true, ...status }, { headers: CORS_HEADERS });
         }
         if (url.searchParams.get("memories") === "1") {
-          const { listNoctisMemories } = await import("@/lib/noctis-memory.server");
+          const { listNoctisMemories, recallRelevantNoctisMemories } = await import("@/lib/noctis-memory.server");
           const scope = url.searchParams.get("scope") || "default";
+          const q = (url.searchParams.get("q") || "").trim();
+          if (q) {
+            const recalled = await recallRelevantNoctisMemories(q, scope, 8);
+            return Response.json(
+              {
+                ok: true,
+                scope,
+                query: q,
+                totalStored: recalled.totalStored,
+                recalledCount: recalled.hits.length,
+                sqlBacked: recalled.sqlBacked,
+                hits: recalled.hits,
+              },
+              { headers: CORS_HEADERS },
+            );
+          }
           const res = await listNoctisMemories(scope);
           return Response.json(
             { ok: true, scope, count: res.memories.length, sqlBacked: res.sqlBacked, memories: res.memories },
@@ -1640,16 +1656,142 @@ export const Route = createFileRoute("/api/noctis")({
           }
 
           const resolvedEngine = resolveNoctisEngine(body?.engine || body?.model);
-          const reply = await vibeReply(retainSources(turns), baked, {
+          const memoryScopeRaw =
+            typeof (body as Record<string, unknown>)?.memoryScope === "string"
+              ? String((body as Record<string, unknown>).memoryScope).trim()
+              : typeof (body as Record<string, unknown>)?.workspaceId === "string"
+                ? String((body as Record<string, unknown>).workspaceId).trim()
+                : "default";
+          const memoryScope = /^[a-zA-Z0-9._-]{1,64}$/.test(memoryScopeRaw) ? memoryScopeRaw : "default";
+          const latestUserText =
+            [...turns].reverse().find((t) => t.role === "user")?.content || "";
+
+          // BM25 Semantic Cross-Session Memory Recall (strictly isolated from clinical/classified prompts)
+          let recalledMemories: Array<{ id: string; category: string; fact: string; score: number }> = [];
+          let enrichedContext = typeof body?.context === "string" ? body.context : "";
+          try {
+            const { recallRelevantNoctisMemories, formatRecalledMemoryContext } = await import("@/lib/noctis-memory.server");
+            const memRes = await recallRelevantNoctisMemories(latestUserText, memoryScope, 4);
+            if (memRes.hits.length > 0) {
+              recalledMemories = memRes.hits.map((h) => ({
+                id: h.memory.id,
+                category: h.memory.category,
+                fact: h.memory.fact,
+                score: h.score,
+              }));
+              const block = formatRecalledMemoryContext(memRes.hits);
+              enrichedContext = enrichedContext ? `${enrichedContext}\n\n${block}` : block;
+            }
+          } catch {
+            /* memory recall is best-effort */
+          }
+
+          const wantsSseStream =
+            (body as Record<string, unknown>)?.stream === true ||
+            (request.headers.get("accept") || "").includes("text/event-stream");
+
+          const replyOpts = {
             skill: typeof body?.skill === "string" ? body.skill : "talk",
-            depth: body?.depth === "deep" ? "deep" : "plain",
+            depth: (body?.depth === "deep" ? "deep" : "plain") as "deep" | "plain",
             think: body?.think !== false,
             code: body?.code === true,
             language: typeof body?.language === "string" ? body.language : "English",
-            context: typeof body?.context === "string" ? body.context : "",
+            context: enrichedContext,
             engine: resolvedEngine.id,
+            memoryScope,
             brain: targetBrain,
-          });
+          };
+
+          // Live Server-Sent Events Token & Step-Trace Streaming (NOCTIS-SSE-STREAM-001)
+          if (wantsSseStream) {
+            const encoder = new TextEncoder();
+            const tStreamStart = Date.now();
+            const streamBody = new ReadableStream<Uint8Array>({
+              async start(controller) {
+                const sendEvent = (event: string, data: unknown) => {
+                  controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+                };
+                try {
+                  const { classifySmartAutoTool } = await import("@/lib/noctis-smart-autorouter.server");
+                  const previewRoute = classifySmartAutoTool(latestUserText);
+                  sendEvent("status", {
+                    subsystem: "NOCTIS-SSE-STREAM-001",
+                    step: "routing",
+                    tool: previewRoute?.tool || resolvedEngine.id,
+                    label: previewRoute?.label || resolvedEngine.name,
+                    recalledMemoriesCount: recalledMemories.length,
+                    memoryScope,
+                    elapsedMs: Date.now() - tStreamStart,
+                  });
+
+                  const reply = await vibeReply(retainSources(turns), baked, replyOpts);
+                  if ("error" in reply) {
+                    sendEvent("error", { error: reply.error });
+                    controller.close();
+                    return;
+                  }
+
+                  const parsedRoute = parseRouteStamp(reply.text);
+                  const thinkMatch = parsedRoute.cleanText.match(/^<think>([\s\S]*?)<\/think>\s*/i);
+                  const thinkText = thinkMatch?.[1]?.trim() || "";
+                  const visibleText = thinkMatch
+                    ? parsedRoute.cleanText.slice(thinkMatch[0].length)
+                    : parsedRoute.cleanText;
+
+                  if (thinkText) {
+                    sendEvent("thinking", { text: thinkText });
+                  }
+
+                  sendEvent("status", {
+                    step: "streaming",
+                    label: parsedRoute.stamp?.label || previewRoute?.label || resolvedEngine.name,
+                    elapsedMs: Date.now() - tStreamStart,
+                  });
+
+                  // Stream progressive token-sized chunks for smooth live rendering
+                  const chunks = visibleText.match(/[\s\S]{1,48}(?:\s+|$)/g) || [visibleText];
+                  for (const chunk of chunks) {
+                    sendEvent("delta", { text: chunk });
+                  }
+
+                  const responseId = parsedRoute.stamp?.responseId || null;
+                  const promptTokens = Math.max(1, Math.ceil(turns.map((t) => t.content).join(" ").length / 4));
+                  const completionTokens = Math.max(1, Math.ceil(reply.text.length / 4));
+                  sendEvent("done", {
+                    responseId,
+                    route: parsedRoute.stamp,
+                    engine: resolvedEngine.id,
+                    model: typeof body?.model === "string" ? body.model : targetBrain?.provider ? `Noctis (${targetBrain.provider})` : resolvedEngine.name,
+                    recalledMemories,
+                    memoryScope,
+                    usage: {
+                      prompt_tokens: promptTokens,
+                      completion_tokens: completionTokens,
+                      total_tokens: promptTokens + completionTokens,
+                    },
+                    latencyMs: Date.now() - tStreamStart,
+                    status: "success",
+                  });
+                } catch (err) {
+                  sendEvent("error", { error: err instanceof Error ? err.message : "Stream execution error." });
+                } finally {
+                  controller.close();
+                }
+              },
+            });
+
+            return new Response(streamBody, {
+              status: 200,
+              headers: {
+                ...CORS_HEADERS,
+                "content-type": "text/event-stream; charset=utf-8",
+                "cache-control": "no-cache, no-transform",
+                "x-accel-buffering": "no",
+              },
+            });
+          }
+
+          const reply = await vibeReply(retainSources(turns), baked, replyOpts);
 
           if ("text" in reply) {
             const parsedRoute = parseRouteStamp(reply.text);
@@ -1665,6 +1807,8 @@ export const Route = createFileRoute("/api/noctis")({
                 route: parsedRoute.stamp,
                 responseId,
                 retrievalUrl: responseId ? `/api/noctis?responseId=${encodeURIComponent(responseId)}` : null,
+                recalledMemories,
+                memoryScope,
                 engine: resolvedEngine.id,
                 model: typeof body?.model === "string" ? body.model : targetBrain?.provider ? `Noctis (${targetBrain.provider})` : resolvedEngine.name,
                 usage: {
