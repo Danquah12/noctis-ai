@@ -1733,6 +1733,13 @@ async function executeVibeReply(
           text: finishText(withThink(`${smartBanner}${formatSymbolicMathReport(m)}`, `Smart Auto-Router selected ${smart.label} (state=${m.verificationState}, latency=${m.durationMs}ms).`), "science"),
         };
       }
+      if (smart.tool === "stats") {
+        const { executeStatsCausalCommand, formatStatsCausalReport } = await import("@/lib/noctis-statistics-causal.server");
+        const st = await executeStatsCausalCommand(effectiveLatest);
+        return {
+          text: finishText(withThink(`${smartBanner}${formatStatsCausalReport(st)}`, `Smart Auto-Router selected ${smart.label} (mode=${st.mode}, state=${st.verificationState}, latency=${st.durationMs}ms).`), "science"),
+        };
+      }
       if (smart.tool === "code") {
         const { runAutonomousCodeInterpreterLoop, formatCodeInterpreterReport } = await import("@/lib/noctis-code-interpreter.server");
         const ci = await runAutonomousCodeInterpreterLoop(rawLastContent || effectiveLatest, { threadKey: threadSlug, maxAttempts: 3 });
@@ -2627,6 +2634,22 @@ async function composeVibeReply(
       text: wrapDeterministicThink(
         fmtSymMathStream(mathRes),
         `Executed Noctis Mathematical Reasoning & Verification Engine (NOCTIS-MATH-SYM-001 · state=${mathRes.verificationState} · latency=${mathRes.durationMs}ms).`,
+      ),
+    };
+  }
+
+  const {
+    isStatsCausalCommand: isStatsStream,
+    executeStatsCausalCommand: execStatsStream,
+    formatStatsCausalReport: fmtStatsStream,
+  } = await import("@/lib/noctis-statistics-causal.server");
+  if (!skipAutoSpecialists && isStatsStream(fullQuestion)) {
+    setResolvedRoute("science");
+    const stRes = await execStatsStream(fullQuestion);
+    return {
+      text: wrapDeterministicThink(
+        fmtStatsStream(stRes),
+        `Executed Noctis Statistical Inference, Bayesian & Causal Engine (NOCTIS-STATS-CAUSAL-001 · mode=${stRes.mode} · state=${stRes.verificationState}).`,
       ),
     };
   }

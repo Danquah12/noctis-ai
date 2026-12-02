@@ -19,6 +19,7 @@ export type SmartAutoToolId =
   | "verify"
   | "optimize"
   | "math"
+  | "stats"
   | "code"
   | "deepsearch";
 
@@ -51,8 +52,12 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // Explicit slash commands are handled directly by their dedicated routers
   if (q.startsWith("/")) return null;
 
-  // Strict non-hijack safety vetoes
-  if (CLINICAL_VETO_RE.test(q)) return null;
+  // Strict non-hijack safety vetoes (exempt pure Bayesian sensitivity/specificity/prevalence math problems from clinical triage veto)
+  const isPureBayesianProbability =
+    /\b(?:sensitivity|true\s+positive\s+rate)\b/i.test(q) &&
+    /\b(?:specificity|false\s+positive\s+rate)\b/i.test(q) &&
+    /\b(?:prevalence|base\s+rate|prior)\b/i.test(q);
+  if (CLINICAL_VETO_RE.test(q) && !isPureBayesianProbability) return null;
   if (RMF_CVE_VETO_RE.test(q)) return null;
   if (AUTOMOTIVE_VETO_RE.test(q)) return null;
   if (PHYSICS_EXPLICIT_VETO_RE.test(q)) return null;
@@ -139,6 +144,28 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
         ? "Detected engineering power vs. energy sizing & dimensional check"
         : "Detected symbolic calculus / ODE / limit / linear algebra / series problem",
       confidence: 94,
+    };
+  }
+
+  // 4B. Statistical Inference, Bayesian Base-Rate, A/B Hypothesis Testing & Causal / Simpson's Paradox Audit
+  const hasAbStats =
+    /\b(?:a\/b\s+test|statistically\s+significant|hypothesis\s+test|two[- ]sample\s+(?:z|t)[- ]test|wilson\s+(?:interval|ci)|p-?value\s+for)\b/i.test(
+      q,
+    ) && /\d+\s*(?:conversions?|clicks?|successes?|events?|purchases?|recoveries?)?\s*(?:out\s+of|\/)\s*\d+/i.test(q);
+  const hasSimpsonsOrCausal =
+    /\b(?:simpson'?s?\s+paradox|supports?\s+a\s+causal\s+conclusion|correlation\s+(?:proves?|implies?)\s+causation|observational\s+(?:study|dataset)[\s\S]{0,60}\b(?:causal|confound))\b/i.test(
+      q,
+    );
+  if (isPureBayesianProbability || hasAbStats || hasSimpsonsOrCausal) {
+    return {
+      tool: "stats",
+      label: "Statistical & Causal Inference Engine",
+      reason: isPureBayesianProbability
+        ? "Detected exact Bayesian posterior & base-rate probability calculation"
+        : hasAbStats
+          ? "Detected two-sample A/B proportion hypothesis test & confidence interval analysis"
+          : "Detected Simpson's Paradox / observational causal-inference audit",
+      confidence: 95,
     };
   }
 

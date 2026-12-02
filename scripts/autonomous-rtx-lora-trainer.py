@@ -48,9 +48,9 @@ def extract_sft_pair(rec: dict[str, Any]) -> tuple[str, str] | None:
     asst_parts = [str(m.get("content", "")) for m in msgs if m.get("role") == "assistant"]
     if not user_parts or not asst_parts:
         return None
-    sys_text = sys_parts[0][:160] if sys_parts else "You are Noctis, an enterprise verification AI."
-    prompt = f"<|im_start|>system\n{sys_text}<|im_end|>\n<|im_start|>user\n{user_parts[0][:340]}<|im_end|>\n<|im_start|>assistant\n"
-    answer = f"{asst_parts[0][:380]}<|im_end|>"
+    sys_text = sys_parts[0][:180] if sys_parts else "You are Noctis, an enterprise verification AI."
+    prompt = f"<|im_start|>system\n{sys_text}<|im_end|>\n<|im_start|>user\n{user_parts[0][:380]}<|im_end|>\n<|im_start|>assistant\n"
+    answer = f"{asst_parts[0][:560]}<|im_end|>"
     return prompt, answer
 
 
@@ -142,11 +142,13 @@ def evaluate_heldout(
     max_length: int,
     device: torch.device,
     use_amp: bool,
+    eval_batch_size: int = 4,
 ) -> dict[str, float]:
     model.eval()
+    ebs = max(1, eval_batch_size)
     sft_losses = []
-    for i in range(0, len(sft_val), 4):
-        chunk = sft_val[i : i + 4]
+    for i in range(0, len(sft_val), ebs):
+        chunk = sft_val[i : i + ebs]
         ids, mask, labels = encode_sft_batch(tokenizer, chunk, max_length, device)
         with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
             loss = model(input_ids=ids, attention_mask=mask, labels=labels).loss
@@ -154,8 +156,8 @@ def evaluate_heldout(
 
     margins: list[float] = []
     wins = 0
-    for i in range(0, len(dpo_val), 4):
-        chunk = dpo_val[i : i + 4]
+    for i in range(0, len(dpo_val), ebs):
+        chunk = dpo_val[i : i + ebs]
         ps = [str(r["prompt"]) for r in chunk]
         cs = [str(r["chosen"]) for r in chunk]
         rs = [str(r["rejected"]) for r in chunk]
@@ -192,22 +194,35 @@ def main() -> None:
     parser.add_argument("--sft-per-epoch", type=int, default=64)
     parser.add_argument("--dpo-per-epoch", type=int, default=32)
     parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--grad-accum", type=int, default=1)
+    parser.add_argument("--eval-batch-size", type=int, default=4)
     parser.add_argument("--max-length", type=int, default=208)
-    parser.add_argument("--lr", type=float, default=1.5e-5)
+    parser.add_argument("--lr", type=float, default=3.5e-5)
+    parser.add_argument("--min-lr", type=float, default=6e-6)
     parser.add_argument("--dpo-beta", type=float, default=0.12)
     parser.add_argument("--cooldown-ms", type=int, default=1)
     parser.add_argument("--max-epochs", type=int, default=0, help="0 = continuous autonomous turbo loop")
+    parser.add_argument("--frontier-sft", default="data/noctis-frontier-sft.jsonl", help="Optional frontier SFT JSONL")
+    parser.add_argument("--frontier-dpo", default="data/noctis-frontier-dpo.jsonl", help="Optional frontier DPO JSONL")
+    parser.add_argument("--frontier-ratio", type=float, default=0.50, help="Fraction of each epoch sampled from frontier curriculum")
+    parser.add_argument("--out-dir", default="models/noctis-qwen2.5-0.5b-lora-sft-dpo")
+    parser.add_argument("--archive-root", default="models/checkpoints")
+    parser.add_argument("--state-path", default="data/continuous-gpu-training-live.json")
+    parser.add_argument("--history-path", default="data/gpu-training-history.jsonl")
+    parser.add_argument("--grad-checkpointing", action="store_true", help="Enable gradient checkpointing for 1.5B+ models on 6GB VRAM")
+    parser.add_argument("--lora-all-linear", action="store_true", help="Target both Attention and MLP projections for stronger math/logic")
+    parser.add_argument("--lora-rank", type=int, default=16)
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
     sft_path = root / "data" / "noctis-unified-sft-export.jsonl"
     dpo_path = root / "data" / "noctis-unified-dpo-export.jsonl"
-    out_dir = root / "models" / "noctis-qwen2.5-0.5b-lora-sft-dpo"
-    archive_root = root / "models" / "checkpoints"
+    out_dir = root / args.out_dir
+    archive_root = root / args.archive_root
     out_dir.mkdir(parents=True, exist_ok=True)
     archive_root.mkdir(parents=True, exist_ok=True)
-    state_path = root / "data" / "continuous-gpu-training-live.json"
-    history_path = root / "data" / "gpu-training-history.jsonl"
+    state_path = root / args.state_path
+    history_path = root / args.history_path
     daemon_live_path = root / "data" / "continuous-daemon-live.json"
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -231,8 +246,27 @@ def main() -> None:
     sft_pool = all_sft[24:]
     dpo_val = all_dpo[:12]
     dpo_pool = all_dpo[24:]
+
+    # Load optional Frontier Curriculum (Math/ODE/3x3 Spectral, Z3 Unsat-Core, Quantum PQC/BB84, Evidence Guardrails)
+    frontier_sft_path = root / args.frontier_sft if args.frontier_sft else None
+    frontier_dpo_path = root / args.frontier_dpo if args.frontier_dpo else None
+    frontier_sft_all: list[tuple[str, str]] = []
+    frontier_dpo_all: list[dict[str, Any]] = []
+    if frontier_sft_path and frontier_sft_path.exists():
+        raw_fsft = preload_jsonl(frontier_sft_path, max_rows=5000)
+        frontier_sft_all = [p for r in raw_fsft if (p := extract_sft_pair(r)) is not None]
+    if frontier_dpo_path and frontier_dpo_path.exists():
+        frontier_dpo_all = preload_jsonl(frontier_dpo_path, max_rows=5000)
+
+    frontier_sft_val = frontier_sft_all[:16]
+    frontier_sft_pool = frontier_sft_all[16:] if len(frontier_sft_all) > 24 else frontier_sft_all
+    frontier_dpo_val = frontier_dpo_all[:16]
+    frontier_dpo_pool = frontier_dpo_all[16:] if len(frontier_dpo_all) > 24 else frontier_dpo_all
+
     print(
-        f"[NOCTIS-TURBO-GPU] Preloaded {len(sft_pool):,} SFT + {len(dpo_pool):,} DPO records into RAM in {time.perf_counter() - t_load:.2f}s",
+        f"[NOCTIS-TURBO-GPU] Preloaded {len(sft_pool):,} Core SFT + {len(dpo_pool):,} Core DPO "
+        f"+ {len(frontier_sft_pool):,} Frontier SFT + {len(frontier_dpo_pool):,} Frontier DPO "
+        f"(ratio={args.frontier_ratio:.0%}) into RAM in {time.perf_counter() - t_load:.2f}s",
         flush=True,
     )
 
@@ -245,21 +279,39 @@ def main() -> None:
         local_files_only=True,
         dtype=torch.float16 if use_amp else torch.float32,
     ).to(device)
+    if args.grad_checkpointing:
+        base.config.use_cache = False
+        base.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 
     adapter_file = out_dir / "adapter_model.safetensors"
     if adapter_file.exists():
         model = PeftModel.from_pretrained(base, str(out_dir), is_trainable=True).to(device)
         print(f"[NOCTIS-TURBO-GPU] Resumed best LoRA weights ({adapter_file.stat().st_size:,} B)", flush=True)
     else:
+        target_mods = (
+            ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+            if args.lora_all_linear
+            else ["q_proj", "k_proj", "v_proj", "o_proj"]
+        )
         cfg = LoraConfig(
-            r=16,
-            lora_alpha=32,
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+            r=args.lora_rank,
+            lora_alpha=args.lora_rank * 2,
+            target_modules=target_mods,
             lora_dropout=0.05,
             bias="none",
             task_type="CAUSAL_LM",
         )
         model = get_peft_model(base, cfg).to(device)
+        trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        total_p = sum(p.numel() for p in model.parameters())
+        print(
+            f"[NOCTIS-TURBO-GPU] Initialized fresh LoRA on {args.base_model} "
+            f"(r={args.lora_rank}, targets={len(target_mods)}, trainable={trainable:,}/{total_p:,} = {trainable/total_p*100:.2f}%)",
+            flush=True,
+        )
+
+    if args.grad_checkpointing:
+        model.enable_input_require_grads()
 
     # Keep trainable LoRA weights in FP32 while frozen base stays FP16 in fast GDDR6 (~1.0 GB saved!)
     for p in model.parameters():
@@ -275,21 +327,38 @@ def main() -> None:
 
     sft_cursor = int(prev_state.get("sftCursor", 0)) % max(1, len(sft_pool))
     dpo_cursor = int(prev_state.get("dpoCursor", 0)) % max(1, len(dpo_pool))
+    frontier_sft_cursor = int(prev_state.get("frontierSftCursor", 0)) % max(1, len(frontier_sft_pool) or 1)
+    frontier_dpo_cursor = int(prev_state.get("frontierDpoCursor", 0)) % max(1, len(frontier_dpo_pool) or 1)
     epoch_num = int(prev_state.get("completedGpuEpochs", 0))
     cum_updates = int(prev_state.get("cumulativeNeuralGradientUpdates", 236))
     promoted_total = int(prev_state.get("promotedCheckpointsTotal", 1))
     current_lr = float(args.lr)
 
-    baseline = evaluate_heldout(model, tokenizer, sft_val, dpo_val, args.max_length, device, use_amp)
+    baseline = evaluate_heldout(model, tokenizer, sft_val, dpo_val, args.max_length, device, use_amp, args.eval_batch_size)
     best_sft = baseline["val_sft_loss"]
     best_margin = baseline["val_dpo_margin"]
     best_acc = baseline["val_dpo_acc_pct"]
+
+    has_frontier = len(frontier_sft_pool) > 0 and len(frontier_dpo_pool) > 0 and args.frontier_ratio > 0
+    frontier_base = (
+        evaluate_heldout(model, tokenizer, frontier_sft_val, frontier_dpo_val, args.max_length, device, use_amp, args.eval_batch_size)
+        if has_frontier
+        else None
+    )
+    best_frontier_sft = frontier_base["val_sft_loss"] if frontier_base else 999.0
+    best_frontier_margin = frontier_base["val_dpo_margin"] if frontier_base else -999.0
     best_snap = snapshot_lora_state(model)
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    no_improve_streak = 0
 
+    frontier_msg = (
+        f" | frontier_sft={best_frontier_sft:.4f} | frontier_dpo={best_frontier_margin:+.4f} ({frontier_base['val_dpo_acc_pct']:.1f}%)"
+        if frontier_base
+        else ""
+    )
     print(
-        f"[NOCTIS-TURBO-GPU] Baseline (24 held-out): val_sft={best_sft:.4f} | "
-        f"val_dpo_margin={best_margin:+.4f} | val_dpo_acc={best_acc:.1f}%",
+        f"[NOCTIS-TURBO-GPU] Baseline (24 core held-out): val_sft={best_sft:.4f} | "
+        f"val_dpo_margin={best_margin:+.4f} | val_dpo_acc={best_acc:.1f}%{frontier_msg}",
         flush=True,
     )
 
@@ -297,35 +366,55 @@ def main() -> None:
         epoch_num += 1
         t0 = time.perf_counter()
 
-        sft_batch = [sft_pool[(sft_cursor + i) % len(sft_pool)] for i in range(args.sft_per_epoch)]
-        dpo_batch = [dpo_pool[(dpo_cursor + i) % len(dpo_pool)] for i in range(args.dpo_per_epoch)]
-        sft_cursor = (sft_cursor + args.sft_per_epoch) % len(sft_pool)
-        dpo_cursor = (dpo_cursor + args.dpo_per_epoch) % len(dpo_pool)
+        n_fsft = int(round(args.sft_per_epoch * args.frontier_ratio)) if has_frontier else 0
+        n_csft = max(1, args.sft_per_epoch - n_fsft)
+        n_fdpo = int(round(args.dpo_per_epoch * args.frontier_ratio)) if has_frontier else 0
+        n_cdpo = max(1, args.dpo_per_epoch - n_fdpo)
 
+        sft_batch = [sft_pool[(sft_cursor + i) % len(sft_pool)] for i in range(n_csft)]
+        sft_cursor = (sft_cursor + n_csft) % len(sft_pool)
+        if n_fsft > 0:
+            sft_batch += [frontier_sft_pool[(frontier_sft_cursor + i) % len(frontier_sft_pool)] for i in range(n_fsft)]
+            frontier_sft_cursor = (frontier_sft_cursor + n_fsft) % len(frontier_sft_pool)
+
+        dpo_batch = [dpo_pool[(dpo_cursor + i) % len(dpo_pool)] for i in range(n_cdpo)]
+        dpo_cursor = (dpo_cursor + n_cdpo) % len(dpo_pool)
+        if n_fdpo > 0:
+            dpo_batch += [frontier_dpo_pool[(frontier_dpo_cursor + i) % len(frontier_dpo_pool)] for i in range(n_fdpo)]
+            frontier_dpo_cursor = (frontier_dpo_cursor + n_fdpo) % len(frontier_dpo_pool)
+
+        grad_accum = max(1, args.grad_accum)
         optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=current_lr, weight_decay=0.01)
         model.train()
 
         epoch_sft_steps = 0
         sft_losses: list[float] = []
-        for i in range(0, len(sft_batch), args.batch_size):
-            chunk = sft_batch[i : i + args.batch_size]
-            optimizer.zero_grad(set_to_none=True)
+        optimizer.zero_grad(set_to_none=True)
+        sft_chunks = [sft_batch[i : i + args.batch_size] for i in range(0, len(sft_batch), args.batch_size)]
+        for ci, chunk in enumerate(sft_chunks):
             ids, mask, labels = encode_sft_batch(tokenizer, chunk, args.max_length, device)
             with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
                 loss = model(input_ids=ids, attention_mask=mask, labels=labels).loss
             sft_losses.append(float(loss.item()))
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            scaler.step(optimizer)
-            scaler.update()
-            epoch_sft_steps += 1
+            scaler.scale(loss / grad_accum).backward()
+            if (ci + 1) % grad_accum == 0 or (ci + 1) == len(sft_chunks):
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(optimizer)
+                scaler.update()
+                optimizer.zero_grad(set_to_none=True)
+                epoch_sft_steps += 1
+
+        del optimizer
+        if use_amp and args.grad_checkpointing:
+            torch.cuda.empty_cache()
 
         dpo_opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=current_lr * 0.4)
         epoch_dpo_steps = 0
         dpo_losses: list[float] = []
-        for i in range(0, len(dpo_batch), args.batch_size):
-            chunk = dpo_batch[i : i + args.batch_size]
+        dpo_opt.zero_grad(set_to_none=True)
+        dpo_chunks = [dpo_batch[i : i + args.batch_size] for i in range(0, len(dpo_batch), args.batch_size)]
+        for ci, chunk in enumerate(dpo_chunks):
             ps = [str(r["prompt"]) for r in chunk]
             cs = [str(r["chosen"]) for r in chunk]
             rs = [str(r["rejected"]) for r in chunk]
@@ -333,31 +422,54 @@ def main() -> None:
                 with model.disable_adapter():
                     ref_c = batch_response_logprobs(model, tokenizer, ps, cs, args.max_length, device, use_amp)
                     ref_r = batch_response_logprobs(model, tokenizer, ps, rs, args.max_length, device, use_amp)
-            dpo_opt.zero_grad(set_to_none=True)
             pol_c = batch_response_logprobs(model, tokenizer, ps, cs, args.max_length, device, use_amp)
             pol_r = batch_response_logprobs(model, tokenizer, ps, rs, args.max_length, device, use_amp)
             dpo_loss = -F.logsigmoid(args.dpo_beta * ((pol_c - ref_c) - (pol_r - ref_r))).mean()
             dpo_losses.append(float(dpo_loss.item()))
-            scaler.scale(dpo_loss).backward()
-            scaler.unscale_(dpo_opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            scaler.step(dpo_opt)
-            scaler.update()
-            epoch_dpo_steps += 1
+            scaler.scale(dpo_loss / grad_accum).backward()
+            if (ci + 1) % grad_accum == 0 or (ci + 1) == len(dpo_chunks):
+                scaler.unscale_(dpo_opt)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(dpo_opt)
+                scaler.update()
+                dpo_opt.zero_grad(set_to_none=True)
+                epoch_dpo_steps += 1
 
-        post = evaluate_heldout(model, tokenizer, sft_val, dpo_val, args.max_length, device, use_amp)
+        del dpo_opt
+        if use_amp and args.grad_checkpointing:
+            torch.cuda.empty_cache()
+
+        post = evaluate_heldout(model, tokenizer, sft_val, dpo_val, args.max_length, device, use_amp, args.eval_batch_size)
+        frontier_post = (
+            evaluate_heldout(model, tokenizer, frontier_sft_val, frontier_dpo_val, args.max_length, device, use_amp, args.eval_batch_size)
+            if has_frontier
+            else None
+        )
         epoch_updates = epoch_sft_steps + epoch_dpo_steps
         cum_updates += epoch_updates
 
-        improved = (post["val_sft_loss"] < best_sft) or (
-            post["val_dpo_margin"] > best_margin and post["val_sft_loss"] <= best_sft + 0.025
+        frontier_improved = (
+            frontier_post is not None
+            and (
+                (frontier_post["val_sft_loss"] < best_frontier_sft - 0.004 and post["val_sft_loss"] <= best_sft + 0.04)
+                or (frontier_post["val_dpo_margin"] > best_frontier_margin + 0.25 and post["val_sft_loss"] <= best_sft + 0.04)
+            )
+        )
+        improved = (
+            (post["val_sft_loss"] < best_sft)
+            or (post["val_dpo_margin"] > best_margin and post["val_sft_loss"] <= best_sft + 0.03)
+            or frontier_improved
         )
         promoted = False
         archived_dir = ""
         if improved:
+            no_improve_streak = 0
             best_sft = min(best_sft, post["val_sft_loss"])
             best_margin = max(best_margin, post["val_dpo_margin"])
             best_acc = max(best_acc, post["val_dpo_acc_pct"])
+            if frontier_post is not None:
+                best_frontier_sft = min(best_frontier_sft, frontier_post["val_sft_loss"])
+                best_frontier_margin = max(best_frontier_margin, frontier_post["val_dpo_margin"])
             best_snap = snapshot_lora_state(model)
             model.save_pretrained(str(out_dir))
             promoted_total += 1
@@ -368,9 +480,14 @@ def main() -> None:
             model.save_pretrained(str(snap_dir))
             archived_dir = str(snap_dir.relative_to(root))
         else:
-            # Roll back drifted weights to best snapshot & anneal LR smoothly
+            # Roll back drifted weights to best snapshot & anneal LR with warm restarts to avoid plateau lock
             restore_lora_state(model, best_snap)
-            current_lr = max(4e-6, current_lr * 0.88)
+            no_improve_streak += 1
+            if no_improve_streak >= 14 and current_lr <= args.min_lr * 1.25:
+                current_lr = max(args.min_lr, args.lr * 0.70)
+                no_improve_streak = 0
+            else:
+                current_lr = max(args.min_lr, current_lr * 0.90)
 
         sha = sha256_file(adapter_file) if adapter_file.exists() else "none"
         elapsed = round(time.perf_counter() - t0, 2)
@@ -378,7 +495,7 @@ def main() -> None:
 
         live_state = {
             "engineId": "NOCTIS-GPU-AUTOTRAIN-002-TURBO",
-            "status": "RUNNING_TURBO_CUDA_FP16_AMP",
+            "status": "RUNNING_TURBO_CUDA_FP16_AMP_FRONTIER",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "gpuName": gpu_name,
             "precision": "FP16_TENSOR_CORE_AMP_FP32_MASTER",
@@ -390,16 +507,22 @@ def main() -> None:
             "promotedCheckpointsTotal": promoted_total,
             "sftCursor": sft_cursor,
             "dpoCursor": dpo_cursor,
+            "frontierSftCursor": frontier_sft_cursor,
+            "frontierDpoCursor": frontier_dpo_cursor,
+            "frontierRatio": args.frontier_ratio if has_frontier else 0.0,
             "currentLr": round(current_lr, 8),
             "lastEpochSeconds": elapsed,
             "throughputExamplesPerSec": ex_per_sec,
             "lastEpochTrainSftLoss": round(sum(sft_losses) / max(1, len(sft_losses)), 4),
             "lastEpochTrainDpoLoss": round(sum(dpo_losses) / max(1, len(dpo_losses)), 4),
             "heldOutEval": post,
+            "frontierHeldOutEval": frontier_post,
             "bestHeldOut": {
                 "val_sft_loss": best_sft,
                 "val_dpo_margin": best_margin,
                 "val_dpo_acc_pct": best_acc,
+                "frontier_val_sft_loss": best_frontier_sft if has_frontier else None,
+                "frontier_val_dpo_margin": best_frontier_margin if has_frontier else None,
             },
             "checkpointPromoted": promoted,
             "latestArchivedCheckpoint": archived_dir,
@@ -420,10 +543,16 @@ def main() -> None:
             except Exception:
                 pass
 
+        f_str = (
+            f" | f_sft={frontier_post['val_sft_loss']:.4f} (best={best_frontier_sft:.4f}) "
+            f"f_dpo={frontier_post['val_dpo_margin']:+.2f} ({frontier_post['val_dpo_acc_pct']:.0f}%)"
+            if frontier_post
+            else ""
+        )
         print(
             f"[TURBO-EPOCH {epoch_num:04d}] +{epoch_updates} steps (total={cum_updates}) | "
             f"{ex_per_sec} ex/s ({elapsed}s) | val_sft={post['val_sft_loss']:.4f} (best={best_sft:.4f}) | "
-            f"val_dpo={post['val_dpo_margin']:+.4f} ({post['val_dpo_acc_pct']:.1f}%) | "
+            f"val_dpo={post['val_dpo_margin']:+.4f} ({post['val_dpo_acc_pct']:.1f}%){f_str} | "
             f"promoted={promoted} (saved={promoted_total}) | sha={sha[:14]}",
             flush=True,
         )
