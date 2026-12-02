@@ -127,9 +127,9 @@ async function runSpecialistTool(rawInput: string): Promise<{ ok: boolean; outpu
   const q = (m?.[2] || rawInput).trim();
 
   if (domain === "finance") {
-    let finInput = q;
+    let finInput = q.replace(/[{}"]/g, " ").replace(/\s+/g, " ").trim();
     if (!/\b(?:black[- ]?scholes|european\s+(?:call|put)|dcf|discounted\s+cash\s+flow)\b/i.test(finInput)) {
-      if (/\b(?:S\s*=|K\s*=|spot|strike|sigma|σ|vol)\b/i.test(finInput)) {
+      if (/\b(?:S\s*[:=]|K\s*[:=]|spot|strike|sigma|σ|vol)\b/i.test(finInput)) {
         finInput = `Black-Scholes European call and put option: ${finInput}`;
       } else if (/\b(?:cash\s+flows?|wacc|fcf)\b/i.test(finInput)) {
         finInput = `DCF valuation: ${finInput}`;

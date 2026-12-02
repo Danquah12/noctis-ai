@@ -148,17 +148,24 @@ export function tryParseBlackScholes(q: string): BlackScholesResult | null {
   const tMo = q.match(/(\d+(?:\.\d+)?)[-\s]+(?:months?|mos?)\b/i);
   const tDay = q.match(/(\d+(?:\.\d+)?)[-\s]+days?\b/i);
   const rM =
-    q.match(/\b(?:risk[- ]?free(?:\s+rate)?|interest\s+rate)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*%/i) ||
-    q.match(/\br\s*(?:=|:|\bis\b|\bof\b)\s*(\d+(?:\.\d+)?)\s*%/i);
+    q.match(/\b(?:risk[- ]?free(?:\s+rate)?|interest\s+rate)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(%?)/i) ||
+    q.match(/\br\s*(?:=|:|\bis\b|\bof\b)\s*(\d+(?:\.\d+)?)\s*(%?)/i);
   const volM =
-    q.match(/\b(?:volatility|vol|sigma)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*%/i) ||
-    q.match(/(?<![A-Za-z0-9_])σ\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*%/i);
+    q.match(/\b(?:volatility|vol|sigma)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(%?)/i) ||
+    q.match(/(?<![A-Za-z0-9_])σ\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(%?)/i);
 
   const S = sM?.[1] ? parseFloat(sM[1].replace(/,/g, "")) : null;
   const K = kM?.[1] ? parseFloat(kM[1].replace(/,/g, "")) : null;
   const T = tYr?.[1] ? parseFloat(tYr[1]) : tMo?.[1] ? parseFloat(tMo[1]) / 12 : tDay?.[1] ? parseFloat(tDay[1]) / 365 : null;
-  const r = rM?.[1] ? parseFloat(rM[1]) / 100 : null;
-  const sigma = volM?.[1] ? parseFloat(volM[1]) / 100 : null;
+  const parseRate = (m: RegExpMatchArray | null): number | null => {
+    if (!m?.[1]) return null;
+    const val = parseFloat(m[1]);
+    if (!Number.isFinite(val)) return null;
+    if (m[2] === "%") return val / 100;
+    return val > 1 ? val / 100 : val;
+  };
+  const r = parseRate(rM);
+  const sigma = parseRate(volM);
 
   if (!S || !K || !T || r === null || !sigma || S <= 0 || K <= 0 || T <= 0 || sigma <= 0) return null;
   return computeBlackScholes(S, K, T, r, sigma);
