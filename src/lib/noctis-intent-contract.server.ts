@@ -621,8 +621,13 @@ MANDATORY ENGINEERING RULES:
    - Standard error = sample_std / math.sqrt(n_paths)
    - 95% CI = (estimate - 1.96 * se, estimate + 1.96 * se)
    - Standardized difference (z-score) = (estimate - analytical_ref) / se
-   - Print NumPy/SciPy versions, exact sample count, every seed explicitly ("Seed 42", "Seed 123", ...), estimate, sample std, standard error, 95% CI bounds, standardized difference, and whether |z| <= 1.96.
-7. For Black-Scholes European Call/Put reference, ALWAYS use the exact normal CDF:
+   - ALWAYS print NumPy/SciPy versions, exact sample count, and EVERY seed explicitly in stdout (e.g., print("Seed: 42")), plus estimate, sample std, standard error, 95% CI bounds, standardized difference, and whether |z| <= 1.96.
+7. For Bootstrap resampling:
+   - ALWAYS print the seed explicitly (e.g., print("Seed: 42")) and resample count (e.g., print("Resamples: 10000")) in stdout.
+   - Sample standard deviation of the dataset = np.std(data, ddof=1).
+   - Bootstrap Standard Error of the mean = np.std(bootstrap_means, ddof=1) (NEVER divide by sqrt(n_resamples)!).
+   - 95% Confidence Interval = percentile interval np.percentile(bootstrap_means, [2.5, 97.5]).
+8. For Black-Scholes European Call/Put reference, ALWAYS use the exact normal CDF:
    def norm_cdf(x): return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
    d1 = (math.log(S / K) + (r - q + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
    d2 = d1 - sigma * math.sqrt(T)
