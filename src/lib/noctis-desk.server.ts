@@ -1634,6 +1634,13 @@ async function executeVibeReply(
     const { classifySmartAutoTool } = await import("@/lib/noctis-smart-autorouter.server");
     let routedPrompt = effectiveLatest;
     let smart = classifySmartAutoTool(routedPrompt);
+    if (!smart && rawLastContent.length > effectiveLatest.length + 40) {
+      const fullSmart = classifySmartAutoTool(rawLastContent);
+      if (fullSmart?.tool === "longrag" || fullSmart?.tool === "sbom" || fullSmart?.tool === "sql" || fullSmart?.tool === "github") {
+        routedPrompt = rawLastContent;
+        smart = fullSmart;
+      }
+    }
     let visionBanner = "";
 
     // Gap #3: Vision-to-Engine Multimodal Bridge — extract structured equations/SQL/CIDR/SBOM/labs from uploaded screenshots!
