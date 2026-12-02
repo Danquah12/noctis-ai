@@ -109,19 +109,20 @@ export function executeSystemsReliabilityCommand(rawPrompt: string): SystemsReli
   const isParallelAsked = /\b(?:parallel|redundant|active-active|active-passive|failover\s+pair)\b/i.test(question);
   const isSeriesAsked = /\b(?:serial|series|chained|sequential|end-to-end|composite)\b/i.test(question);
 
-  if (availSet.length >= 2) {
+  const uniqueAvails = Array.from(new Set(availSet));
+
+  if (uniqueAvails.length === 1 && (explicitCount || isParallelAsked || isSeriesAsked)) {
+    const k = explicitCount ?? Math.max(2, availSet.length);
+    const a = uniqueAvails[0]! / 100;
+    seriesComposite = { ...computeDowntimeBudget(Math.pow(a, k) * 100), count: k };
+    parallelComposite = { ...computeDowntimeBudget((1 - Math.pow(1 - a, k)) * 100), count: k };
+  } else if (availSet.length >= 2) {
     const prod = availSet.reduce((acc, pct) => acc * (pct / 100), 1);
     const par = 1 - availSet.reduce((acc, pct) => acc * (1 - pct / 100), 1);
     seriesComposite = { ...computeDowntimeBudget(prod * 100), count: availSet.length };
     parallelComposite = { ...computeDowntimeBudget(par * 100), count: availSet.length };
-  } else if (availSet.length === 1 && (explicitCount || isParallelAsked || isSeriesAsked)) {
-    const k = explicitCount ?? 2;
-    const a = availSet[0]! / 100;
-    seriesComposite = { ...computeDowntimeBudget(Math.pow(a, k) * 100), count: k };
-    parallelComposite = { ...computeDowntimeBudget((1 - Math.pow(1 - a, k)) * 100), count: k };
   }
 
-  const uniqueAvails = Array.from(new Set(availSet));
   const downtimeBudgets = uniqueAvails.map(computeDowntimeBudget);
 
   // 2. Parse RPS / QPS, Latency (ms or s), Payload (KB/MB), AZ count, RPO/RTO
