@@ -10258,7 +10258,8 @@ export function NoctisDesk() {
                             <img key={shot} src={src} alt="" className="mb-3 max-h-80 rounded-2xl border border-white/10" />
                           ))}
                           <div className="space-y-3">
-                            {/(?:autonomous\s+(?:react\s+loop|closed-loop|engineering|code\s+repair)|ratelimiter\.ts|zerodayradar)/i.test(cleanTurnContent) ? (
+                            {/(?:ratelimiter\.ts|zerodayradar)/i.test(cleanTurnContent) &&
+                            !/NOCTIS-REACT-AGENT-001|NOCTIS-SWEBENCH-001/i.test(cleanTurnContent) ? (
                               <NoctisAgentStepper />
                             ) : null}
                             {(parsedRoute.stamp?.routeId === "secops_suite" ||

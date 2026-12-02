@@ -121,13 +121,22 @@ function parseReactStepJson(raw: string): { thought: string; action: ReactToolNa
 }
 
 async function runSpecialistTool(rawInput: string): Promise<{ ok: boolean; output: string }> {
-  const m = rawInput.match(/^(finance|pharm|physics|net|quorum|finops|regex|sql|crypto|systems|stats|math)\s*[:\-]\s*([\s\S]+)$/i);
-  const domain = m?.[1]?.toLowerCase() || "";
+  const m = rawInput.match(/^(finance|quant(?:_finance)?|bsm|pharm|physics|net|quorum|finops|regex|sql|crypto|systems|stats|math)\s*[:\-]\s*([\s\S]+)$/i);
+  const rawDom = m?.[1]?.toLowerCase() || "";
+  const domain = rawDom === "quant" || rawDom === "quant_finance" || rawDom === "bsm" ? "finance" : rawDom;
   const q = (m?.[2] || rawInput).trim();
 
   if (domain === "finance") {
-    const r = executeQuantFinanceCommand(q);
-    return r ? { ok: true, output: formatQuantFinanceReport(r) } : { ok: false, output: "Quant finance parser needed explicit S, K, T, r, sigma or DCF cash flows." };
+    let finInput = q;
+    if (!/\b(?:black[- ]?scholes|european\s+(?:call|put)|dcf|discounted\s+cash\s+flow)\b/i.test(finInput)) {
+      if (/\b(?:S\s*=|K\s*=|spot|strike|sigma|σ|vol)\b/i.test(finInput)) {
+        finInput = `Black-Scholes European call and put option: ${finInput}`;
+      } else if (/\b(?:cash\s+flows?|wacc|fcf)\b/i.test(finInput)) {
+        finInput = `DCF valuation: ${finInput}`;
+      }
+    }
+    const r = executeQuantFinanceCommand(finInput);
+    return r ? { ok: true, output: formatQuantFinanceReport(r) } : { ok: false, output: "Quant finance parser needed explicit S, K, T (years), r%, sigma% or DCF cash flows." };
   }
   if (domain === "pharm") {
     const r = executePharmCalcCommand(q);
