@@ -80,8 +80,8 @@ function formatSecondsHuman(sec: number): string {
 
 export function auditPasswordEntropy(q: string): EntropyAudit | undefined {
   const lenM =
-    q.match(/(\d{1,3})[- ]?(?:char(?:acter)?s?|digits?|symbols?)\s+(?:password|passphrase|token|pin|secret|key)/i) ||
-    q.match(/(?:password|passphrase|token|secret)\s+(?:of|with)\s+(?:length\s+)?(\d{1,3})\s*(?:char(?:acter)?s?|digits?)?/i);
+    q.match(/(\d{1,3})[- ]?(?:char(?:acter)?s?|digits?|symbols?)\s+(?:(?:alphanumeric|numeric|lowercase|uppercase|hex(?:adecimal)?|ascii|printable|base64|random)\s+){0,2}(?:passwords?|passphrases?|tokens?|pins?|secrets?|keys?)/i) ||
+    q.match(/(?:passwords?|passphrases?|tokens?|secrets?)\s+(?:of|with)\s+(?:length\s+)?(\d{1,3})\s*(?:char(?:acter)?s?|digits?)?/i);
   if (!lenM?.[1]) return undefined;
   const length = parseInt(lenM[1], 10);
   if (!Number.isFinite(length) || length < 1 || length > 256) return undefined;
