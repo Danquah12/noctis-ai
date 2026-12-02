@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,8 +54,24 @@ def main() -> None:
     )
     peft_model = PeftModel.from_pretrained(base, str(adapter_dir), device_map="cpu")
     merged = peft_model.merge_and_unload()
+    # Untie lm_head.weight so Ollama/GGUF converters always see an explicit output projection tensor
+    if getattr(merged.config, "tie_word_embeddings", False) and hasattr(merged, "lm_head") and hasattr(merged.model, "embed_tokens"):
+        merged.config.tie_word_embeddings = False
+        merged.lm_head.weight = torch.nn.Parameter(merged.model.embed_tokens.weight.detach().clone())
     merged.save_pretrained(str(merged_dir), safe_serialization=True)
     tokenizer.save_pretrained(str(merged_dir))
+    # Ensure vocab.json and merges.txt are copied from base HF cache for Ollama/llama.cpp Qwen2 GGUF conversion
+    try:
+        from huggingface_hub import hf_hub_download
+        for fname in ("vocab.json", "merges.txt", "tokenizer_config.json", "tokenizer.json"):
+            try:
+                src = Path(hf_hub_download(base_model_id, filename=fname))
+                if src.exists():
+                    shutil.copy2(src, merged_dir / fname)
+            except Exception:
+                pass
+    except Exception:
+        pass
 
     model_file = merged_dir / "model.safetensors"
     merged_sha = sha256_file(model_file) if model_file.exists() else "missing"

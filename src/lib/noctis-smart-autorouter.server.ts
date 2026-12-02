@@ -14,6 +14,7 @@
 import { detectEvidenceGuardSignals } from "./noctis-evidence-guard.server.ts";
 import { extractTargetHostname } from "./noctis-quantum-pqc.server.ts";
 import { detectChainableEngines, type ChainableEngineId } from "./noctis-multi-engine-chain.server.ts";
+import { isUnseenQuantitativeProblem } from "./noctis-universal-verifier.server.ts";
 
 export type SmartAutoToolId =
   | "multichain"
@@ -35,6 +36,7 @@ export type SmartAutoToolId =
   | "regex"
   | "dns"
   | "code"
+  | "autoverify"
   | "deepsearch";
 
 export interface SmartAutoRouteDecision {
@@ -389,6 +391,17 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       label: "Firecracker Python Sandbox",
       reason: "Detected executable Python simulation / chart generation request",
       confidence: 93,
+    };
+  }
+
+  // 5B. Universal Self-Verifying Python/SymPy Synthesizer (NOCTIS-AUTO-SYNTH-001)
+  // Catches unseen AIME / MATH-500 / Olympiad / combinatorics / number-theory / probability / physics problems
+  if (isUnseenQuantitativeProblem(q)) {
+    return {
+      tool: "autoverify",
+      label: "Universal Self-Verifying Synthesizer",
+      reason: "Detected unseen competition/quantitative problem — synthesizing & executing self-verifying Python solver",
+      confidence: 92,
     };
   }
 

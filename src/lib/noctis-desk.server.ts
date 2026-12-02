@@ -1622,24 +1622,40 @@ async function executeVibeReply(
     };
   }
 
-  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip|finops|vram|gpu|tco|llmcost|quorum|raft|paxos|bft|shard|regex|redos|regexp|dns|spf|dmarc|mx|emailsec|domainsec)\b/i.test(
+  const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip|finops|vram|gpu|tco|llmcost|quorum|raft|paxos|bft|shard|regex|redos|regexp|dns|spf|dmarc|mx|emailsec|domainsec|autoverify|solve-verified|olympiad|aime)\b/i.test(
     effectiveLatest.trim(),
   );
 
-  // Zero-Command Smart Auto-Router (18 Specialist Engines + Multi-Engine Chaining):
+  // Zero-Command Smart Auto-Router (22 Specialist Engines + Multi-Engine Chaining + Vision-to-Engine + Universal Self-Verifier):
   // Runs BEFORE generic science/space_universe routers so deterministic Carnot, Tsiolkovsky Δv,
-  // RLC circuits, Reynolds, Pharmacology, CIDR, SQL, SBOM, and Multi-Engine Chained queries
+  // RLC circuits, Reynolds, Pharmacology, CIDR, SQL, SBOM, Unseen AIME/Olympiad, Vision OCR, and Multi-Engine Chained queries
   // always hit their exact verified solvers (strict safety vetoes run inside classifySmartAutoTool).
   if (!intent.override && !isExplicitFrontierSlash) {
     const { classifySmartAutoTool } = await import("@/lib/noctis-smart-autorouter.server");
-    const smart = classifySmartAutoTool(effectiveLatest);
+    let routedPrompt = effectiveLatest;
+    let smart = classifySmartAutoTool(routedPrompt);
+    let visionBanner = "";
+
+    // Gap #3: Vision-to-Engine Multimodal Bridge — extract structured equations/SQL/CIDR/SBOM/labs from uploaded screenshots!
+    const latestTurnImages = effectiveKept[effectiveKept.length - 1]?.images || [];
+    if (!smart && latestTurnImages.length > 0) {
+      const { extractStructuredTaskFromImages } = await import("@/lib/noctis-vision-bridge.server");
+      const visionRes = await extractStructuredTaskFromImages(effectiveLatest, latestTurnImages, keyOverride);
+      if (visionRes?.matchedRoute) {
+        routedPrompt = visionRes.extractedPrompt;
+        smart = visionRes.matchedRoute;
+        visionBanner = `> **✦ Vision-to-Engine Bridge (\`NOCTIS-VISION-BRIDGE-001\`):** Extracted \`${visionRes.detectedContentType}\` inputs from attached image (${visionRes.latencyMs} ms) → routed directly to deterministic verification.\n\n`;
+      }
+    }
+
     if (smart) {
-      const smartBanner = `> **✦ Smart Auto-Router (\`NOCTIS-SMART-ROUTER-001\`):** Automatically selected **${smart.label}** *(${smart.reason})* — no \`/\` command needed.\n\n`;
+      const smartBanner = `${visionBanner}> **✦ Smart Auto-Router (\`NOCTIS-SMART-ROUTER-001\`):** Automatically selected **${smart.label}** *(${smart.reason})* — no \`/\` command needed.\n\n`;
       const threadSlug = effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined;
+      const smartInput = routedPrompt;
 
       if (smart.tool === "multichain") {
         const { executeMultiEngineChain, formatMultiEngineChainReport } = await import("@/lib/noctis-multi-engine-chain.server");
-        const chainRes = await executeMultiEngineChain(effectiveLatest, smart.chainedEngines);
+        const chainRes = await executeMultiEngineChain(smartInput, smart.chainedEngines);
         if (chainRes) {
           return {
             text: finishText(
@@ -1654,49 +1670,49 @@ async function executeVibeReply(
       }
       if (smart.tool === "pqc") {
         const { executeQuantumPqcCommand } = await import("@/lib/noctis-quantum-pqc.server");
-        const out = await executeQuantumPqcCommand(effectiveLatest);
+        const out = await executeQuantumPqcCommand(smartInput);
         return {
           text: finishText(withThink(`${smartBanner}${out}`, `Smart Auto-Router selected ${smart.label}: ${smart.reason}.`), "enterprise"),
         };
       }
       if (smart.tool === "verify") {
         const { executeFormalVerificationCommand, formatFormalVerificationReport } = await import("@/lib/noctis-formal-verifier.server");
-        const fv = await executeFormalVerificationCommand(effectiveLatest, threadSlug);
+        const fv = await executeFormalVerificationCommand(smartInput, threadSlug);
         return {
           text: finishText(withThink(`${smartBanner}${formatFormalVerificationReport(fv)}`, `Smart Auto-Router selected ${smart.label} (verdict=${fv.verdict}).`), "enterprise"),
         };
       }
       if (smart.tool === "optimize") {
         const { executeOptimizerCommand, formatOptimizerReport } = await import("@/lib/noctis-optimizer.server");
-        const opt = await executeOptimizerCommand(effectiveLatest, threadSlug);
+        const opt = await executeOptimizerCommand(smartInput, threadSlug);
         return {
           text: finishText(withThink(`${smartBanner}${formatOptimizerReport(opt)}`, `Smart Auto-Router selected ${smart.label}: ${smart.reason}.`), "enterprise"),
         };
       }
       if (smart.tool === "math") {
         const { executeSymbolicMathCommand, formatSymbolicMathReport } = await import("@/lib/noctis-symbolic-math.server");
-        const m = await executeSymbolicMathCommand(effectiveLatest, threadSlug);
+        const m = await executeSymbolicMathCommand(smartInput, threadSlug);
         return {
           text: finishText(withThink(`${smartBanner}${formatSymbolicMathReport(m)}`, `Smart Auto-Router selected ${smart.label} (state=${m.verificationState}, latency=${m.durationMs}ms).`), "science"),
         };
       }
       if (smart.tool === "stats") {
         const { executeStatsCausalCommand, formatStatsCausalReport } = await import("@/lib/noctis-statistics-causal.server");
-        const st = await executeStatsCausalCommand(effectiveLatest);
+        const st = await executeStatsCausalCommand(smartInput);
         return {
           text: finishText(withThink(`${smartBanner}${formatStatsCausalReport(st)}`, `Smart Auto-Router selected ${smart.label} (mode=${st.mode}, state=${st.verificationState}, latency=${st.durationMs}ms).`), "science"),
         };
       }
       if (smart.tool === "systems") {
         const { executeSystemsReliabilityCommand, formatSystemsReliabilityReport } = await import("@/lib/noctis-systems-reliability.server");
-        const sys = executeSystemsReliabilityCommand(effectiveLatest);
+        const sys = executeSystemsReliabilityCommand(smartInput);
         return {
           text: finishText(withThink(`${smartBanner}${formatSystemsReliabilityReport(sys)}`, `Smart Auto-Router selected ${smart.label} (state=${sys.verificationState}, latency=${sys.durationMs}ms).`), "enterprise"),
         };
       }
       if (smart.tool === "finance") {
         const { executeQuantFinanceCommand, formatQuantFinanceReport } = await import("@/lib/noctis-quant-finance.server");
-        const fin = executeQuantFinanceCommand(effectiveLatest);
+        const fin = executeQuantFinanceCommand(smartInput);
         if (fin) {
           return {
             text: finishText(withThink(`${smartBanner}${formatQuantFinanceReport(fin)}`, `Smart Auto-Router selected ${smart.label} (mode=${fin.mode}, state=${fin.verificationState}, latency=${fin.durationMs}ms).`), "enterprise"),
@@ -1705,14 +1721,14 @@ async function executeVibeReply(
       }
       if (smart.tool === "crypto") {
         const { executeCryptoAuditCommand, formatCryptoAuditReport } = await import("@/lib/noctis-crypto-audit.server");
-        const cr = executeCryptoAuditCommand(effectiveLatest);
+        const cr = executeCryptoAuditCommand(smartInput);
         return {
           text: finishText(withThink(`${smartBanner}${formatCryptoAuditReport(cr)}`, `Smart Auto-Router selected ${smart.label} (verdict=${cr.verdict}, latency=${cr.durationMs}ms).`), "cve_cyber"),
         };
       }
       if (smart.tool === "net") {
         const { executeNetCidrCommand, formatNetCidrReport } = await import("@/lib/noctis-net-cidr.server");
-        const net = executeNetCidrCommand(effectiveLatest);
+        const net = executeNetCidrCommand(smartInput);
         if (net) {
           return {
             text: finishText(withThink(`${smartBanner}${formatNetCidrReport(net)}`, `Smart Auto-Router selected ${smart.label} (blocks=${net.blocks.length}, latency=${net.durationMs}ms).`), "enterprise"),
@@ -1721,7 +1737,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "sbom") {
         const { executeSbomCveCommand, formatSbomCveReport } = await import("@/lib/noctis-sbom-cve.server");
-        const sbom = await executeSbomCveCommand(effectiveLatest);
+        const sbom = await executeSbomCveCommand(smartInput);
         if (sbom) {
           return {
             text: finishText(withThink(`${smartBanner}${formatSbomCveReport(sbom)}`, `Smart Auto-Router selected ${smart.label} (scanned=${sbom.parsedDependencies.length}, vulnerable=${sbom.findings.length}, state=${sbom.verificationState}).`), "cve_cyber"),
@@ -1730,7 +1746,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "sql") {
         const { executeSqlOptimizerCommand, formatSqlOptimizerReport } = await import("@/lib/noctis-sql-optimizer.server");
-        const sqlRes = executeSqlOptimizerCommand(effectiveLatest);
+        const sqlRes = executeSqlOptimizerCommand(smartInput);
         if (sqlRes) {
           return {
             text: finishText(withThink(`${smartBanner}${formatSqlOptimizerReport(sqlRes)}`, `Smart Auto-Router selected ${smart.label} (findings=${sqlRes.findings.length}, latency=${sqlRes.durationMs}ms).`), "enterprise"),
@@ -1739,7 +1755,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "physics") {
         const { executePhysicsEngCommand, formatPhysicsEngReport } = await import("@/lib/noctis-physics-eng.server");
-        const phys = executePhysicsEngCommand(effectiveLatest);
+        const phys = executePhysicsEngCommand(smartInput);
         if (phys) {
           return {
             text: finishText(withThink(`${smartBanner}${formatPhysicsEngReport(phys)}`, `Smart Auto-Router selected ${smart.label} (mode=${phys.mode}, state=${phys.verificationState}, latency=${phys.durationMs}ms).`), "science"),
@@ -1748,7 +1764,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "pharm") {
         const { executePharmCalcCommand, formatPharmCalcReport } = await import("@/lib/noctis-pharm-calc.server");
-        const ph = executePharmCalcCommand(effectiveLatest);
+        const ph = executePharmCalcCommand(smartInput);
         if (ph) {
           return {
             text: finishText(withThink(`${smartBanner}${formatPharmCalcReport(ph)}`, `Smart Auto-Router selected ${smart.label} (mode=${ph.mode}, state=${ph.verificationState}, latency=${ph.durationMs}ms).`), "clinical"),
@@ -1757,7 +1773,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "finops") {
         const { executeFinOpsGpuCommand, formatFinOpsGpuReport } = await import("@/lib/noctis-finops-gpu.server");
-        const fg = executeFinOpsGpuCommand(effectiveLatest);
+        const fg = executeFinOpsGpuCommand(smartInput);
         if (fg) {
           return {
             text: finishText(withThink(`${smartBanner}${formatFinOpsGpuReport(fg)}`, `Smart Auto-Router selected ${smart.label} (state=${fg.verificationState}, latency=${fg.durationMs}ms).`), "enterprise"),
@@ -1766,7 +1782,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "quorum") {
         const { executeDistributedQuorumCommand, formatDistributedQuorumReport } = await import("@/lib/noctis-distributed-quorum.server");
-        const dq = executeDistributedQuorumCommand(effectiveLatest);
+        const dq = executeDistributedQuorumCommand(smartInput);
         if (dq) {
           return {
             text: finishText(withThink(`${smartBanner}${formatDistributedQuorumReport(dq)}`, `Smart Auto-Router selected ${smart.label} (state=${dq.verificationState}, latency=${dq.durationMs}ms).`), "enterprise"),
@@ -1775,7 +1791,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "regex") {
         const { executeRegexRedosCommand, formatRegexRedosReport } = await import("@/lib/noctis-regex-redos.server");
-        const rx = executeRegexRedosCommand(effectiveLatest);
+        const rx = executeRegexRedosCommand(smartInput);
         if (rx) {
           return {
             text: finishText(withThink(`${smartBanner}${formatRegexRedosReport(rx)}`, `Smart Auto-Router selected ${smart.label} (verdict=${rx.verdict}, latency=${rx.durationMs}ms).`), "cve_cyber"),
@@ -1784,7 +1800,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "dns") {
         const { executeDnsEmailSecCommand, formatDnsEmailSecReport } = await import("@/lib/noctis-dns-email-sec.server");
-        const dn = await executeDnsEmailSecCommand(effectiveLatest);
+        const dn = await executeDnsEmailSecCommand(smartInput);
         if (dn) {
           return {
             text: finishText(withThink(`${smartBanner}${formatDnsEmailSecReport(dn)}`, `Smart Auto-Router selected ${smart.label} (domain=${dn.domain}, grade=${dn.grade}, state=${dn.verificationState}).`), "cve_cyber"),
@@ -1793,10 +1809,19 @@ async function executeVibeReply(
       }
       if (smart.tool === "code") {
         const { runAutonomousCodeInterpreterLoop, formatCodeInterpreterReport } = await import("@/lib/noctis-code-interpreter.server");
-        const ci = await runAutonomousCodeInterpreterLoop(rawLastContent || effectiveLatest, { threadKey: threadSlug, maxAttempts: 3 });
+        const ci = await runAutonomousCodeInterpreterLoop(rawLastContent || smartInput, { threadKey: threadSlug, maxAttempts: 3 });
         return {
           text: finishText(withThink(`${smartBanner}${formatCodeInterpreterReport(ci)}`, `Smart Auto-Router selected ${smart.label} (${ci.runtimeTier}, exit=${ci.finalExitCode}).`), "enterprise"),
         };
+      }
+      if (smart.tool === "autoverify") {
+        const { executeUniversalVerifyCommand, formatUniversalVerifyReport } = await import("@/lib/noctis-universal-verifier.server");
+        const uv = await executeUniversalVerifyCommand(smartInput, threadSlug);
+        if (uv && uv.verificationState === "VERIFIED_UNIVERSAL_CODE_SYNTHESIS") {
+          return {
+            text: finishText(withThink(`${smartBanner}${formatUniversalVerifyReport(uv)}`, `Smart Auto-Router selected ${smart.label} (${uv.runtimeTier}, state=${uv.verificationState}, latency=${uv.durationMs}ms).`), "science"),
+          };
+        }
       }
       if (smart.tool === "deepsearch") {
         const { executeMultiHopDeepSearch, formatDeepSearchDossier } = await import("@/lib/noctis-deepsearch.server");

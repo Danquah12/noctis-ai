@@ -48,14 +48,17 @@ export function getSovereignLlmConfig(): {
   commercialFallbackConfigured: boolean;
   commercialModel: string;
 } {
-  const sovereignUrl = (process.env.NOCTIS_SOVEREIGN_LLM_URL || "").trim().replace(/\/+$/, "");
+  const ollamaUrl = (process.env.NOCTIS_OLLAMA_URL || "").trim().replace(/\/+$/, "");
+  const sovereignUrl = (process.env.NOCTIS_SOVEREIGN_LLM_URL || ollamaUrl || "").trim().replace(/\/+$/, "");
   const groqKey = (process.env.GROQ_API_KEY || "").trim();
   const effectiveUrl = sovereignUrl || (groqKey ? "https://api.groq.com/openai/v1" : "");
   const sovereignModel =
-    (process.env.NOCTIS_SOVEREIGN_MODEL || "").trim() ||
+    (process.env.NOCTIS_SOVEREIGN_MODEL || process.env.NOCTIS_OLLAMA_MODEL || "").trim() ||
     (effectiveUrl.includes("api.groq.com")
       ? "llama-3.3-70b-versatile"
-      : "noctis-qwen2.5-0.5b-lora-sft-dpo");
+      : effectiveUrl.includes("11434")
+        ? "noctis-3b-q4km"
+        : "noctis-qwen2.5-3b-merged-latest");
   const commercialKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
   const commercialModel = (process.env.NOCTIS_COMMERCIAL_MODEL || "").trim() || "gpt-4o-mini";
   const hasUrl = Boolean(effectiveUrl && /^https?:\/\//i.test(effectiveUrl));
