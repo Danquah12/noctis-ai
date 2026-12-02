@@ -103,21 +103,45 @@ function parseReactStepJson(raw: string): { thought: string; action: ReactToolNa
     .trim();
   const s = cleaned.indexOf("{");
   const e = cleaned.lastIndexOf("}");
-  if (s < 0 || e <= s) return null;
-  try {
-    const obj = JSON.parse(cleaned.slice(s, e + 1));
-    const action = String(obj?.action || "").toLowerCase() as ReactToolName;
-    const valid = new Set<ReactToolName>(["run_python", "run_specialist", "audit_github", "audit_dns", "audit_sbom", "finish"]);
-    if (!valid.has(action)) return null;
-    return {
-      thought: String(obj?.thought || "").trim().slice(0, 320),
-      action,
-      input: String(obj?.input || "").trim(),
-      finalAnswer: String(obj?.finalAnswer || "").trim(),
-    };
-  } catch {
-    return null;
+  const valid = new Set<ReactToolName>(["run_python", "run_specialist", "audit_github", "audit_dns", "audit_sbom", "finish"]);
+
+  if (s >= 0 && e > s) {
+    try {
+      const obj = JSON.parse(cleaned.slice(s, e + 1));
+      const action = String(obj?.action || "").toLowerCase() as ReactToolName;
+      if (valid.has(action)) {
+        return {
+          thought: String(obj?.thought || "").trim().slice(0, 320),
+          action,
+          input: String(obj?.input || "").trim(),
+          finalAnswer: String(obj?.finalAnswer || "").trim(),
+        };
+      }
+    } catch {
+      // Fall through to resilient extractor for unescaped inner quotes or max-token truncation
+    }
   }
+
+  // Resilient fallback if JSON contained an unescaped inner quote (e.g. CAA record `"mailto:..."`) or truncated at closing brace
+  const actM = cleaned.match(/"action"\s*:\s*"(run_python|run_specialist|audit_github|audit_dns|audit_sbom|finish)"/i);
+  if (!actM?.[1]) return null;
+  const action = actM[1].toLowerCase() as ReactToolName;
+  const thoughtM = cleaned.match(/"thought"\s*:\s*"([^"]{0,400})"/);
+  const inputM = cleaned.match(/"input"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  let finalAnswer = "";
+  const faIdx = cleaned.search(/"finalAnswer"\s*:\s*"/);
+  if (faIdx >= 0) {
+    const startVal = cleaned.indexOf('"', cleaned.indexOf(":", faIdx)) + 1;
+    let body = cleaned.slice(startVal).replace(/"\s*\}\s*$/, "").replace(/"\s*$/, "");
+    body = body.replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+    finalAnswer = body.trim();
+  }
+  return {
+    thought: (thoughtM?.[1] || "").trim().slice(0, 320),
+    action,
+    input: (inputM?.[1] || "").replace(/\\n/g, "\n").replace(/\\"/g, '"').trim(),
+    finalAnswer,
+  };
 }
 
 async function runSpecialistTool(rawInput: string): Promise<{ ok: boolean; output: string }> {
@@ -228,7 +252,7 @@ export async function executeAutonomousReactAgent(
     const tStep = performance.now();
     const llm = await callNoctisActiveLlm(REACT_SYSTEM_PROMPT, userPrompt, {
       temperature: 0.1,
-      maxTokens: 900,
+      maxTokens: 1500,
       timeoutMs: 12_000,
     });
 
