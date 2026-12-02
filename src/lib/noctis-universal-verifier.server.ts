@@ -57,7 +57,7 @@ export function isUnseenQuantitativeProblem(prompt: string): boolean {
     );
 
   const hasQuantitativePhysicsChemSignal =
-    /\b(?:escape\s+velocity|kepler|orbital\s+period|half[- ]?life|radioactive\s+decay|ideal\s+gas|pv\s*=\s*nrt|molarity|ph\s+of\s+a|gibbs\s+free\s+energy|arrhenius|boltzmann|de\s+broglie|compton|photoelectric|snell'?s?\s+law|doppler\s+shift|projectile\s+(?:range|max\s+height)|pendulum\s+period|spring\s+constant|hooke'?s?\s+law|lorentz\s+factor|time\s+dilation)\b/i.test(
+    /\b(?:escape\s+velocity|kepler|orbital\s+period|half[- ]?life|radioactive\s+decay|ideal\s+(?:monatomic\s+)?gas|isothermal(?:ly)?|entropy\s+change|pv\s*=\s*nrt|molarity|ph\s+of\s+a|gibbs\s+free\s+energy|arrhenius|boltzmann|de\s+broglie|compton|photoelectric|snell'?s?\s+law|doppler\s+shift|projectile\s+(?:range|max\s+height)|pendulum\s+period|spring\s+constant|hooke'?s?\s+law|lorentz\s+factor|time\s+dilation|birthday\s+bound|collision\s+probability|verify\s+programmatically)\b/i.test(
       q,
     );
 

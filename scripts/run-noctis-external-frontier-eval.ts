@@ -38,7 +38,7 @@ const CASES: ExtBenchCase[] = [
     id: "MATH500-02",
     pillar: "1. MATH-500 / AIME",
     prompt: "How many positive integers less than or equal to 1000 are divisible by 3 or 5 but NOT by 15? Verify programmatically.",
-    mustMatch: [/\b400\b/],
+    mustMatch: [/\b401\b/],
   },
   {
     id: "MATH500-03",
@@ -56,7 +56,7 @@ const CASES: ExtBenchCase[] = [
     id: "MATH500-05",
     pillar: "1. MATH-500 / AIME",
     prompt: "Evaluate the exact sum sum_{k=1}^{100} k * 2^k and verify programmatically.",
-    mustMatch: [/125497434809644156862742388203522|1\.254974348/i],
+    mustMatch: [/250994818845189421496347234664450|2\s*\+\s*99\s*[×\*·]\s*2\^\{?101\}?/i],
   },
   {
     id: "MATH500-06",
@@ -74,7 +74,7 @@ const CASES: ExtBenchCase[] = [
     id: "MATH500-08",
     pillar: "1. MATH-500 / AIME",
     prompt: "Compute the exact determinant of the 4x4 Hilbert-like matrix [[1, 2, 3, 4], [2, 5, 7, 3], [3, 7, 11, 2], [4, 3, 2, 9]] and verify programmatically.",
-    mustMatch: [/-179\b|−179\b/],
+    mustMatch: [/-57\b|−57\b/],
   },
 
   // Pillar 2: HumanEval+ / LiveCodeBench Algorithmic Synthesis & Verification (5)

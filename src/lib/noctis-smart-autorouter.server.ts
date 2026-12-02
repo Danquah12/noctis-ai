@@ -110,7 +110,19 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   const isBb84Request = /\b(?:bb84|qkd\s+(?:simulat\w*|eavesdropper|channel)|qber\s+abort|shor[- ]preskill)\b/i.test(q);
   if (INTERACTIVE_HTML_VETO_RE.test(q) && !isBb84Request) return null;
 
-  // 0. Multi-Engine Chaining Orchestrator (NOCTIS-MULTI-CHAIN-001):
+  // 0A. Autonomous Multi-Step ReAct Agentic Loop (NOCTIS-REACT-AGENT-001):
+  // Runs BEFORE single-engine routes when user explicitly asks for multi-step
+  // autonomous investigation, cross-checking with Python/Monte Carlo, or code+assert verification.
+  if (!isBb84Request && isPlainEnglishMultiStepAgentTask(q)) {
+    return {
+      tool: "react_agent",
+      label: "Autonomous Multi-Step ReAct Agent",
+      reason: "Detected multi-step engineering / code-and-verify workflow — running Think → Act → Observe loop",
+      confidence: 96,
+    };
+  }
+
+  // 0B. Multi-Engine Chaining Orchestrator (NOCTIS-MULTI-CHAIN-001):
   // Fires automatically when a single prompt combines 2-3 independent quantitative/audit domains
   if (!isBb84Request) {
     const chainCandidates = detectChainableEngines(q);
@@ -421,16 +433,6 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       label: "Firecracker Python Sandbox",
       reason: "Detected executable Python simulation / chart generation request",
       confidence: 93,
-    };
-  }
-
-  // 5A. Autonomous Multi-Step ReAct Agentic Loop (NOCTIS-REACT-AGENT-001)
-  if (isPlainEnglishMultiStepAgentTask(q)) {
-    return {
-      tool: "react_agent",
-      label: "Autonomous Multi-Step ReAct Agent",
-      reason: "Detected multi-step engineering / code-and-verify workflow — running Think → Act → Observe loop",
-      confidence: 94,
     };
   }
 
