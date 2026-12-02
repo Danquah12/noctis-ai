@@ -1839,6 +1839,18 @@ async function executeVibeReply(
           text: finishText(withThink(`${smartBanner}${formatCodeInterpreterReport(ci)}`, `Smart Auto-Router selected ${smart.label} (${ci.runtimeTier}, exit=${ci.finalExitCode}).`), "enterprise"),
         };
       }
+      if (smart.tool === "react_agent") {
+        const { executeAutonomousReactAgent, formatAutonomousReactReport } = await import("@/lib/noctis-autonomous-react-agent.server");
+        const ra = await executeAutonomousReactAgent(rawLastContent || smartInput, { threadSlug });
+        if (ra.toolsSucceeded > 0) {
+          return {
+            text: finishText(
+              withThink(`${smartBanner}${formatAutonomousReactReport(ra)}`, `Smart Auto-Router ran ${ra.steps.length}-step Autonomous ReAct loop (${ra.toolsSucceeded} verified tool calls, ${ra.totalDurationMs}ms).`),
+              "enterprise",
+            ),
+          };
+        }
+      }
       if (smart.tool === "autoverify") {
         const { executeUniversalVerifyCommand, formatUniversalVerifyReport } = await import("@/lib/noctis-universal-verifier.server");
         const uv = await executeUniversalVerifyCommand(smartInput, threadSlug);
@@ -1855,6 +1867,23 @@ async function executeVibeReply(
           text: finishText(withThink(`${smartBanner}${formatDeepSearchDossier(ds)}`, `Smart Auto-Router selected ${smart.label} (${ds.sources.length} live sources).`), "deep_research"),
         };
       }
+    }
+
+    // Strict-JSON Semantic Parameter Extractor Fallback (NOCTIS-SEMANTIC-EXTRACT-001):
+    // Zero-latency on fast-path hits; fires ONLY when word-numbers, indirect prose,
+    // or non-English phrasing missed deterministic regex extraction.
+    const { executeSemanticParameterFallback, formatSemanticFallbackBanner } = await import("@/lib/noctis-semantic-param-extractor.server");
+    const semFallback = await executeSemanticParameterFallback(routedPrompt, smart?.tool);
+    if (semFallback) {
+      return {
+        text: finishText(
+          withThink(
+            `${visionBanner}${formatSemanticFallbackBanner(semFallback)}${semFallback.engineMarkdown}`,
+            `Semantic Extraction Bridge normalized natural-language inputs (${semFallback.extractionLatencyMs}ms) -> verified deterministically via ${semFallback.domainLabel}.`,
+          ),
+          semFallback.routePanel,
+        ),
+      };
     }
   }
 

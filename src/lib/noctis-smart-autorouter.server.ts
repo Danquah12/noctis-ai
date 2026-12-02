@@ -17,6 +17,7 @@ import { detectChainableEngines, type ChainableEngineId } from "./noctis-multi-e
 import { isUnseenQuantitativeProblem } from "./noctis-universal-verifier.server.ts";
 import { extractGitHubRepoRef } from "./noctis-github-pr-agent.server.ts";
 import { hasMultiDocumentPayload } from "./noctis-long-rag.server.ts";
+import { isPlainEnglishMultiStepAgentTask } from "./noctis-autonomous-react-agent.server.ts";
 
 export type SmartAutoToolId =
   | "multichain"
@@ -40,6 +41,7 @@ export type SmartAutoToolId =
   | "github"
   | "longrag"
   | "code"
+  | "react_agent"
   | "autoverify"
   | "deepsearch";
 
@@ -419,6 +421,16 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       label: "Firecracker Python Sandbox",
       reason: "Detected executable Python simulation / chart generation request",
       confidence: 93,
+    };
+  }
+
+  // 5A. Autonomous Multi-Step ReAct Agentic Loop (NOCTIS-REACT-AGENT-001)
+  if (isPlainEnglishMultiStepAgentTask(q)) {
+    return {
+      tool: "react_agent",
+      label: "Autonomous Multi-Step ReAct Agent",
+      reason: "Detected multi-step engineering / code-and-verify workflow — running Think → Act → Observe loop",
+      confidence: 94,
     };
   }
 
