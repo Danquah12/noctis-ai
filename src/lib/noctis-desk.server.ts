@@ -1756,6 +1756,13 @@ async function executeVibeReply(
           };
         }
       }
+      if (smart.tool === "crypto") {
+        const { executeCryptoAuditCommand, formatCryptoAuditReport } = await import("@/lib/noctis-crypto-audit.server");
+        const cr = executeCryptoAuditCommand(effectiveLatest);
+        return {
+          text: finishText(withThink(`${smartBanner}${formatCryptoAuditReport(cr)}`, `Smart Auto-Router selected ${smart.label} (verdict=${cr.verdict}, latency=${cr.durationMs}ms).`), "cyber"),
+        };
+      }
       if (smart.tool === "code") {
         const { runAutonomousCodeInterpreterLoop, formatCodeInterpreterReport } = await import("@/lib/noctis-code-interpreter.server");
         const ci = await runAutonomousCodeInterpreterLoop(rawLastContent || effectiveLatest, { threadKey: threadSlug, maxAttempts: 3 });

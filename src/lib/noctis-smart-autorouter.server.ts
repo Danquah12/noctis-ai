@@ -22,6 +22,7 @@ export type SmartAutoToolId =
   | "stats"
   | "systems"
   | "finance"
+  | "crypto"
   | "code"
   | "deepsearch";
 
@@ -203,6 +204,20 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
       reason: hasBlackScholes
         ? "Detected Black-Scholes European option pricing & Greeks calculation"
         : "Detected Discounted Cash Flow (DCF) / NPV valuation & sensitivity analysis",
+      confidence: 95,
+    };
+  }
+
+  // 4E. Cryptography Implementation, Key-Strength, Password Entropy & Threat-Model Audit
+  const hasCryptoFlawOrAudit =
+    /\b(?:aes[- ]?(?:128|256)?[- ]?(?:ecb|gcm|cbc)|chacha20|nonce\s+reuse|static\s+(?:iv|nonce)|padding\s+oracle|password\s+entropy|crack\s+time|argon2id?|math\.random[\s\S]{0,40}(?:key|nonce|token|iv)|unsalted\s+(?:sha-?256|md5|sha-?1)|audit\s+(?:this|the)\s+(?:crypto|encryption|cipher|hashing)\s+(?:design|scheme|implementation))\b/i.test(
+      q,
+    ) && !isBb84Request && !targetHost;
+  if (hasCryptoFlawOrAudit) {
+    return {
+      tool: "crypto",
+      label: "Cryptography & Threat-Model Auditor",
+      reason: "Detected cryptographic parameter strength, entropy, or implementation-flaw threat audit",
       confidence: 95,
     };
   }
