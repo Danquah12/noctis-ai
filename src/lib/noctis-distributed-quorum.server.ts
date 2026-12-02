@@ -56,9 +56,9 @@ function parseQuorum(q: string): QuorumClusterAnalysis | undefined {
 
   const nM =
     q.match(/\b(?:N\s*=\s*|replication\s+factor\s*(?:=|of|is)?\s*|cluster\s+of\s+|with\s+)?(\d{1,3})[-\s]*(?:(?:validator|consensus|raft|paxos|etcd|pbft|bft|broker|cluster)\s+)?(?:nodes?|validators?|replicas?|servers?|voters?|brokers?|members?)\b/i) ||
-    q.match(/\bN\s*=\s*(\d{1,3})\b/);
-  const rM = q.match(/\bR\s*=\s*(\d{1,3})\b/) || q.match(/read\s+quorum\s*(?:=|of|is)?\s*(\d{1,3})\b/i);
-  const wM = q.match(/\bW\s*=\s*(\d{1,3})\b/) || q.match(/write\s+quorum\s*(?:=|of|is)?\s*(\d{1,3})\b/i);
+    q.match(/\bN\s*=\s*(\d{1,3})\b/i);
+  const rM = q.match(/\bR\s*=\s*(\d{1,3})\b/i) || q.match(/read\s+quorum\s*(?:=|of|is)?\s*(\d{1,3})\b/i);
+  const wM = q.match(/\bW\s*=\s*(\d{1,3})\b/i) || q.match(/write\s+quorum\s*(?:=|of|is)?\s*(\d{1,3})\b/i);
 
   const n = nM?.[1] ? parseInt(nM[1], 10) : null;
   if (!n || n < 1 || n > 1000) return undefined;

@@ -86,7 +86,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     );
   const isExplicitPharmFormula =
     !hasAcuteTriageRedFlag &&
-    /\b(?:cockcroft[- ]?gault|creatinine\s+clearance|\bcrcl\b|winter'?s?\s+formula|anion\s+gap|parkland\s+(?:formula|burn)|corrected\s+(?:sodium|calcium)|katz\s+formula|mcg\/kg\/min|μg\/kg\/min|ug\/kg\/min|mcg\/kg\/hr|mg\/kg\/hr)\b/i.test(
+    /(?:\b(?:cockcroft[- ]?gault|creatinine\s+clearance|crcl|winter'?s?\s+formula|anion\s+gap|parkland\s+(?:formula|burn)|corrected\s+(?:sodium|calcium)|katz\s+formula)\b|(?:\b|\d)\s*(?:mcg|μg|ug|mg)\/kg\/(?:min|hr))/i.test(
       q,
     );
   if (CLINICAL_VETO_RE.test(q) && !isPureBayesianProbability && !isExplicitPharmFormula) return null;
@@ -244,7 +244,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // 4D. Quantitative Finance: Black-Scholes Option Pricing + Greeks & DCF / NPV / WACC Valuation
   const hasBlackScholes =
     /\b(?:black[- ]?scholes|option\s+greeks|european\s+(?:call|put)|call\s+and\s+put\s+price)\b/i.test(q) &&
-    /\b(?:strike|volatility|sigma|risk[- ]?free)\b/i.test(q);
+    /(?:\b(?:strike|volatility|vol|sigma|risk[- ]?free|K\s*=|r\s*=)\b|σ\s*=)/i.test(q);
   const hasDcfValuation =
     /\b(?:dcf|discounted\s+cash\s+flow|enterprise\s+value|net\s+present\s+value|\bnpv\b)\b/i.test(q) &&
     /\b(?:cash\s+flows?|fcfs?|wacc|discount\s+rate)\b/i.test(q);
@@ -347,7 +347,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
 
   // 4L. Distributed Consensus, Raft/Paxos Quorum, BFT & Sharding Engine (Engine #20)
   if (
-    /\b(?:quorum|raft|paxos|pbft|bft|byzantine|dynamo|cassandra|split[- ]?brain|consistent\s+hash|reshard)\b/i.test(q) &&
+    /\b(?:quorum|raft|paxos|pbft|bft|byzantine|dynamo|cassandra|split[- ]?brain|consistent\s+hash\w*|reshard\w*)\b/i.test(q) &&
     /\b(?:\d+[-\s]*(?:(?:validator|consensus|raft|paxos|etcd|pbft|bft|broker|cluster)\s+)?(?:nodes?|validators?|replicas?|servers?|shards?|partitions?)|R\s*=\s*\d+|W\s*=\s*\d+|N\s*=\s*\d+)\b/i.test(q)
   ) {
     return {
@@ -361,7 +361,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // 4M. Regex Static Analyzer, Tester & ReDoS Catastrophic-Backtracking Auditor (Engine #21)
   if (
     /\b(?:redos|regex|regexp|regular\s+expression|catastrophic\s+backtracking)\b/i.test(q) &&
-    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{2,140}[+*?][`'"]|\^[^\s]{2,120}\$)/.test(q)
+    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{1,140}[+*?][^`'"\n]{0,20}[`'"]|\^[^\s]{2,120}\$)/.test(q)
   ) {
     return {
       tool: "regex",

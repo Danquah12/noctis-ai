@@ -103,7 +103,7 @@ export function detectChainableEngines(rawPrompt: string): CandidateMatch[] {
   // 4. Quantitative Finance (Black-Scholes or DCF)
   if (
     (/\b(?:black[- ]?scholes|option\s+greeks|european\s+(?:call|put))\b/i.test(q) &&
-      /\b(?:strike|volatility|sigma|risk[- ]?free)\b/i.test(q)) ||
+      /(?:\b(?:strike|volatility|vol|sigma|risk[- ]?free|K\s*=|r\s*=)\b|σ\s*=)/i.test(q)) ||
     (/\b(?:dcf|discounted\s+cash\s+flow|enterprise\s+value|net\s+present\s+value|\bnpv\b)\b/i.test(q) &&
       /\b(?:cash\s+flows?|fcfs?|wacc|discount\s+rate)\b/i.test(q))
   ) {
@@ -169,7 +169,7 @@ export function detectChainableEngines(rawPrompt: string): CandidateMatch[] {
 
   // 11. Distributed Consensus, Raft/Paxos Quorum & Sharding (#20)
   if (
-    /\b(?:quorum|raft|paxos|pbft|bft|byzantine|dynamo|cassandra|split[- ]?brain|consistent\s+hash|reshard)\b/i.test(q) &&
+    /\b(?:quorum|raft|paxos|pbft|bft|byzantine|dynamo|cassandra|split[- ]?brain|consistent\s+hash\w*|reshard\w*)\b/i.test(q) &&
     /\b(?:\d+[-\s]*(?:(?:validator|consensus|raft|paxos|etcd|pbft|bft|broker|cluster)\s+)?(?:nodes?|validators?|replicas?|servers?|shards?|partitions?)|R\s*=\s*\d+|W\s*=\s*\d+|N\s*=\s*\d+)\b/i.test(q)
   ) {
     add("quorum", "Distributed Consensus & Quorum Engine");
@@ -178,7 +178,7 @@ export function detectChainableEngines(rawPrompt: string): CandidateMatch[] {
   // 12. Regex Static Analyzer & ReDoS Auditor (#21)
   if (
     /\b(?:redos|regex|regexp|regular\s+expression|catastrophic\s+backtracking)\b/i.test(q) &&
-    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{2,140}[+*?][`'"]|\^[^\s]{2,120}\$)/.test(q)
+    /(?:\/(?:\\\/|[^/\n])+\/|[`'"]\^?[^`'"\n]{1,140}[+*?][^`'"\n]{0,20}[`'"]|\^[^\s]{2,120}\$)/.test(q)
   ) {
     add("regex", "Regex & ReDoS Security Auditor");
   }
