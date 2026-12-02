@@ -99,10 +99,29 @@ def export_streaming_fp16(base_model_id: str, adapter_dir: Path, merged_dir: Pat
     embed_clone: torch.Tensor | None = None
     merged_count = 0
     total_bytes = 0
+    out_tensors: dict[str, torch.Tensor] = {}
+    out_buf_bytes = 0
+    out_shard_idx = 0
+    MAX_SHARD_BYTES = 700 * 1024 * 1024  # 700 MB per shard -> <1.5 GB peak RAM!
 
-    for si, shard_name in enumerate(shard_names):
+    def flush_shard() -> None:
+        nonlocal out_tensors, out_buf_bytes, out_shard_idx, total_bytes
+        if not out_tensors:
+            return
+        out_shard_idx += 1
+        out_name = f"model-{out_shard_idx:05d}.safetensors"
+        for tk in out_tensors:
+            weight_map[tk] = out_name
+        dst = merged_dir / out_name
+        save_file(out_tensors, str(dst), metadata={"format": "pt"})
+        total_bytes += dst.stat().st_size
+        print(f"[STREAMING-MERGE] Wrote {out_name} ({dst.stat().st_size / (1024**2):.1f} MB, {len(out_tensors)} tensors)", flush=True)
+        out_tensors.clear()
+        out_buf_bytes = 0
+        gc.collect()
+
+    for shard_name in shard_names:
         src_shard = snap_dir / shard_name
-        out_tensors: dict[str, torch.Tensor] = {}
         with safe_open(str(src_shard), framework="pt", device="cpu") as f:
             for k in f.keys():
                 t = f.get_tensor(k)
@@ -112,28 +131,23 @@ def export_streaming_fp16(base_model_id: str, adapter_dir: Path, merged_dir: Pat
                     del delta
                     merged_count += 1
                 else:
-                    t = t.to(torch.float16) if t.is_floating_point() else t
+                    t = t.to(torch.float16).clone() if t.is_floating_point() else t.clone()
                 if k == "model.embed_tokens.weight" and was_tied:
                     embed_clone = t.clone()
+                t_bytes = t.numel() * t.element_size()
+                if out_buf_bytes + t_bytes > MAX_SHARD_BYTES and out_tensors:
+                    flush_shard()
                 out_tensors[k] = t
-                weight_map[k] = shard_name
-
-        # Append untied lm_head.weight to the last shard if needed
-        if si == len(shard_names) - 1 and was_tied and "lm_head.weight" not in weight_map and embed_clone is not None:
-            out_tensors["lm_head.weight"] = embed_clone
-            weight_map["lm_head.weight"] = shard_name
-            embed_clone = None
-
-        dst_shard = merged_dir / shard_name
-        save_file(out_tensors, str(dst_shard), metadata={"format": "pt"})
-        total_bytes += dst_shard.stat().st_size
-        print(f"[STREAMING-MERGE] Wrote {shard_name} ({dst_shard.stat().st_size / (1024**3):.2f} GB, {len(out_tensors)} tensors)", flush=True)
-        del out_tensors
+                out_buf_bytes += t_bytes
         gc.collect()
 
-    if len(shard_names) > 1:
-        out_idx = {"metadata": {"total_size": total_bytes}, "weight_map": weight_map}
-        (merged_dir / "model.safetensors.index.json").write_text(json.dumps(out_idx, indent=2), encoding="utf-8")
+    if was_tied and "lm_head.weight" not in weight_map and "lm_head.weight" not in out_tensors and embed_clone is not None:
+        out_tensors["lm_head.weight"] = embed_clone
+        embed_clone = None
+    flush_shard()
+
+    out_idx = {"metadata": {"total_size": total_bytes}, "weight_map": weight_map}
+    (merged_dir / "model.safetensors.index.json").write_text(json.dumps(out_idx, indent=2), encoding="utf-8")
 
     assert merged_count == len(lora_a), f"Expected {len(lora_a)} merged LoRA tensors, got {merged_count}"
     live_meta = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
