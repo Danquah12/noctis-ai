@@ -899,7 +899,8 @@ export async function executeIntentContractPipeline(
       const llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
         temperature: 0.05,
         maxTokens: 1500,
-        timeoutMs: 14_000,
+        timeoutMs: 18_000,
+        tier: attempt >= 2 ? "reasoning" : "fast",
       });
       code = llm?.content ? extractPythonCode(llm.content) : null;
     }

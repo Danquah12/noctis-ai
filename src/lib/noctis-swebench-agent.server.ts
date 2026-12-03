@@ -42,6 +42,8 @@ export interface SweBenchAgentResult {
   auditId: string;
   timestamp: string;
   language: "python" | "javascript";
+  repoSource?: string;
+  gitCommitSha?: string;
   taskDescription: string;
   filesLoaded: string[];
   baselineReproducedFailure: boolean;
@@ -51,6 +53,33 @@ export interface SweBenchAgentResult {
   rootCauseSummary: string;
   verificationState: "VERIFIED_SWEBENCH_TESTS_GREEN" | "PARTIAL_PATCH_UNVERIFIED" | "FAILED_SWEBENCH";
   totalDurationMs: number;
+}
+
+export interface GitHubCloneTarget {
+  owner: string;
+  repo: string;
+  branch?: string;
+  url: string;
+}
+
+const SAFE_GH_SEGMENT_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+
+export function extractGitHubCloneTarget(prompt: string): GitHubCloneTarget | null {
+  const m = String(prompt || "").match(
+    /(?:https?:\/\/)?github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})(?:\.git)?(?:\/tree\/([A-Za-z0-9_./-]{1,80}))?/i,
+  );
+  if (!m?.[1] || !m?.[2]) return null;
+  const owner = m[1];
+  const repo = m[2].replace(/\.git$/i, "");
+  const branch = m[3]?.trim();
+  if (!SAFE_GH_SEGMENT_RE.test(owner) || !SAFE_GH_SEGMENT_RE.test(repo)) return null;
+  if (branch && !/^[A-Za-z0-9_./-]{1,80}$/.test(branch)) return null;
+  return {
+    owner,
+    repo,
+    ...(branch ? { branch } : {}),
+    url: `https://github.com/${owner}/${repo}`,
+  };
 }
 
 export function isSweBenchCommand(prompt: string): boolean {
@@ -105,12 +134,132 @@ export function extractMultiFileRepoFromPrompt(prompt: string): {
 
 export function isPlainEnglishSweBenchTask(prompt: string): boolean {
   const q = String(prompt || "").trim();
+  if (q.length < 28) return false;
+  // Mode A: Real public GitHub repo clone + execute tests / patch in Firecracker
+  const gh = extractGitHubCloneTarget(q);
+  if (gh) {
+    const wantsRepoExecution =
+      /\b(?:clone|checkout|run\s+(?:the\s+|its\s+)?(?:test|tests|pytest|unittest|vitest|jest|test\s+suite)|fix\s+(?:the\s+)?(?:bug|failing\s+tests?|issue)|patch\s+(?:the\s+)?repo|swe[- ]?bench|execute\s+(?:the\s+)?tests?)\b/i.test(
+        q,
+      );
+    if (wantsRepoExecution) return true;
+  }
   if (q.length < 60) return false;
+  // Mode B: Inline multi-file repo payload
   const { files } = extractMultiFileRepoFromPrompt(q);
   if (files.length < 2) return false;
   const hasTestFile = files.some((f) => /(?:^|\/)test_|\.test\.|_test\./i.test(f.path));
   const hasFixIntent = /\b(?:fix|bug|patch|debug|repair|failing\s+tests?|make\s+(?:all\s+)?tests?\s+pass|swe[- ]?bench|pytest|node\s+--test|unittest)\b/i.test(q);
   return hasTestFile && hasFixIntent;
+}
+
+function buildGitHubRepoHarnessScript(
+  target: GitHubCloneTarget,
+  patchedFiles: Record<string, string> | null,
+): string {
+  const patchJson = patchedFiles ? JSON.stringify(patchedFiles) : "null";
+  const repoSlug = `${target.owner}/${target.repo}`;
+  const cloneUrl = `https://github.com/${repoSlug}.git`;
+  const tarballUrl = target.branch
+    ? `https://codeload.github.com/${repoSlug}/tar.gz/refs/heads/${target.branch}`
+    : `https://codeload.github.com/${repoSlug}/tar.gz/HEAD`;
+
+  return [
+    "import difflib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, urllib.request",
+    `CLONE_URL = ${JSON.stringify(cloneUrl)}`,
+    `TARBALL_URL = ${JSON.stringify(tarballUrl)}`,
+    `BRANCH = ${JSON.stringify(target.branch || "")}`,
+    `PATCH_FILES = json.loads(${JSON.stringify(patchJson)})`,
+    "root = tempfile.mkdtemp(prefix='noctis_gh_swe_')",
+    "repo_dir = os.path.join(root, 'repo')",
+    "commit_sha = 'tarball-HEAD'",
+    "try:",
+    "    cloned = False",
+    "    if shutil.which('git'):",
+    "        gcmd = ['git', 'clone', '--depth', '1'] + (['--branch', BRANCH] if BRANCH else []) + [CLONE_URL, repo_dir]",
+    "        gproc = subprocess.run(gcmd, capture_output=True, text=True, timeout=22)",
+    "        if gproc.returncode == 0 and os.path.isdir(repo_dir):",
+    "            cloned = True",
+    "            sha_p = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], cwd=repo_dir, capture_output=True, text=True)",
+    "            if sha_p.returncode == 0 and sha_p.stdout.strip(): commit_sha = sha_p.stdout.strip()",
+    "    if not cloned:",
+    "        req = urllib.request.Request(TARBALL_URL, headers={'User-Agent': 'Noctis-SWEBench/1.0'})",
+    "        with urllib.request.urlopen(req, timeout=20) as resp:",
+    "            data = resp.read()",
+    "        os.makedirs(repo_dir, exist_ok=True)",
+    "        with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tf:",
+    "            members = tf.getmembers()",
+    "            top = members[0].name.split('/')[0] if members else ''",
+    "            for m in members:",
+    "                if not m.isfile(): continue",
+    "                rel = m.name[len(top) + 1:] if top and m.name.startswith(top + '/') else m.name",
+    "                if not rel or '..' in rel or rel.startswith('/'): continue",
+    "                dst = os.path.join(repo_dir, rel)",
+    "                os.makedirs(os.path.dirname(dst), exist_ok=True)",
+    "                src_f = tf.extractfile(m)",
+    "                if src_f:",
+    "                    with open(dst, 'wb') as out_f: out_f.write(src_f.read())",
+    "    all_files = []",
+    "    for dp, dns, fns in os.walk(repo_dir):",
+    "        dns[:] = [d for d in dns if d not in ('.git', 'node_modules', '__pycache__', '.venv', 'dist', 'build')]",
+    "        for fn in sorted(fns):",
+    "            rel = os.path.relpath(os.path.join(dp, fn), repo_dir).replace('\\\\', '/')",
+    "            all_files.append(rel)",
+    "    diffs = []",
+    "    if PATCH_FILES:",
+    "        for rel, new_content in PATCH_FILES.items():",
+    "            safe_rel = rel.lstrip('/').replace('..', '')",
+    "            full = os.path.join(repo_dir, safe_rel)",
+    "            old_content = ''",
+    "            if os.path.isfile(full):",
+    "                with open(full, 'r', encoding='utf-8', errors='replace') as f: old_content = f.read()",
+    "            os.makedirs(os.path.dirname(full), exist_ok=True)",
+    "            with open(full, 'w', encoding='utf-8') as f: f.write(new_content + '\\n')",
+    "            d = ''.join(difflib.unified_diff(old_content.splitlines(True), (new_content + '\\n').splitlines(True), fromfile=f'a/{safe_rel}', tofile=f'b/{safe_rel}'))",
+    "            if d: diffs.append(d)",
+    "    py_files = [f for f in all_files if f.endswith('.py')]",
+    "    js_files = [f for f in all_files if f.endswith(('.js', '.mjs', '.ts'))]",
+    "    lang = 'python' if len(py_files) >= len(js_files) and len(py_files) > 0 else 'javascript'",
+    "    env = dict(os.environ)",
+    "    env['PYTHONPATH'] = repo_dir + (':' + os.path.join(repo_dir, 'src') if os.path.isdir(os.path.join(repo_dir, 'src')) else '')",
+    "    if lang == 'python':",
+    "        chk = subprocess.run([sys.executable, '-c', 'import pytest'], capture_output=True)",
+    "        cmd = [sys.executable, '-m', 'pytest', '-q'] if chk.returncode == 0 else [sys.executable, '-m', 'unittest', 'discover', '-s', repo_dir, '-v']",
+    "    else:",
+    "        js_tests = [f for f in js_files if ('test' in f.lower() or f.endswith('.spec.js'))][:12]",
+    "        if js_tests and shutil.which('node'):",
+    "            cmd = ['node', '--experimental-strip-types', '--test'] + js_tests",
+    "        elif os.path.isfile(os.path.join(repo_dir, 'package.json')) and shutil.which('npm'):",
+    "            cmd = ['npm', 'test', '--silent']",
+    "        else:",
+    "            cmd = [sys.executable, '-m', 'unittest', 'discover', '-s', repo_dir, '-v']",
+    "    proc = subprocess.run(cmd, cwd=repo_dir, env=env, capture_output=True, text=True, timeout=22)",
+    "    # Snapshot compact source & test files for LLM patch synthesis if needed",
+    "    snapshot = {}",
+    "    budget = 24000",
+    "    priority = [f for f in all_files if f.endswith(('.py', '.js', '.mjs', '.ts')) and ('test' in f.lower() or len(f.split('/')) <= 2)][:16]",
+    "    for rel in priority:",
+    "        if budget <= 0: break",
+    "        try:",
+    "            txt = open(os.path.join(repo_dir, rel), 'r', encoding='utf-8', errors='replace').read()",
+    "            if len(txt) <= 4500 and len(txt) <= budget:",
+    "                snapshot[rel] = txt",
+    "                budget -= len(txt)",
+    "        except Exception: pass",
+    "    print('===REPO_META===' + json.dumps({'commit': commit_sha, 'lang': lang, 'fileCount': len(all_files), 'files': all_files[:40], 'cmd': ' '.join(cmd)}))",
+    "    print('===REPO_SNAPSHOT===' + json.dumps(snapshot))",
+    "    print('===TEST_STDOUT===')",
+    "    print(proc.stdout.strip())",
+    "    if proc.stderr.strip():",
+    "        print('===TEST_STDERR===')",
+    "        print(proc.stderr.strip())",
+    "    if diffs:",
+    "        print('===UNIFIED_DIFF===')",
+    "        print('\\n'.join(diffs))",
+    "    sys.exit(proc.returncode)",
+    "finally:",
+    "    shutil.rmtree(root, ignore_errors=True)",
+  ].join("\n");
 }
 
 function buildHarnessScript(
@@ -238,6 +387,35 @@ function parseLlmPatchJson(raw: string): { rootCause: string; files: Record<stri
   }
 }
 
+function parseGitHubHarnessOutput(res: MicroVmExecutionResult): {
+  meta: { commit: string; lang: "python" | "javascript"; fileCount: number; files: string[]; cmd: string } | null;
+  snapshot: Record<string, string>;
+  stdout: string;
+  stderr: string;
+  diff: string;
+} {
+  const full = res.stdout || "";
+  let meta = null;
+  let snapshot: Record<string, string> = {};
+  const metaM = full.match(/===REPO_META===([^\n]+)/);
+  if (metaM?.[1]) {
+    try {
+      meta = JSON.parse(metaM[1]);
+    } catch {}
+  }
+  const snapM = full.match(/===REPO_SNAPSHOT===([^\n]+)/);
+  if (snapM?.[1]) {
+    try {
+      snapshot = JSON.parse(snapM[1]);
+    } catch {}
+  }
+  const afterSnap = full.includes("===TEST_STDOUT===")
+    ? full.slice(full.indexOf("===TEST_STDOUT==="))
+    : full;
+  const parsed = parseHarnessOutput({ ...res, stdout: afterSnap });
+  return { meta, snapshot, ...parsed };
+}
+
 export async function executeSweBenchRepoAgent(
   rawPrompt: string,
   options?: { maxRepairIterations?: number; onProgress?: (step: string, detail: string) => void },
@@ -246,6 +424,147 @@ export async function executeSweBenchRepoAgent(
   const timestamp = new Date().toISOString();
   const cleanedPrompt = String(rawPrompt || "").replace(/^\/(?:swebench|fixrepo|patchrepo)\s+/i, "").trim();
   const { taskDescription, files } = extractMultiFileRepoFromPrompt(cleanedPrompt);
+  const ghTarget = files.length < 2 ? extractGitHubCloneTarget(cleanedPrompt) : null;
+
+  // Mode A: Live GitHub Repository Clone & Test-Driven Repair in Firecracker (NOCTIS-SWEBENCH-GIT-001)
+  if (ghTarget) {
+    const auditId = `SWEBENCH-GIT-${Date.now()}-${crypto.createHash("sha256").update(cleanedPrompt).digest("hex").slice(0, 8)}`;
+    const maxIters = Math.min(2, Math.max(1, options?.maxRepairIterations ?? 2));
+    const iterations: SweBenchIteration[] = [];
+
+    options?.onProgress?.("swebench_clone", `Cloning ${ghTarget.owner}/${ghTarget.repo} inside Firecracker MicroVM & running baseline tests...`);
+    const baseScript = buildGitHubRepoHarnessScript(ghTarget, null);
+    const baseExec = await executeArbitraryCodeInMicroVm({
+      language: "python",
+      code: baseScript,
+      packages: [],
+      packageManager: "none",
+      networkMode: "github-and-registries",
+      source: "fenced-block",
+    });
+    const baseParsed = parseGitHubHarnessOutput(baseExec);
+    const language: "python" | "javascript" = baseParsed.meta?.lang === "javascript" ? "javascript" : "python";
+    const filesLoaded = baseParsed.meta?.files || Object.keys(baseParsed.snapshot);
+    const baselineReproducedFailure = baseExec.exitCode !== 0;
+
+    iterations.push({
+      iteration: 0,
+      phase: "REPRODUCE_BASELINE",
+      filesModified: [],
+      exitCode: baseExec.exitCode,
+      stdout: baseParsed.stdout.slice(0, 1200),
+      stderr: baseParsed.stderr.slice(0, 600),
+      runtimeTier: baseExec.runtimeTier,
+      durationMs: baseExec.durationMs,
+    });
+
+    if (!baselineReproducedFailure) {
+      return {
+        auditId,
+        timestamp,
+        language,
+        repoSource: ghTarget.url,
+        gitCommitSha: baseParsed.meta?.commit || "HEAD",
+        taskDescription: cleanedPrompt,
+        filesLoaded,
+        baselineReproducedFailure: false,
+        iterations,
+        finalExitCode: 0,
+        unifiedDiff: "(No patch required — cloned repository test suite passed cleanly on baseline run.)",
+        rootCauseSummary: `Cloned ${ghTarget.owner}/${ghTarget.repo} (${baseParsed.meta?.commit || "HEAD"}, ${baseParsed.meta?.fileCount ?? filesLoaded.length} files) and executed \`${baseParsed.meta?.cmd || "test suite"}\` inside ${baseExec.runtimeTier} with exitCode=0.`,
+        verificationState: "VERIFIED_SWEBENCH_TESTS_GREEN",
+        totalDurationMs: Math.round(performance.now() - t0),
+      };
+    }
+
+    // Baseline failed -> Escalate to Frontier Reasoning Tier to synthesize surgical patch against real repo files
+    const currentMap: Record<string, string> = { ...baseParsed.snapshot };
+    let lastErrorLog = `${baseParsed.stdout}\n${baseParsed.stderr}`.trim();
+    let unifiedDiff = "";
+    let rootCauseSummary = "";
+    let finalExitCode = baseExec.exitCode;
+
+    const GH_PATCH_SYSTEM_PROMPT = `You are Noctis SWE-bench Git Repository Engineer (NOCTIS-SWEBENCH-GIT-001).
+You cloned a real GitHub repository inside Firecracker and observed the EXACT failing test output.
+Diagnose the root cause and return minimal, surgical file patches (NEVER weaken or delete test assertions unless asked).
+
+Return STRICT JSON ONLY (no markdown fences):
+{
+  "rootCause": "<concise 1-2 sentence root cause diagnosis>",
+  "files": {
+    "<relative/path/to/modified_file>": "<COMPLETE updated file contents>"
+  }
+}`;
+
+    for (let iter = 1; iter <= maxIters; iter++) {
+      const repoBlock = Object.entries(currentMap)
+        .map(([p, c]) => `=== ${p} ===\n${c}`)
+        .join("\n\n");
+      const llm = await callNoctisActiveLlm(
+        GH_PATCH_SYSTEM_PROMPT,
+        `Repository: ${ghTarget.url} (${baseParsed.meta?.commit || "HEAD"})\nTask: ${cleanedPrompt}\n\nIndexed Files (${filesLoaded.length} total):\n${repoBlock.slice(0, 18000)}\n\nExact Failing Test Output:\n${lastErrorLog.slice(0, 1800)}`,
+        { temperature: 0.05, maxTokens: 2048, timeoutMs: 22_000, tier: "reasoning" },
+      );
+      const parsedPatch = llm?.content ? parseLlmPatchJson(llm.content) : null;
+      if (!parsedPatch) break;
+
+      rootCauseSummary = parsedPatch.rootCause;
+      const modifiedPaths = Object.keys(parsedPatch.files);
+      for (const [p, c] of Object.entries(parsedPatch.files)) {
+        currentMap[p] = c;
+      }
+
+      const patchExec = await executeArbitraryCodeInMicroVm({
+        language: "python",
+        code: buildGitHubRepoHarnessScript(ghTarget, parsedPatch.files),
+        packages: [],
+        packageManager: "none",
+        networkMode: "github-and-registries",
+        source: "fenced-block",
+      });
+      const patchParsed = parseGitHubHarnessOutput(patchExec);
+      finalExitCode = patchExec.exitCode;
+      if (patchParsed.diff) unifiedDiff = patchParsed.diff;
+      lastErrorLog = `${patchParsed.stdout}\n${patchParsed.stderr}`.trim();
+
+      iterations.push({
+        iteration: iter,
+        phase: "PATCH_AND_TEST",
+        rootCause: parsedPatch.rootCause,
+        filesModified: modifiedPaths,
+        exitCode: patchExec.exitCode,
+        stdout: patchParsed.stdout.slice(0, 1200),
+        stderr: patchParsed.stderr.slice(0, 600),
+        runtimeTier: patchExec.runtimeTier,
+        durationMs: patchExec.durationMs,
+      });
+
+      if (patchExec.exitCode === 0) break;
+    }
+
+    return {
+      auditId,
+      timestamp,
+      language,
+      repoSource: ghTarget.url,
+      gitCommitSha: baseParsed.meta?.commit || "HEAD",
+      taskDescription: cleanedPrompt,
+      filesLoaded,
+      baselineReproducedFailure,
+      iterations,
+      finalExitCode,
+      unifiedDiff: unifiedDiff || "(No diff captured)",
+      rootCauseSummary: rootCauseSummary || "Baseline failure observed; automatic patch could not pass tests within budget.",
+      verificationState:
+        finalExitCode === 0
+          ? "VERIFIED_SWEBENCH_TESTS_GREEN"
+          : iterations.length > 1
+            ? "PARTIAL_PATCH_UNVERIFIED"
+            : "FAILED_SWEBENCH",
+      totalDurationMs: Math.round(performance.now() - t0),
+    };
+  }
+
   if (files.length < 2) return null;
 
   const auditId = `SWEBENCH-${Date.now()}-${crypto.createHash("sha256").update(cleanedPrompt).digest("hex").slice(0, 8)}`;
@@ -322,7 +641,7 @@ Return STRICT JSON ONLY (no markdown fences):
     const llm = await callNoctisActiveLlm(
       PATCH_SYSTEM_PROMPT,
       `Task: ${taskDescription}\n\nRepository Files:\n${repoBlock}\n\nExact Failing Test Output:\n${lastErrorLog.slice(0, 1600)}`,
-      { temperature: 0.05, maxTokens: 1600, timeoutMs: 14_000 },
+      { temperature: 0.05, maxTokens: 1600, timeoutMs: 20_000, tier: "reasoning" },
     );
 
     const parsedPatch = llm?.content ? parseLlmPatchJson(llm.content) : null;
@@ -392,9 +711,13 @@ export function formatSweBenchReport(res: SweBenchAgentResult): string {
   );
   const lastIter = res.iterations[res.iterations.length - 1];
 
+  const repoTag = res.repoSource
+    ? ` · **Git Repo:** \`${res.repoSource}\` (\`${res.gitCommitSha || "HEAD"}\`)`
+    : "";
+
   return [
-    `## Noctis SWE-bench Multi-File Repo Engineering Agent (\`NOCTIS-SWEBENCH-001\`)`,
-    `**Audit ID:** \`${res.auditId}\` · **Language:** \`${res.language}\` · **Files Indexed:** \`${res.filesLoaded.length}\` · **Baseline Bug Reproduced:** \`${res.baselineReproducedFailure ? "YES" : "NO"}\` · **State:** **\`${res.verificationState}\`** · **Total Latency:** \`${res.totalDurationMs} ms\``,
+    `## Noctis SWE-bench Multi-File Repo Engineering Agent (\`${res.repoSource ? "NOCTIS-SWEBENCH-GIT-001" : "NOCTIS-SWEBENCH-001"}\`)`,
+    `**Audit ID:** \`${res.auditId}\`${repoTag} · **Language:** \`${res.language}\` · **Files Indexed:** \`${res.filesLoaded.length}\` · **Baseline Bug Reproduced:** \`${res.baselineReproducedFailure ? "YES" : "NO"}\` · **State:** **\`${res.verificationState}\`** · **Total Latency:** \`${res.totalDurationMs} ms\``,
     "",
     `### Root Cause Diagnosis`,
     `${res.rootCauseSummary}`,

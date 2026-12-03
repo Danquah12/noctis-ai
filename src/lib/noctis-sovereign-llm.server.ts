@@ -22,12 +22,166 @@ import { OPENAI_KEY } from "./openai-key.server.ts";
 export interface NoctisLlmCallResult {
   content: string;
   provider:
+    | "FRONTIER_REASONING_ESCALATION"
     | "SOVEREIGN_SELF_HOSTED_GPU"
     | "OPEN_WEIGHTS_70B_ENDPOINT"
     | "OPENAI_COMMERCIAL_API";
   model: string;
   endpoint: string;
   latencyMs: number;
+}
+
+/**
+ * Adaptive Frontier Reasoning Escalation Classifier (NOCTIS-FRONTIER-TIER-001).
+ * Returns true ONLY for genuinely hard non-deterministic / graduate STEM / proof /
+ * complex architecture / multi-step synthesis prompts where a frontier reasoning
+ * model (Gemini 2.5 Pro / GPT-4.1 / Grok-3) delivers a real accuracy gain, keeping
+ * routine queries on fast, low-cost inference and deterministic routes at $0.
+ */
+export function needsFrontierReasoningEscalation(rawPrompt: string): boolean {
+  const q = String(rawPrompt || "").trim();
+  if (q.length < 36) return false;
+  return /\b(?:prove\s+that|rigorous\s+proof|derive\s+the|derivation\s+of|counterexample|eigenfunction|hamiltonian|lagrangian|schr[oö]dinger|dirac\s+equation|renormalization|gauge\s+theory|quantum\s+(?:mechanics|entanglement|field|tunneling|chromodynamics|decoherence)|organic\s+(?:synthesis|chemistry|reaction)|stereochemistry|enantiomer|nucleophilic|electrophilic|pericyclic|diels[- ]alder|molecular\s+(?:biology|orbital|genetics)|crispr|allosteric|michaelis[- ]menten|thermodynamic\s+(?:cycle|entropy|potential)|statistical\s+mechanics|partition\s+function|general\s+relativity|geodesic|christoffel|maxwell'?s?\s+equations|navier[- ]stokes|galois\s+theory|homomorphism|isomorphism|banach|hilbert\s+space|topology|manifold|cauchy[- ]riemann|residue\s+theorem|stokes'?\s+theorem|distributed\s+consensus|byzantine|linearizability|jepsen|threat\s+model|zero[- ]trust\s+architecture|compare\s+and\s+contrast[\s\S]{0,60}trade[- ]?offs?|gpqa|graduate[- ]level|phd[- ]level|multiple\s+choice[\s\S]{0,40}\([a-d]\))\b/i.test(
+    q,
+  );
+}
+
+async function callFrontierReasoningModel(
+  systemPrompt: string,
+  userPrompt: string,
+  opts: { temperature: number; maxTokens: number; timeoutMs: number },
+): Promise<NoctisLlmCallResult | null> {
+  // 1. Gemini 2.5 Pro -> Gemini 2.5 Flash (if GEMINI_API_KEY configured)
+  const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  if (geminiKey) {
+    for (const model of ["gemini-2.5-pro", "gemini-2.5-flash"]) {
+      const t0 = performance.now();
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      try {
+        const res = await fetch(`${endpoint}?key=${encodeURIComponent(geminiKey)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              temperature: opts.temperature,
+              maxOutputTokens: Math.max(opts.maxTokens, 2048),
+            },
+          }),
+          signal: AbortSignal.timeout(Math.max(opts.timeoutMs, 22_000)),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+          };
+          const parts = data.candidates?.[0]?.content?.parts || [];
+          const content = parts
+            .filter((p) => !p.thought && p.text)
+            .map((p) => p.text!)
+            .join("")
+            .trim();
+          if (content) {
+            return {
+              content,
+              provider: "FRONTIER_REASONING_ESCALATION",
+              model,
+              endpoint,
+              latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+            };
+          }
+        }
+      } catch {
+        /* fall through to next frontier model */
+      }
+    }
+  }
+
+  // 2. OpenAI GPT-4.1 -> GPT-4o (if OPENAI_API_KEY configured)
+  const openaiKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
+  if (openaiKey) {
+    for (const model of ["gpt-4.1", "gpt-4o"]) {
+      const t0 = performance.now();
+      const endpoint = "https://api.openai.com/v1/chat/completions";
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${openaiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: opts.temperature,
+            max_tokens: opts.maxTokens,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+          }),
+          signal: AbortSignal.timeout(Math.max(opts.timeoutMs, 20_000)),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const content = data.choices?.[0]?.message?.content?.trim();
+          if (content) {
+            return {
+              content,
+              provider: "FRONTIER_REASONING_ESCALATION",
+              model,
+              endpoint,
+              latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+            };
+          }
+        }
+      } catch {
+        /* fall through */
+      }
+    }
+  }
+
+  // 3. xAI Grok-3 (if XAI_API_KEY configured)
+  const xaiKey = (process.env.XAI_API_KEY || "").trim();
+  if (xaiKey) {
+    const t0 = performance.now();
+    const endpoint = "https://api.x.ai/v1/chat/completions";
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${xaiKey}`,
+        },
+        body: JSON.stringify({
+          model: "grok-3",
+          temperature: opts.temperature,
+          max_tokens: opts.maxTokens,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(Math.max(opts.timeoutMs, 20_000)),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const content = data.choices?.[0]?.message?.content?.trim();
+        if (content) {
+          return {
+            content,
+            provider: "FRONTIER_REASONING_ESCALATION",
+            model: "grok-3",
+            endpoint,
+            latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          };
+        }
+      }
+    } catch {
+      /* fall through to standard sovereign/open-weights router */
+    }
+  }
+
+  return null;
 }
 
 function classifySovereignProvider(url: string): "SOVEREIGN_SELF_HOSTED_GPU" | "OPEN_WEIGHTS_70B_ENDPOINT" {
@@ -78,12 +232,28 @@ export function getSovereignLlmConfig(): {
 export async function callNoctisActiveLlm(
   systemPrompt: string,
   userPrompt: string,
-  opts: { temperature?: number; maxTokens?: number; timeoutMs?: number; modelOverride?: string } = {},
+  opts: {
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    modelOverride?: string;
+    tier?: "fast" | "reasoning";
+  } = {},
 ): Promise<NoctisLlmCallResult | null> {
   const cfg = getSovereignLlmConfig();
   const temperature = opts.temperature ?? 0.15;
   const maxTokens = opts.maxTokens ?? 900;
   const timeoutMs = opts.timeoutMs ?? 15_000;
+
+  // 0. Frontier Reasoning Tier Escalation (ONLY when explicitly requested for hard tasks/repairs)
+  if (opts.tier === "reasoning") {
+    const frontier = await callFrontierReasoningModel(systemPrompt, userPrompt, {
+      temperature,
+      maxTokens,
+      timeoutMs,
+    });
+    if (frontier) return frontier;
+  }
 
   // 1. Primary Sovereign / Open-Weights 70B Endpoint (NOCTIS_SOVEREIGN_LLM_URL or Groq Llama-3.3-70B)
   if (cfg.sovereignConfigured) {

@@ -1,7 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { extractMultiFileRepoFromPrompt, isPlainEnglishSweBenchTask } from "./noctis-swebench-agent.server.ts";
+import {
+  extractMultiFileRepoFromPrompt,
+  extractGitHubCloneTarget,
+  isPlainEnglishSweBenchTask,
+} from "./noctis-swebench-agent.server.ts";
 import { classifySmartAutoTool } from "./noctis-smart-autorouter.server.ts";
+import { needsFrontierReasoningEscalation } from "./noctis-sovereign-llm.server.ts";
 import { saveNoctisMemory, recallRelevantNoctisMemories, forgetNoctisMemory } from "./noctis-memory.server.ts";
 
 describe("NOCTIS SWE-BENCH AGENT (#3) & BM25 PERSISTENT MEMORY (#4)", () => {
@@ -45,5 +50,30 @@ describe("NOCTIS SWE-BENCH AGENT (#3) & BM25 PERSISTENT MEMORY (#4)", () => {
 
     // Clean up test scope
     await forgetNoctisMemory("all", scope);
+  });
+
+  it("extracts GitHub clone targets for NOCTIS-SWEBENCH-GIT-001 and escalates hard STEM to frontier reasoning", () => {
+    const ghPrompt = "Clone https://github.com/pallets/markupsafe and run its pytest test suite in Firecracker.";
+    const ghTarget = extractGitHubCloneTarget(ghPrompt);
+    assert.ok(ghTarget);
+    assert.equal(ghTarget.owner, "pallets");
+    assert.equal(ghTarget.repo, "markupsafe");
+    assert.equal(isPlainEnglishSweBenchTask(ghPrompt), true);
+    assert.equal(classifySmartAutoTool(ghPrompt)?.tool, "swebench");
+
+    // Read-only GitHub PR audit must stay on github, NOT swebench
+    assert.equal(
+      classifySmartAutoTool("Audit GitHub repo https://github.com/vercel/next.js for security issues")?.tool,
+      "github",
+    );
+
+    // Frontier reasoning escalation triggers ONLY on graduate STEM / proof / architecture prompts
+    assert.equal(
+      needsFrontierReasoningEscalation(
+        "Derive the partition function and thermodynamic entropy for a 1D quantum harmonic oscillator from its Hamiltonian eigenvalues.",
+      ),
+      true,
+    );
+    assert.equal(needsFrontierReasoningEscalation("What is the capital of France?"), false);
   });
 });

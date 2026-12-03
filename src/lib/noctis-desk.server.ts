@@ -4076,6 +4076,8 @@ async function composeVibeReply(
   ];
   const precise = skill.id === "extract" || skill.id === "check" || skill.id === "sort" || skill.id === "guard" || skill.id === "library" || skill.id === "evidence" || skill.id === "quiz" || skill.id === "film";
   const { modelChat } = await import("@/lib/video-mind.server");
+  const { needsFrontierReasoningEscalation } = await import("@/lib/noctis-sovereign-llm.server");
+  const escalateReasoning = shouldThink || needsFrontierReasoningEscalation(question);
   const flat = messages.map((message) => ({
     role: message.role,
     content: message.content,
@@ -4083,9 +4085,10 @@ async function composeVibeReply(
   const result = await modelChat(flat, {
     temperature: seeing ? 0.2 : ground || fact || precise || hasHardRows ? 0 : 0.4,
     maxTokens: seeing ? 2048 : engineeringDesign(question) || hasHardRows || wantsCode ? 8192 : shouldThink ? 4096 : 2048,
-    thinkingLevel: shouldThink ? "high" : "medium",
+    thinkingLevel: escalateReasoning ? "high" : "medium",
+    tier: escalateReasoning ? "reasoning" : "fast",
     brain: style.brain,
-    preferredProvider: activeEngine.preferredProviderHint,
+    preferredProvider: escalateReasoning ? "gemini" : activeEngine.preferredProviderHint,
   });
   if ("error" in result) return result;
   const parsedModel = parseThinkEnvelope(result.text);

@@ -32,7 +32,7 @@ export interface ArbitraryCodeWorkload {
   code: string;
   packages: string[];
   packageManager: "pip" | "npm" | "none";
-  networkMode: "deny-all" | "package-registries-only";
+  networkMode: "deny-all" | "package-registries-only" | "github-and-registries";
   source: "fenced-block" | "slash-command" | "inline-expression";
 }
 
@@ -58,7 +58,7 @@ export interface MicroVmExecutionResult {
   packageManager: "pip" | "npm" | "none";
   installedPackages: string[];
   packageInstallLog: string;
-  networkPolicy: "deny-all" | "package-registries-only";
+  networkPolicy: "deny-all" | "package-registries-only" | "github-and-registries";
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -303,16 +303,30 @@ export async function executeArbitraryCodeInMicroVm(
     try {
       const { Sandbox } = await import("@vercel/sandbox");
       const networkPolicy =
-        workload.networkMode === "package-registries-only"
+        workload.networkMode === "github-and-registries"
           ? {
               allow: [
+                "github.com",
+                "api.github.com",
+                "codeload.github.com",
+                "objects.githubusercontent.com",
+                "raw.githubusercontent.com",
                 "pypi.org",
                 "files.pythonhosted.org",
                 "registry.npmjs.org",
                 "*.npmjs.org",
               ],
             }
-          : ("deny-all" as const);
+          : workload.networkMode === "package-registries-only"
+            ? {
+                allow: [
+                  "pypi.org",
+                  "files.pythonhosted.org",
+                  "registry.npmjs.org",
+                  "*.npmjs.org",
+                ],
+              }
+            : ("deny-all" as const);
 
       sandbox = await Sandbox.create({
         resources: { vcpus: 2 },

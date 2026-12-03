@@ -531,7 +531,7 @@ export async function modelChat(
       const geminiKey = resolveGeminiKey();
       if (geminiKey && (talk.length || picture)) {
         const geminiModels =
-          opts.tier === "reasoning" && !json
+          opts.tier === "reasoning"
             ? ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.5-flash-lite"]
             : ["gemini-3.5-flash-lite"];
         for (const m of geminiModels) {
@@ -574,7 +574,11 @@ export async function modelChat(
         const hit = await postOpenAiCompatibleChat({
           endpoint: "https://api.openai.com/v1/chat/completions",
           apiKey: openai,
-          models: picture ? ["gpt-4o"] : ["gpt-4o", "gpt-4o-mini"],
+          models: picture
+            ? ["gpt-4o"]
+            : opts.tier === "reasoning"
+              ? ["gpt-4.1", "gpt-4o", "gpt-4o-mini"]
+              : ["gpt-4o", "gpt-4o-mini"],
           packed,
           temperature,
           maxTokens,
