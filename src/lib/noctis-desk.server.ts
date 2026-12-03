@@ -1063,7 +1063,7 @@ async function resolveSecOpsSuiteMarkdown(promptText: string, rawHint = ""): Pro
 async function executeVibeReply(
   turns: VibeTurn[],
   keyOverride = "",
-  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string } } = {},
+  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string }; onProgress?: (step: string, detail: string) => void } = {},
 ): Promise<{ text: string } | { error: string }> {
   const kept = retainSources(turns);
   if (style.plainRewrite) {
@@ -1675,6 +1675,7 @@ async function executeVibeReply(
           rawLastContent || smartInput,
           smart.executionContract,
           effectiveKept,
+          { onProgress: style.onProgress },
         );
         if (ic) {
           const panelRoute =
@@ -1694,7 +1695,7 @@ async function executeVibeReply(
       }
       if (smart.tool === "swebench") {
         const { executeSweBenchRepoAgent, formatSweBenchReport } = await import("@/lib/noctis-swebench-agent.server");
-        const swe = await executeSweBenchRepoAgent(rawLastContent || smartInput);
+        const swe = await executeSweBenchRepoAgent(rawLastContent || smartInput, { onProgress: style.onProgress });
         if (swe) {
           return {
             text: finishText(
@@ -2647,7 +2648,7 @@ async function executeVibeReply(
 export async function vibeReply(
   turns: VibeTurn[],
   keyOverride = "",
-  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string } } = {},
+  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string }; onProgress?: (step: string, detail: string) => void } = {},
 ): Promise<{ text: string } | { error: string }> {
   if (style.plainRewrite) {
     return executeVibeReply(turns, keyOverride, style);

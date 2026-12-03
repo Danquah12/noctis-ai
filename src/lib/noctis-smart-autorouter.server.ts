@@ -463,9 +463,9 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     };
   }
 
-  // 5. Executable Python Simulation, Data Analysis & PNG Charting (Firecracker MicroVM)
+  // 5. Executable Python Simulation, Algorithmic Verification, Data Analysis & PNG Charting (Firecracker MicroVM)
   if (
-    /\b(?:monte\s+carlo\s+(?:simulation|portfolio)|save\s+(?:a|an|the)?\s*png\s+(?:chart|plot|histogram|graph)|plot\s+(?:a|an|the)?\s*(?:png|histogram|chart|curve)\s+(?:in\s+python|using\s+python)|run\s+(?:a|this)\s+python\s+(?:script|simulation)|export\s+(?:a|an)\s+(?:csv|xlsx|excel|png)\s+(?:from\s+python|chart)|solve\s+the\s+damped\s+harmonic\s+oscillator\s+ode\s+numerically\s+in\s+python)\b/i.test(
+    /\b(?:monte\s+carlo\s+(?:simulation|portfolio)|save\s+(?:a|an|the)?\s*png\s+(?:chart|plot|histogram|graph)|plot\s+(?:a|an|the)?\s*(?:png|histogram|chart|curve)\s+(?:in\s+python|using\s+python)|run\s+(?:a|this)\s+python\s+(?:script|simulation)|write\s+python\s+code\s+and\s+(?:run|execute)\s+it|write\s+and\s+(?:run|execute)\s+(?:a\s+)?python|execute\s+python\s+code\s+to|export\s+(?:a|an)\s+(?:csv|xlsx|excel|png)\s+(?:from\s+python|chart)|solve\s+the\s+damped\s+harmonic\s+oscillator\s+ode\s+numerically\s+in\s+python)\b/i.test(
       q,
     )
   ) {

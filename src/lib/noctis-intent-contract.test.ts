@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   planOperationalIntent,
   extractExperimentContextFromTurns,
+  extractInlineDatasetFromPrompt,
   verifyExecutionContractCompleteness,
 } from "./noctis-intent-contract.server.ts";
 import { classifySmartAutoTool } from "./noctis-smart-autorouter.server.ts";
@@ -314,5 +315,39 @@ describe("NOCTIS OPERATION-AWARE INTENT CONTRACT & COMPLETENESS GATE (P0 REMEDIA
     );
     assert.equal(/ENG-OHMS-JOULE/i.test(`${liveGrounding.systemBlock} ${liveGrounding.footer}`), false);
     assert.equal(/NIST-AI-RMF/i.test(`${liveGrounding.systemBlock} ${liveGrounding.footer}`), false);
+  });
+
+  it("extracts inline CSV datasets, carries universal multi-turn physics/repo state, and routes direct Python execution to Firecracker", () => {
+    const csvPrompt = [
+      "Analyze this CSV dataset and compute OLS linear regression slope, intercept, and R^2 in Python:",
+      "```csv",
+      "x,y",
+      "1,2.1",
+      "2,4.0",
+      "3,6.2",
+      "4,7.9",
+      "5,10.1",
+      "```",
+    ].join("\n");
+    const ds = extractInlineDatasetFromPrompt(csvPrompt);
+    assert.ok(ds);
+    assert.equal(ds.format, "csv");
+    assert.equal(ds.rowCount, 5);
+    const route = classifySmartAutoTool(csvPrompt);
+    assert.equal(route?.tool, "intent_contract");
+    assert.equal(route?.executionContract?.primaryOperation, "DATA_ANALYSIS_DATASET");
+
+    const physTurns = [
+      { role: "user", content: "Numerically solve damped oscillator m=1, c=0.4, k=4, x0=1, v0=0 from t=0 to t=10 with solve_ivp." },
+      { role: "assistant", content: "Done." },
+      { role: "user", content: "Now extend the simulation to t=20 using scipy.integrate.solve_ivp." },
+    ];
+    const physCtx = extractExperimentContextFromTurns(physTurns);
+    assert.ok(physCtx?.physicsParams?.includes("c=0.4"));
+
+    assert.equal(
+      classifySmartAutoTool("Write Python code and run it to compute Levenshtein edit distance between kitten and sitting.")?.tool,
+      "code",
+    );
   });
 });

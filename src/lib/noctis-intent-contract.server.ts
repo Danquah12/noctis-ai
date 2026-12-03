@@ -31,6 +31,7 @@ export type PrimaryOperationType =
   | "NUMERICAL_INTEGRATION_ODE"
   | "BOOTSTRAP_RESAMPLING"
   | "PROPERTY_BASED_TESTING"
+  | "DATA_ANALYSIS_DATASET"
   | "INDEPENDENT_NUMERICAL_VERIFICATION";
 
 export type ContractVerificationState =
@@ -125,6 +126,90 @@ function extractSampleLadder(q: string): number[] {
   return nums.length >= 2 ? [...new Set(nums)] : [];
 }
 
+export interface MountedDataset {
+  name: string;
+  format: "csv" | "json";
+  content: string;
+  rowCount: number;
+  sha256: string;
+}
+
+/**
+ * Extracts an inline CSV/TSV or tabular JSON dataset from a prompt so it can be
+ * mounted directly inside Firecracker at `/vercel/sandbox/dataset.csv` (or `.json`).
+ */
+export function extractInlineDatasetFromPrompt(q: string): MountedDataset | null {
+  const wantsAnalysis =
+    /\b(?:analyz\w*|regress\w*|correlat\w*|mean|median|std|standard\s+deviation|summary|aggregat\w*|group\s*by|outlier|dataset|csv|json|compute|calculate|statistics|slope|intercept|r-?squared|r\^2)\b/i.test(
+      q,
+    );
+  if (!wantsAnalysis) return null;
+
+  // 1. Fenced CSV/TSV block
+  const fencedCsv = q.match(/```(?:csv|tsv)\s*\n([\s\S]{16,40000}?)\n```/i);
+  if (fencedCsv?.[1]) {
+    const lines = fencedCsv[1].trim().split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length >= 3 && lines[0]!.includes(",")) {
+      const content = lines.join("\n");
+      return {
+        name: "dataset.csv",
+        format: "csv",
+        content,
+        rowCount: lines.length - 1,
+        sha256: crypto.createHash("sha256").update(content).digest("hex"),
+      };
+    }
+  }
+
+  // 2. Unfenced inline CSV block (header + >=2 numeric data rows with same comma count)
+  const rawLines = q.split(/\r?\n/).map((l) => l.trim());
+  for (let i = 0; i <= rawLines.length - 3; i++) {
+    const hdr = rawLines[i]!;
+    const commas = (hdr.match(/,/g) || []).length;
+    if (commas >= 1 && commas <= 20 && /^[A-Za-z_][A-Za-z0-9_\s-]*,/.test(hdr) && !hdr.includes("---")) {
+      const block = [hdr];
+      for (let j = i + 1; j < rawLines.length; j++) {
+        const row = rawLines[j]!;
+        if ((row.match(/,/g) || []).length === commas && /\d/.test(row)) {
+          block.push(row);
+        } else {
+          break;
+        }
+      }
+      if (block.length >= 3) {
+        const content = block.join("\n");
+        return {
+          name: "dataset.csv",
+          format: "csv",
+          content,
+          rowCount: block.length - 1,
+          sha256: crypto.createHash("sha256").update(content).digest("hex"),
+        };
+      }
+    }
+  }
+
+  // 3. Fenced JSON array of objects
+  const fencedJson = q.match(/```json\s*\n(\[\s*\{[\s\S]{16,40000}?\}\s*\])\s*\n```/i);
+  if (fencedJson?.[1]) {
+    try {
+      const parsed = JSON.parse(fencedJson[1]);
+      if (Array.isArray(parsed) && parsed.length >= 2 && typeof parsed[0] === "object") {
+        const content = JSON.stringify(parsed, null, 2);
+        return {
+          name: "dataset.json",
+          format: "json",
+          content,
+          rowCount: parsed.length,
+          sha256: crypto.createHash("sha256").update(content).digest("hex"),
+        };
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
 export interface ExperimentContext {
   S?: string;
   K?: string;
@@ -132,43 +217,89 @@ export interface ExperimentContext {
   r?: string;
   sigma?: string;
   q?: string;
+  physicsParams?: string;
+  datasetSnippet?: string;
+  repoUrl?: string;
   sourceTurnSummary?: string;
 }
 
 /**
- * Preserves established quantitative experiment parameters (S, K, T, r, sigma, q)
- * from prior conversation turns when a follow-up omits them, preventing silent
- * parameter drift (e.g., K=105 silently changing to K=100).
+ * Universal Multi-Turn Experiment & Workspace State Extractor:
+ * Preserves established parameters across follow-up turns across ALL domains:
+ *  - Quantitative Finance (S, K, T, r, sigma, q)
+ *  - Physics / ODE systems (m, c, k, x0, v0)
+ *  - Active numeric dataset / CSV table
+ *  - Active GitHub repository URL
  */
 export function extractExperimentContextFromTurns(
   turns: Array<{ role: string; content: string }>,
 ): ExperimentContext | null {
   if (!Array.isArray(turns) || turns.length < 2) return null;
   const latest = turns[turns.length - 1]?.content || "";
-  // If latest turn already specifies S and K explicitly, no carry-over needed
-  if (/\bS\s*=\s*\d+/i.test(latest) && /\bK\s*=\s*\d+/i.test(latest)) return null;
+  const ctx: ExperimentContext = {};
+  const parts: string[] = [];
+
+  const hasExplicitSK = /\bS\s*=\s*\d+/i.test(latest) && /\bK\s*=\s*\d+/i.test(latest);
+  const hasExplicitPhysics = /\bm\s*=\s*\d+/i.test(latest) && /\bk\s*=\s*\d+/i.test(latest);
+  const hasExplicitDataset = Boolean(extractInlineDatasetFromPrompt(latest)) || /\[\s*-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?){3,}\s*\]/.test(latest);
 
   for (let i = turns.length - 2; i >= Math.max(0, turns.length - 8); i--) {
     const txt = turns[i]?.content || "";
-    const sM = txt.match(/\bS\s*=\s*\$?(\d+(?:\.\d+)?)/i);
-    const kM = txt.match(/\bK\s*=\s*\$?(\d+(?:\.\d+)?)/i);
-    if (sM?.[1] && kM?.[1]) {
-      const tM = txt.match(/\bT\s*=\s*(\d+(?:\.\d+)?)/i);
-      const rM = txt.match(/\br\s*=\s*(\d+(?:\.\d+)?%?)/i);
-      const sigM = txt.match(/\b(?:sigma|σ)\s*=\s*(\d+(?:\.\d+)?%?)/i);
-      const qM = txt.match(/\bq\s*=\s*(\d+(?:\.\d+)?%?)/i);
-      return {
-        S: sM[1],
-        K: kM[1],
-        T: tM?.[1],
-        r: rM?.[1],
-        sigma: sigM?.[1],
-        q: qM?.[1],
-        sourceTurnSummary: `Preserved from prior turn: S=${sM[1]}, K=${kM[1]}${tM?.[1] ? `, T=${tM[1]}` : ""}${rM?.[1] ? `, r=${rM[1]}` : ""}${sigM?.[1] ? `, sigma=${sigM[1]}` : ""}${qM?.[1] ? `, q=${qM[1]}` : ""}`,
-      };
+    if (!hasExplicitSK && !ctx.S) {
+      const sM = txt.match(/\bS\s*=\s*\$?(\d+(?:\.\d+)?)/i);
+      const kM = txt.match(/\bK\s*=\s*\$?(\d+(?:\.\d+)?)/i);
+      if (sM?.[1] && kM?.[1]) {
+        const tM = txt.match(/\bT\s*=\s*(\d+(?:\.\d+)?)/i);
+        const rM = txt.match(/\br\s*=\s*(\d+(?:\.\d+)?%?)/i);
+        const sigM = txt.match(/\b(?:sigma|σ)\s*=\s*(\d+(?:\.\d+)?%?)/i);
+        const qM = txt.match(/\bq\s*=\s*(\d+(?:\.\d+)?%?)/i);
+        ctx.S = sM[1];
+        ctx.K = kM[1];
+        ctx.T = tM?.[1];
+        ctx.r = rM?.[1];
+        ctx.sigma = sigM?.[1];
+        ctx.q = qM?.[1];
+        parts.push(
+          `S=${sM[1]}, K=${kM[1]}${tM?.[1] ? `, T=${tM[1]}` : ""}${rM?.[1] ? `, r=${rM[1]}` : ""}${sigM?.[1] ? `, sigma=${sigM[1]}` : ""}${qM?.[1] ? `, q=${qM[1]}` : ""}`,
+        );
+      }
+    }
+    if (!hasExplicitPhysics && !ctx.physicsParams) {
+      const mM = txt.match(/\bm\s*=\s*(\d+(?:\.\d+)?)/i);
+      const cM = txt.match(/\bc\s*=\s*(\d+(?:\.\d+)?)/i);
+      const kM = txt.match(/\bk\s*=\s*(\d+(?:\.\d+)?)/i);
+      if (mM?.[1] && cM?.[1] && kM?.[1]) {
+        const x0M = txt.match(/\bx0\s*=\s*(-?\d+(?:\.\d+)?)/i);
+        const v0M = txt.match(/\bv0\s*=\s*(-?\d+(?:\.\d+)?)/i);
+        ctx.physicsParams = `m=${mM[1]}, c=${cM[1]}, k=${kM[1]}${x0M?.[1] ? `, x0=${x0M[1]}` : ""}${v0M?.[1] ? `, v0=${v0M[1]}` : ""}`;
+        parts.push(ctx.physicsParams);
+      }
+    }
+    if (!hasExplicitDataset && !ctx.datasetSnippet) {
+      const arrM = txt.match(/\[\s*(-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?){3,40})\s*\]/);
+      if (arrM?.[0]) {
+        ctx.datasetSnippet = arrM[0];
+        parts.push(`dataset=${arrM[0]}`);
+      } else {
+        const priorDs = extractInlineDatasetFromPrompt(txt);
+        if (priorDs && priorDs.content.length <= 4000) {
+          ctx.datasetSnippet = priorDs.content;
+          parts.push(`prior ${priorDs.name} (${priorDs.rowCount} rows)`);
+        }
+      }
+    }
+    if (!ctx.repoUrl && !/github\.com\//i.test(latest)) {
+      const ghM = txt.match(/https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i);
+      if (ghM?.[0]) {
+        ctx.repoUrl = ghM[0];
+        parts.push(`repo=${ghM[0]}`);
+      }
     }
   }
-  return null;
+
+  if (parts.length === 0) return null;
+  ctx.sourceTurnSummary = `Preserved from prior turn: ${parts.join(" | ")}`;
+  return ctx;
 }
 
 /**
@@ -203,7 +334,10 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     /\b(?:property[- ]?based\s+tests?|randomized[\s\w-]{0,30}tests?)\b/i.test(q) &&
     /\b(?:execute|run|python|passed\s+and\s+failed|test\s+counts?|do\s+not\s+return\s+only)\b/i.test(q);
 
-  if (!isMonteCarlo && !isBootstrap && !isNumericalOdeOrQuad && !isPropertyBasedTests) {
+  const inlineDataset = extractInlineDatasetFromPrompt(q);
+  const isDatasetAnalysis = Boolean(inlineDataset);
+
+  if (!isMonteCarlo && !isBootstrap && !isNumericalOdeOrQuad && !isPropertyBasedTests && !isDatasetAnalysis) {
     return null;
   }
 
@@ -220,6 +354,9 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   } else if (isPropertyBasedTests) {
     primaryOperation = "PROPERTY_BASED_TESTING";
     domain = "SOFTWARE_ENGINEERING";
+  } else if (isDatasetAnalysis) {
+    primaryOperation = "DATA_ANALYSIS_DATASET";
+    domain = "STATISTICS_STOCHASTIC";
   } else {
     primaryOperation = /\b(?:analytically|analytical[\s\S]{0,40}numerical|residuals?)\b/i.test(q)
       ? "INDEPENDENT_NUMERICAL_VERIFICATION"
@@ -232,8 +369,11 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const requiredSeeds = extractIntegerSeeds(q);
   const sampleLadder = extractSampleLadder(q);
   const requiredSampleCount = sampleLadder.length > 0 ? sampleLadder[sampleLadder.length - 1]! : extractSampleCount(q);
-  const needsScipy = /\b(?:scipy|solve_ivp|integrate\.quad|simpson)\b/i.test(q);
-  const needsNumpy = needsScipy || /\b(?:numpy|default_rng|seedsequence|monte\s+carlo|bootstrap|float64)\b/i.test(q);
+  const needsScipy = /\b(?:scipy|solve_ivp|integrate\.quad|simpson|p-?value|linregress|pearsonr|t-?test)\b/i.test(q);
+  const needsNumpy =
+    needsScipy ||
+    isDatasetAnalysis ||
+    /\b(?:numpy|default_rng|seedsequence|monte\s+carlo|bootstrap|float64)\b/i.test(q);
   const requiredPackages = needsScipy ? ["numpy", "scipy"] : needsNumpy ? ["numpy"] : [];
   const requiredRuntime: ExecutionContract["requiredRuntime"] = needsScipy
     ? "PYTHON_SCIPY"
@@ -333,6 +473,14 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     deliverables.push({
       id: "DELIV-PASS-FAIL-COUNTS",
       label: "Actual Passed & Failed Property Test Counts",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (primaryOperation === "DATA_ANALYSIS_DATASET" && inlineDataset) {
+    deliverables.push({
+      id: "DELIV-DATASET-EXEC",
+      label: `Mounted Dataset Analysis (${inlineDataset.name}, ${inlineDataset.rowCount} rows)`,
       required: true,
       satisfied: false,
     });
@@ -847,6 +995,7 @@ export async function executeIntentContractPipeline(
   rawPrompt: string,
   precomputedContract?: ExecutionContract | null,
   priorTurns?: Array<{ role: string; content: string }>,
+  options?: { onProgress?: (step: string, detail: string) => void },
 ): Promise<IntentContractExecutionResult | null> {
   const t0 = performance.now();
   const timestamp = new Date().toISOString();
@@ -856,6 +1005,15 @@ export async function executeIntentContractPipeline(
     : rawPrompt;
   const contract = precomputedContract || planOperationalIntent(effectivePrompt);
   if (!contract) return null;
+
+  const mountedDataset =
+    extractInlineDatasetFromPrompt(rawPrompt) ||
+    (preservedCtx?.datasetSnippet ? extractInlineDatasetFromPrompt(preservedCtx.datasetSnippet) : null);
+
+  options?.onProgress?.(
+    "contract_locked",
+    `Locked ${contract.primaryOperation} contract (${contract.domain} · ${contract.requiredRuntime}${mountedDataset ? ` · mounted ${mountedDataset.name}` : ""})`,
+  );
 
   const auditId = `EXEC-CTR-${Date.now()}-${crypto.createHash("sha256").update(rawPrompt).digest("hex").slice(0, 8)}`;
 
@@ -892,10 +1050,14 @@ export async function executeIntentContractPipeline(
     if (attempt === 1 && deterministicStochasticScript) {
       code = deterministicStochasticScript;
     } else {
+      const datasetHint = mountedDataset
+        ? `\n\nMOUNTED SANDBOX DATASET: File \`/vercel/sandbox/${mountedDataset.name}\` (${mountedDataset.format.toUpperCase()}, ${mountedDataset.rowCount} rows, sha256=${mountedDataset.sha256.slice(0, 12)}) is mounted in the sandbox! Read it with Python stdlib \`csv\` or \`json\` from \`"/vercel/sandbox/${mountedDataset.name}"\` (fallback to relative \`"${mountedDataset.name}"\` if local) and compute exact NumPy/SciPy statistics WITHOUT pandas.`
+        : "";
       const userMsg =
-        `User Request:\n${effectivePrompt}\n\nImmutable Execution Contract:\n${contractSummary}` +
+        `User Request:\n${effectivePrompt}\n\nImmutable Execution Contract:\n${contractSummary}${datasetHint}` +
         (repairFeedback ? `\n\nPREVIOUS ATTEMPT FAILED COMPLETENESS/EXECUTION GATE — FIX THESE EXACT ISSUES:\n${repairFeedback}` : "");
 
+      options?.onProgress?.("codegen", `Attempt ${attempt}: synthesizing verified Python script (${attempt >= 2 ? "frontier reasoning tier" : "fast tier"})...`);
       const llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
         temperature: 0.05,
         maxTokens: 1500,
@@ -907,6 +1069,7 @@ export async function executeIntentContractPipeline(
     if (!code) break;
 
     executedCode = code;
+    options?.onProgress?.("firecracker_exec", `Attempt ${attempt}: executing live Python in Firecracker MicroVM (${contract.requiredPackages.join(", ") || "stdlib"})...`);
     const exec = await executeArbitraryCodeInMicroVm({
       language: "python",
       code,
@@ -914,9 +1077,14 @@ export async function executeIntentContractPipeline(
       packageManager: contract.requiredPackages.length > 0 ? "pip" : "none",
       networkMode: contract.requiredPackages.length > 0 ? "package-registries-only" : "deny-all",
       source: "fenced-block",
+      ...(mountedDataset ? { mountFiles: [{ name: mountedDataset.name, content: mountedDataset.content }] } : {}),
     });
     lastExec = exec;
     lastCheck = verifyExecutionContractCompleteness(contract, code, exec);
+    options?.onProgress?.(
+      "completeness_gate",
+      `Attempt ${attempt} finished: exitCode=${exec.exitCode} · state=${lastCheck.verificationState} (${exec.durationMs}ms)`,
+    );
 
     if (lastCheck.verificationState === "VERIFIED_EXECUTION_COMPLETE") {
       break;

@@ -34,6 +34,7 @@ export interface ArbitraryCodeWorkload {
   packageManager: "pip" | "npm" | "none";
   networkMode: "deny-all" | "package-registries-only" | "github-and-registries";
   source: "fenced-block" | "slash-command" | "inline-expression";
+  mountFiles?: Array<{ name: string; content: string }>;
 }
 
 export interface SandboxSecurityGateResult {
@@ -345,13 +346,23 @@ export async function executeArbitraryCodeInMicroVm(
               ? "/vercel/sandbox/main.mjs"
               : "/vercel/sandbox/main.sh";
 
-      await sandbox.writeFiles([
+      const filesToWrite: Array<{ path: string; content: Buffer; mode?: number }> = [
         {
           path: filePath,
           content: Buffer.from(workload.code, "utf8"),
           ...(workload.language === "bash" ? { mode: 0o755 } : {}),
         },
-      ]);
+      ];
+      for (const mf of (workload.mountFiles || []).slice(0, 6)) {
+        const safeName = String(mf.name || "").replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^\.+/, "");
+        if (safeName && typeof mf.content === "string") {
+          filesToWrite.push({
+            path: `/vercel/sandbox/${safeName}`,
+            content: Buffer.from(mf.content, "utf8"),
+          });
+        }
+      }
+      await sandbox.writeFiles(filesToWrite);
 
       let packageInstallLog = "";
       const installedPackages: string[] = [];

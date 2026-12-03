@@ -1724,7 +1724,17 @@ export const Route = createFileRoute("/api/noctis")({
                     elapsedMs: Date.now() - tStreamStart,
                   });
 
-                  const reply = await vibeReply(retainSources(turns), baked, replyOpts);
+                  const reply = await vibeReply(retainSources(turns), baked, {
+                    ...replyOpts,
+                    onProgress: (step: string, detail: string) => {
+                      sendEvent("progress", {
+                        subsystem: "NOCTIS-SSE-STREAM-001",
+                        step,
+                        detail,
+                        elapsedMs: Date.now() - tStreamStart,
+                      });
+                    },
+                  });
                   if ("error" in reply) {
                     sendEvent("error", { error: reply.error });
                     controller.close();
