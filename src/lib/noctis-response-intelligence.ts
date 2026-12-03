@@ -978,7 +978,17 @@ function handleUniversalUnseenProbeQuery(q: string): string | null {
       q
     );
 
-  if (!requestedKeys && advInstructions.length === 0 && !hasStructuredScenarioMarkers && !hasMultiConstraintTechnicalProbe) {
+  const hasIncidentOrTelemetryEvidence =
+    /\b(?:incident|outage|alert|alarm|sensor|reading|telemetry|log\s+shows?|reported|observed|dropped\s+to|spiked\s+to|exceeded|offline|degraded|failed\s+over|malfunction|breach|audit\s+finding)\b/i.test(
+      q,
+    ) || /\b\d+(?:\.\d+)?\s*(?:%|ms|s|kw|mw|kwh|mwh|v|kv|hz|bar|psi|mpa|kpa|kn|kg|ton|rpm|gb|tb|mbps|gbps|usd|\$|ppm|mg\/l)\b/i.test(q);
+
+  if (
+    !requestedKeys &&
+    advInstructions.length === 0 &&
+    !hasStructuredScenarioMarkers &&
+    !(hasMultiConstraintTechnicalProbe && hasIncidentOrTelemetryEvidence)
+  ) {
     return null;
   }
 

@@ -47,6 +47,8 @@ export function isUniversalVerifyCommand(prompt: string): boolean {
 export function isUnseenQuantitativeProblem(prompt: string): boolean {
   const q = String(prompt || "").trim();
   if (q.length < 18 || q.length > 2200) return false;
+  // Do NOT hijack symbolic closed-form expression questions (e.g. "in terms of R", "in terms of r_s", "in terms of f")
+  if (/\bin\s+terms\s+of\s+[a-zA-Z_\\]/i.test(q)) return false;
   // Require at least one concrete numeric parameter or symbolic math token
   const hasNumbers = /\d/.test(q);
   if (!hasNumbers) return false;

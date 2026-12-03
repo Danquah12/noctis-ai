@@ -1935,7 +1935,12 @@ async function executeVibeReply(
     }
   }
 
-  if (!intent.override && intent.routeId === "science") {
+  const isSymbolicOrMultiPartPhysicsQuestion =
+    /\b(?:in\s+terms\s+of|formula\s+for|photon\s+sphere|derive\s+the|prove\s+that|commutator|eigenstate|lagrangian|hamiltonian)\b/i.test(
+      effectiveLatest,
+    ) && !/\b\d+(?:\.\d+)?\s*(?:solar\s+mass|m_sun|kg|m\/s|km\/s|eV|MeV|GeV|mol|K|J|Hz|nm|pm)\b/i.test(effectiveLatest);
+
+  if (!intent.override && intent.routeId === "science" && !isSymbolicOrMultiPartPhysicsQuestion) {
     const { solveScienceQuestion, formatScienceResponse } = await import("@/lib/noctis-universal-science-engine");
     const sol = solveScienceQuestion(effectiveLatest);
     return {

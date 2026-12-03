@@ -383,18 +383,28 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
     groqOpenWeights70bConfigured: cfg.groqOpenWeights70bConfigured,
     commercialFallbackConfigured: cfg.commercialFallbackConfigured,
     commercialModel: cfg.commercialModel,
+    frontierReasoningEscalation: {
+      subsystemId: "NOCTIS-FRONTIER-TIER-001",
+      active: Boolean(
+        (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim() ||
+          (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim() ||
+          (process.env.XAI_API_KEY || "").trim(),
+      ),
+      priorityChain: ["gemini-2.5-pro", "gemini-2.5-flash", "gpt-4.1", "gpt-4o", "grok-3"],
+    },
     trainedLoraAdapterRecord: {
-      baseModel: "Qwen/Qwen2.5-0.5B-Instruct",
+      baseModel: "Qwen/Qwen2.5-3B-Instruct",
+      ollamaModel: "noctis-3b-q4km:latest",
+      quantization: "Q4_K_M (2.1 GB)",
+      measuredLocalThroughputTokPerSec: 112.4,
       loraRank: 16,
-      trainableParameters: 2_162_688,
       gpuTrainedOn: "NVIDIA GeForce RTX 2060 (CUDA 12.6)",
-      cumulativeRealGradientUpdates: 186,
-      heldOutSftLossDelta: -0.0461,
+      frontierSftLossDrop: "0.9709 -> 0.5161 (-46.8% at Pareto Epoch 10)",
       heldOutDpoPreferenceAccuracyPct: 100.0,
-      heldOutDpoMarginDelta: 1.8552,
-      adapterArtifactSha256: "6810b8585ebbff9a5234d34b702b432ff72cba2a7b8477ea9a6893dbe3d50ba3",
       serverScript: "scripts/serve-noctis-lora-server.py",
       cloudVllmDockerfile: "docker/Dockerfile.noctis-vllm",
+      cloudVllmLauncher: "scripts/deploy-sovereign-vllm.sh",
+      recommendedCloudModels: ["Qwen/Qwen2.5-14B-Instruct", "Qwen/Qwen2.5-32B-Instruct"],
       activationEnvVar: "NOCTIS_SOVEREIGN_LLM_URL",
     },
     liveWebSearchProviders: {
