@@ -231,6 +231,17 @@ describe("NOCTIS OPERATION-AWARE INTENT CONTRACT & COMPLETENESS GATE (P0 REMEDIA
     );
     assert.equal(passExec.verificationState, "VERIFIED_EXECUTION_COMPLETE");
     assert.equal(passExec.missingDeliverables.length, 0);
+
+    // 4) NaN/Inf numerical instability in stdout -> EXECUTION_CONTRACT_VIOLATION (fail-closed)
+    const nanExec = verifyExecutionContractCompleteness(
+      contract,
+      "for seed in [42, 123, 999]: rng = np.random.default_rng(seed); n=50000",
+      mockExec({
+        stdout: "Seed 42 | N=50,000 | Standard Error: nan | 95% CI: [nan, nan]",
+        stderr: "RuntimeWarning: invalid value encountered in sqrt",
+      }),
+    );
+    assert.equal(nanExec.verificationState, "EXECUTION_CONTRACT_VIOLATION");
   });
 
   it("validates single-path GBM drift arithmetic (r - 0.5*sigma^2 = 0.03, not 0.01)", () => {

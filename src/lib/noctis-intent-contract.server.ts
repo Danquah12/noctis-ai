@@ -373,7 +373,8 @@ export function verifyExecutionContractCompleteness(
   const stdout = execution.stdout || "";
   const combinedOut = `${stdout}\n${execution.stderr || ""}`;
   const codeAndOut = `${executedCode}\n${stdout}`;
-  const execPassed = execution.exitCode === 0 && stdout.trim().length > 10;
+  const hasNanOrInf = /(?:^|[\s:=,\[\(])(?:nan|-?inf)(?:$|[\s,;\]\)])/im.test(stdout) || /RuntimeWarning:\s*invalid\s+value/i.test(execution.stderr || "");
+  const execPassed = execution.exitCode === 0 && stdout.trim().length > 10 && !hasNanOrInf;
 
   let missingSeed = false;
   let missingSample = false;
@@ -385,8 +386,10 @@ export function verifyExecutionContractCompleteness(
         ...d,
         satisfied: execPassed,
         evidence: execPassed
-          ? `exitCode=0 · runtime=${execution.runtimeTier} · stdout=${stdout.length} chars`
-          : `exitCode=${execution.exitCode} · runtime=${execution.runtimeTier}`,
+          ? `exitCode=0 · runtime=${execution.runtimeTier} · stdout=${stdout.length} chars · finite outputs`
+          : hasNanOrInf
+            ? `Numerical instability detected (NaN/Inf/RuntimeWarning in sandbox output)`
+            : `exitCode=${execution.exitCode} · runtime=${execution.runtimeTier}`,
       };
     }
 
@@ -477,7 +480,9 @@ export function verifyExecutionContractCompleteness(
   const missingDeliverables = deliverables.filter((d) => d.required && !d.satisfied).map((d) => d.id);
 
   let verificationState: ContractVerificationState = "VERIFIED_EXECUTION_COMPLETE";
-  if (!execPassed) {
+  if (hasNanOrInf) {
+    verificationState = "EXECUTION_CONTRACT_VIOLATION";
+  } else if (!execPassed) {
     verificationState =
       contract.primaryOperation === "MONTE_CARLO_SIMULATION"
         ? "SIMULATION_NOT_EXECUTED"
@@ -511,26 +516,10 @@ function parseNumericRate(raw: string | undefined, fallback: number): number {
   return isPct ? val / 100 : val > 1 ? val / 100 : val;
 }
 
-/**
- * Generates an exact, bug-free NumPy Python script for standard European Call/Put
- * Monte Carlo & convergence-ladder contracts. ZERO numbers are precomputed in TS:
- * every analytical reference, random path, sample std, SE, CI, and Z-score is
- * executed live inside the Vercel Firecracker MicroVM.
- */
-function buildDeterministicBsmMonteCarloScript(
-  effectivePrompt: string,
-  contract: ExecutionContract,
-): string | null {
-  if (contract.domain !== "QUANTITATIVE_FINANCE" || contract.primaryOperation !== "MONTE_CARLO_SIMULATION") {
-    return null;
-  }
-  if (/\b(?:antithetic|control[- ]?variate|seedsequence|sha-?256|portfolio|var\b)\b/i.test(effectivePrompt)) {
-    return null;
-  }
+function parseBsmParamsFromPrompt(effectivePrompt: string) {
   const sM = effectivePrompt.match(/\bS\s*=\s*\$?(\d+(?:\.\d+)?)/i);
   const kM = effectivePrompt.match(/\bK\s*=\s*\$?(\d+(?:\.\d+)?)/i);
   if (!sM?.[1] || !kM?.[1]) return null;
-
   const S = parseFloat(sM[1]);
   const K = parseFloat(kM[1]);
   const tM = effectivePrompt.match(/\bT\s*=\s*(\d+(?:\.\d+)?)/i);
@@ -542,8 +531,212 @@ function buildDeterministicBsmMonteCarloScript(
   const sigma = parseNumericRate(sigM?.[1], 0.2);
   const q = parseNumericRate(qM?.[1], 0.0);
   if (!Number.isFinite(S) || !Number.isFinite(K) || S <= 0 || K <= 0 || T <= 0 || sigma <= 0) return null;
-
   const optionType = /\beuropean\s+put\b|\bput\s+option\b/i.test(effectivePrompt) ? "put" : "call";
+  return { S, K, T, r, sigma, q, optionType };
+}
+
+/**
+ * Generates exact, mathematically verified NumPy scripts for stochastic contracts
+ * (BSM MC, convergence ladders, SeedSequence coverage, Antithetic + Control Variate
+ * variance reduction, and Monte Carlo pi estimation with SHA-256).
+ * ZERO numbers are precomputed in TS — 100% of results execute live in Firecracker.
+ */
+function buildDeterministicStochasticScript(
+  effectivePrompt: string,
+  contract: ExecutionContract,
+): string | null {
+  if (contract.primaryOperation !== "MONTE_CARLO_SIMULATION") return null;
+
+  // 1) Monte Carlo Pi Estimation with uniform random points & optional SHA-256
+  if (/\bestimate\s+(?:pi|π)\b/i.test(effectivePrompt)) {
+    const seed = contract.requiredSeeds[0] ?? 12345;
+    const nPoints = contract.requiredSampleCount ?? 1_000_000;
+    return `import hashlib
+import math
+import numpy as np
+
+print(f"NumPy version: {np.__version__}")
+seed = ${seed}
+n_points = ${nPoints}
+rng = np.random.default_rng(seed)
+x = rng.random(n_points, dtype=np.float64)
+y = rng.random(n_points, dtype=np.float64)
+inside = (x * x + y * y <= 1.0).astype(np.float64)
+samples = 4.0 * inside
+
+pi_est = float(np.mean(samples))
+sample_std = float(np.std(samples, ddof=1))
+se = sample_std / math.sqrt(n_points)
+ci_lo = pi_est - 1.96 * se
+ci_hi = pi_est + 1.96 * se
+z_score = (pi_est - math.pi) / se
+x_sha256 = hashlib.sha256(x.tobytes()).hexdigest()
+
+print(f"Seed: {seed}")
+print(f"Sample Count: {n_points:,}")
+print(f"Analytical Reference (pi): {math.pi:.10f}")
+print(f"Monte Carlo Pi Estimate: {pi_est:.6f}")
+print(f"Sample Std (ddof=1): {sample_std:.6f}")
+print(f"Standard Error (SE): {se:.6f}")
+print(f"95% Confidence Interval: [{ci_lo:.6f}, {ci_hi:.6f}]")
+print(f"Standardized Diff (z): {z_score:+.6f} | Inside 95% CI: {abs(z_score) <= 1.96}")
+print(f"X-Coordinates float64 SHA-256: {x_sha256}")
+`;
+  }
+
+  if (contract.domain !== "QUANTITATIVE_FINANCE") return null;
+  if (/\b(?:portfolio|var\b|sha-?256)\b/i.test(effectivePrompt)) return null;
+  const p = parseBsmParamsFromPrompt(effectivePrompt);
+  if (!p) return null;
+
+  // 2) SeedSequence empirical 95% CI coverage study (e.g., 200 independent 10,000-path streams)
+  if (/\bseedsequence\b/i.test(effectivePrompt)) {
+    const masterSeed = contract.requiredSeeds[0] ?? 2026;
+    const streamsM = effectivePrompt.match(/\b(?:spawn|execute)\s+(\d{2,4})\s+independent/i);
+    const nStreams = streamsM?.[1] ? Math.min(500, Math.max(20, parseInt(streamsM[1], 10))) : 200;
+    const nPaths = contract.requiredSampleCount ?? 10_000;
+    return `import math
+import numpy as np
+
+print(f"NumPy version: {np.__version__}")
+S, K, T, r, sigma, q = ${p.S}, ${p.K}, ${p.T}, ${p.r}, ${p.sigma}, ${p.q}
+option_type = "${p.optionType}"
+master_seed = ${masterSeed}
+n_streams = ${nStreams}
+n_paths = ${nPaths}
+
+def norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+d1 = (math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * math.sqrt(T))
+d2 = d1 - sigma * math.sqrt(T)
+if option_type == "call":
+    bs_ref = S * math.exp(-q * T) * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
+else:
+    bs_ref = K * math.exp(-r * T) * norm_cdf(-d2) - S * math.exp(-q * T) * norm_cdf(-d1)
+
+ss = np.random.SeedSequence(master_seed)
+child_seeds = ss.spawn(n_streams)
+drift = (r - q - 0.5 * sigma * sigma) * T
+vol_sqrt_t = sigma * math.sqrt(T)
+disc_factor = math.exp(-r * T)
+
+estimates = np.empty(n_streams, dtype=np.float64)
+ses = np.empty(n_streams, dtype=np.float64)
+covered = 0
+
+for i, cs in enumerate(child_seeds):
+    rng = np.random.default_rng(cs)
+    z = rng.standard_normal(n_paths)
+    ST = S * np.exp(drift + vol_sqrt_t * z)
+    payoffs = disc_factor * (np.maximum(ST - K, 0.0) if option_type == "call" else np.maximum(K - ST, 0.0))
+    est = float(np.mean(payoffs))
+    se = float(np.std(payoffs, ddof=1)) / math.sqrt(n_paths)
+    estimates[i] = est
+    ses[i] = se
+    if (est - 1.96 * se) <= bs_ref <= (est + 1.96 * se):
+        covered += 1
+
+coverage_rate = covered / n_streams
+mean_est = float(np.mean(estimates))
+std_est = float(np.std(estimates, ddof=1))
+mean_se = float(np.mean(ses))
+
+print(f"SeedSequence Master Seed: {master_seed}")
+print(f"Independent Streams: {n_streams} | Paths per Stream: {n_paths:,} | Total Paths: {n_streams * n_paths:,}")
+print(f"Analytical Black-Scholes Reference ({option_type.upper()}): {bs_ref:.10f}")
+print(f"Mean of {n_streams} Estimates: {mean_est:.6f}")
+print(f"Sample Standard Deviation of {n_streams} Estimates (ddof=1): {std_est:.6f}")
+print(f"Mean Single-Run Standard Error: {mean_se:.6f}")
+print(f"Empirical 95% Confidence Interval Coverage Rate: {covered}/{n_streams} = {coverage_rate:.4f} ({coverage_rate * 100:.2f}%)")
+`;
+  }
+
+  // 3) Variance Reduction Comparison: Plain MC vs Antithetic Variates vs Control Variate (disc ST)
+  if (/\b(?:antithetic|control[- ]?variate)\b/i.test(effectivePrompt)) {
+    const seed = contract.requiredSeeds[0] ?? 42;
+    const nPaths = contract.requiredSampleCount ?? 50_000;
+    const nPairs = Math.max(100, Math.floor(nPaths / 2));
+    return `import math
+import numpy as np
+
+print(f"NumPy version: {np.__version__}")
+S, K, T, r, sigma, q = ${p.S}, ${p.K}, ${p.T}, ${p.r}, ${p.sigma}, ${p.q}
+option_type = "${p.optionType}"
+seed = ${seed}
+n_paths = ${nPaths}
+n_pairs = ${nPairs}
+
+def norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+d1 = (math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * math.sqrt(T))
+d2 = d1 - sigma * math.sqrt(T)
+if option_type == "call":
+    bs_ref = S * math.exp(-q * T) * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
+else:
+    bs_ref = K * math.exp(-r * T) * norm_cdf(-d2) - S * math.exp(-q * T) * norm_cdf(-d1)
+
+drift = (r - q - 0.5 * sigma * sigma) * T
+vol_sqrt_t = sigma * math.sqrt(T)
+disc_factor = math.exp(-r * T)
+
+def payoff(ST):
+    return disc_factor * (np.maximum(ST - K, 0.0) if option_type == "call" else np.maximum(K - ST, 0.0))
+
+# 1. Plain Monte Carlo (N paths)
+rng_plain = np.random.default_rng(seed)
+z_plain = rng_plain.standard_normal(n_paths)
+ST_plain = S * np.exp(drift + vol_sqrt_t * z_plain)
+Y_plain = payoff(ST_plain)
+est_plain = float(np.mean(Y_plain))
+std_plain = float(np.std(Y_plain, ddof=1))
+se_plain = std_plain / math.sqrt(n_paths)
+
+# 2. Antithetic Variates (N/2 pairs = N total path evaluations)
+rng_anti = np.random.default_rng(seed)
+z_half = rng_anti.standard_normal(n_pairs)
+Y_pos = payoff(S * np.exp(drift + vol_sqrt_t * z_half))
+Y_neg = payoff(S * np.exp(drift - vol_sqrt_t * z_half))
+Y_anti_pairs = 0.5 * (Y_pos + Y_neg)
+est_anti = float(np.mean(Y_anti_pairs))
+std_anti = float(np.std(Y_anti_pairs, ddof=1))
+se_anti = std_anti / math.sqrt(n_pairs)
+vrf_anti = (se_plain ** 2) / (se_anti ** 2)
+
+# 3. Control Variate using discounted terminal price X = exp(-rT) * S_T with exact E[X] = S * exp(-qT)
+X_ctrl = disc_factor * ST_plain
+expected_X = S * math.exp(-q * T)
+cov_yx = float(np.cov(Y_plain, X_ctrl, ddof=1)[0, 1])
+var_x = float(np.var(X_ctrl, ddof=1))
+beta_opt = cov_yx / var_x
+Y_cv = Y_plain - beta_opt * (X_ctrl - expected_X)
+est_cv = float(np.mean(Y_cv))
+std_cv = float(np.std(Y_cv, ddof=1))
+se_cv = std_cv / math.sqrt(n_paths)
+vrf_cv = (se_plain ** 2) / (se_cv ** 2)
+
+print(f"Seed: {seed} | Paths: {n_paths:,} (Antithetic uses {n_pairs:,} pairs = {2 * n_pairs:,} evaluations)")
+print(f"Parameters: S={S}, K={K}, T={T}, r={r}, sigma={sigma}, q={q}, type=European {option_type.upper()}")
+print(f"Analytical Black-Scholes Reference ({option_type.upper()}): {bs_ref:.10f}")
+print(f"Control Variate Optimal Beta: {beta_opt:.6f} (Control X = e^(-rT) S_T, E[X] = {expected_X:.6f})")
+print()
+for name, est, sd, se, vrf in [
+    ("Plain MC", est_plain, std_plain, se_plain, 1.0),
+    ("Antithetic Variates", est_anti, std_anti, se_anti, vrf_anti),
+    ("Control Variate (disc S_T)", est_cv, std_cv, se_cv, vrf_cv),
+]:
+    ci_lo, ci_hi = est - 1.96 * se, est + 1.96 * se
+    z_sc = (est - bs_ref) / se
+    print(
+        f"{name:28s} | Estimate={est:.6f} | Sample Std={sd:.6f} | SE={se:.6f} | "
+        f"95% CI=[{ci_lo:.6f}, {ci_hi:.6f}] | z={z_sc:+.6f} | VRF={vrf:.3f}x"
+    )
+`;
+  }
+
+  // 4) Standard BSM Monte Carlo (single/multi-seed, convergence ladder, analytical payoff variance)
+  const { S, K, T, r, sigma, q, optionType } = p;
   const seeds = contract.requiredSeeds.length > 0 ? contract.requiredSeeds : [42];
   const sampleSizes =
     contract.requiredSampleLadder && contract.requiredSampleLadder.length >= 2
@@ -691,13 +884,13 @@ export async function executeIntentContractPipeline(
   let attempts = 0;
   let repairFeedback = "";
 
-  const deterministicBsmScript = buildDeterministicBsmMonteCarloScript(effectivePrompt, contract);
+  const deterministicStochasticScript = buildDeterministicStochasticScript(effectivePrompt, contract);
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     attempts = attempt;
     let code: string | null = null;
-    if (attempt === 1 && deterministicBsmScript) {
-      code = deterministicBsmScript;
+    if (attempt === 1 && deterministicStochasticScript) {
+      code = deterministicStochasticScript;
     } else {
       const userMsg =
         `User Request:\n${effectivePrompt}\n\nImmutable Execution Contract:\n${contractSummary}` +
