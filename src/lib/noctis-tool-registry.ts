@@ -578,7 +578,7 @@ export const SOVEREIGN_TOOLS: SovereignToolDefinition[] = [
     domainName: "SPACE_GEODESY_VLBI",
     title: "Space Geodesy, VLBI Delay & General Relativistic Deflection",
     description: "Evaluates geometric group delay, General Relativistic gravitational time delay (Shapiro effect), and tectonic baseline plate motion.",
-    keywords: ["vlbi", "space geodesy", "very long baseline interferometry", "shapiro delay", "general relativity", "tectonic drift", "group delay"],
+    keywords: ["vlbi", "space geodesy", "very long baseline interferometry", "shapiro delay", "tectonic drift", "group delay"],
     parameters: [
       { name: "baselineLengthKm", type: "number", description: "Intercontinental baseline in km", required: true, unit: "km", default: 6000.0, patterns: [/baseline\s*[:=]?\s*([\d,.]+)\s*km/i] },
       { name: "sourceDeclinationDeg", type: "number", description: "Radio source declination in degrees", required: true, unit: "°", default: 22.0, patterns: [/declination\s*[:=]?\s*([\d,.]+)\s*°?/i] },

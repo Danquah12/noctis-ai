@@ -474,7 +474,12 @@ function detectRuleIdFromQuestion(q: string, explicitRuleIdOnly: boolean): strin
 
   if (/\breynolds\s*(?:number|flow|regime)?\b/i.test(q)) return "ENG-REYNOLDS";
   if (/\bohm(?:'?s)?\s*law\b/i.test(q)) return "ENG-OHMS-POWER";
-  if (/\bideal\s*gas\b|\bpv\s*=\s*nrt\b/i.test(q)) return "SCI-IDEAL-GAS";
+  if (
+    (/\bideal\s*gas\b|\bpv\s*=\s*nrt\b/i.test(q)) &&
+    !/\b(?:entropy|heat\s+capacity|in\s+terms\s+of|adiabatic\s+index|gamma|isothermal\s+expansion)\b/i.test(q)
+  ) {
+    return "SCI-IDEAL-GAS";
+  }
   if (/\bhenderson[\s-]*hasselbalch\b/i.test(q)) return "SCI-HENDERSON-HASSELBALCH";
   if (/\bpoa&?m\s*(?:remediation\s*)?sla\b/i.test(q)) return "RMF-POAM-SLA";
   if (/\bkatz\s*(?:corrected\s*)?(?:serum\s*)?sodium\b/i.test(q)) return "CLIN-CORRECTED-NA";
@@ -501,6 +506,14 @@ export async function tryExecuteNdkrsDeterministicRuleFromChat(
 
   const exec = evaluateDeterministicRule(ruleId, inputs);
   if (!exec.ok && exec.verdict === "NOT_IMPLEMENTED") return null;
+  if (
+    !exec.ok &&
+    exec.verdict === "MISSING_INPUTS" &&
+    !options?.explicitRuleIdOnly &&
+    !new RegExp(`\\b${ruleId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(q)
+  ) {
+    return null;
+  }
 
   const outputsMd = Object.entries(exec.outputs)
     .map(([k, v]) => `- **${k}:** \`${typeof v === "object" ? JSON.stringify(v) : String(v)}\``)

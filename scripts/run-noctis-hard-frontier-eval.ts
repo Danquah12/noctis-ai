@@ -78,7 +78,7 @@ const CASES: HardCase[] = [
     id: "H-GPQA-01",
     pillar: "2. GPQA Diamond PhD STEM",
     turns: [{ role: "user", content: "In quantum mechanics, for a spin-1/2 particle in an eigenstate of S_z with eigenvalue +hbar/2, what is the probability of measuring S_x = +hbar/2, and what is the commutator [S_x, S_y]?" }],
-    mustMatch: [/1\/2|0\.5|50%/i, /i\s*\\?hbar\s*S_?z|iℏS_?z/i],
+    mustMatch: [/1\/2|0\.5|50%/i, /i\s*(?:\\?hbar|ħ|ℏ)\s*(?:\\hat\{)?S\}?_?z/i],
   },
   {
     id: "H-GPQA-02",
