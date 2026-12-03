@@ -935,8 +935,11 @@ export function handleNaturalCyberSecurityQuery(question: string): string | null
   const careerAnswer = handleNaturalCareerQuery(question);
   if (careerAnswer) return careerAnswer;
 
-  // Authoritative priority for specific CVE queries: route directly to CVE intelligence engine
-  if (/\b(CVE-\d{4}-\d{4,7})\b/i.test(question)) {
+  // Authoritative priority for specific CVE queries (unless a structured SOC/DFIR/APX JSON contract is requested)
+  if (
+    /\b(CVE-\d{4}-\d{4,7})\b/i.test(question) &&
+    !/\breturn\s+only\s+(?:a\s+)?(?:valid\s+)?json\b|NOCTIS-CYBER-(?:LIVE|APX|IR)/i.test(question)
+  ) {
     const vulnAnswer = handleNaturalVulnQuery(question);
     if (vulnAnswer) return vulnAnswer;
   }

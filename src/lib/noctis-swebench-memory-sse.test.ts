@@ -4,6 +4,7 @@ import {
   extractMultiFileRepoFromPrompt,
   extractGitHubCloneTarget,
   isPlainEnglishSweBenchTask,
+  createVerifiedGitHubPullRequest,
 } from "./noctis-swebench-agent.server.ts";
 import { classifySmartAutoTool } from "./noctis-smart-autorouter.server.ts";
 import { needsFrontierReasoningEscalation } from "./noctis-sovereign-llm.server.ts";
@@ -75,5 +76,34 @@ describe("NOCTIS SWE-BENCH AGENT (#3) & BM25 PERSISTENT MEMORY (#4)", () => {
       true,
     );
     assert.equal(needsFrontierReasoningEscalation("What is the capital of France?"), false);
+  });
+
+  it("enforces fail-closed gates on NOCTIS-SWEBENCH-PR-001 (refuses unverified patches & missing token)", async () => {
+    const unverified = await createVerifiedGitHubPullRequest({
+      owner: "octocat",
+      repo: "hello-world",
+      auditId: "SWEBENCH-TEST-1",
+      rootCauseSummary: "Fixed bug",
+      unifiedDiff: "--- a/a.py\n+++ b/a.py",
+      patchedFiles: { "a.py": "x = 1" },
+      verificationState: "PARTIAL_PATCH_UNVERIFIED",
+    });
+    assert.equal(unverified.ok, false);
+    assert.match(unverified.error || "", /VERIFIED_SWEBENCH_TESTS_GREEN/);
+
+    const noToken = await createVerifiedGitHubPullRequest({
+      owner: "octocat",
+      repo: "hello-world",
+      githubToken: "",
+      auditId: "SWEBENCH-TEST-2",
+      rootCauseSummary: "Fixed bug",
+      unifiedDiff: "--- a/a.py\n+++ b/a.py",
+      patchedFiles: { "a.py": "x = 1" },
+      verificationState: "VERIFIED_SWEBENCH_TESTS_GREEN",
+    });
+    if (!process.env.GITHUB_TOKEN) {
+      assert.equal(noToken.ok, false);
+      assert.match(noToken.error || "", /GitHub token required/i);
+    }
   });
 });

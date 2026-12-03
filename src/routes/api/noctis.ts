@@ -1593,6 +1593,25 @@ export const Route = createFileRoute("/api/noctis")({
         const { clipTurn, retainSources } = await import("@/lib/noctis-hard");
         const turns: { role: "user" | "assistant"; content: string; images?: string[] }[] = [];
 
+        // Autonomous Verified GitHub PR Creator (NOCTIS-SWEBENCH-PR-001)
+        if ((body as Record<string, unknown>)?.action === "swebench_create_pr") {
+          const b = body as Record<string, any>;
+          const { createVerifiedGitHubPullRequest } = await import("@/lib/noctis-swebench-agent.server");
+          const prRes = await createVerifiedGitHubPullRequest({
+            owner: String(b.owner || ""),
+            repo: String(b.repo || ""),
+            githubToken: typeof b.githubToken === "string" ? b.githubToken : undefined,
+            auditId: String(b.auditId || `SWEBENCH-${Date.now()}`),
+            rootCauseSummary: String(b.rootCauseSummary || "Verified automated bug fix"),
+            unifiedDiff: String(b.unifiedDiff || ""),
+            patchedFiles: (b.patchedFiles && typeof b.patchedFiles === "object" ? b.patchedFiles : {}) as Record<string, string>,
+            verificationState: b.verificationState,
+            baseBranch: typeof b.baseBranch === "string" ? b.baseBranch : undefined,
+            title: typeof b.title === "string" ? b.title : undefined,
+          });
+          return Response.json(prRes, { status: prRes.ok ? 200 : 400, headers: CORS_HEADERS });
+        }
+
         // Support single prompt/question string for external API clients
         const singlePrompt = typeof body?.prompt === "string" ? body.prompt : typeof body?.question === "string" ? body.question : "";
         if (singlePrompt.trim() && (!Array.isArray(body?.turns) || body.turns.length === 0)) {

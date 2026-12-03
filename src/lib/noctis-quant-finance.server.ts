@@ -64,6 +64,7 @@ function normPdf(x: number): number {
 }
 
 function erfc(x: number): number {
+  if (x === 0) return 1.0;
   const z = Math.abs(x);
   const t = 1.0 / (1.0 + 0.5 * z);
   const ans =

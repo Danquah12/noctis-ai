@@ -4662,6 +4662,8 @@ export function NoctisDesk() {
   const [active, setActive] = useState<string>("");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [liveProgress, setLiveProgress] = useState<Array<{ step: string; detail: string; elapsedMs: number }>>([]);
+  const [liveStreamDraft, setLiveStreamDraft] = useState("");
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -5377,17 +5379,23 @@ export function NoctisDesk() {
           setError("Save that Word file as PDF or DOCX, then upload it again.");
           continue;
         }
-        const text = name.endsWith(".pdf") || file.type === "application/pdf"
+        const rawText = name.endsWith(".pdf") || file.type === "application/pdf"
           ? await textFromPdf(await file.arrayBuffer())
           : name.endsWith(".docx") || file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             ? await textFromDocx(await file.arrayBuffer())
             : name.endsWith(".rtf")
               ? textFromRtf(await file.text())
-              : (await file.text()).slice(0, 18000);
-        if (!text.trim()) {
+              : (await file.text()).slice(0, 24000);
+        if (!rawText.trim()) {
           setError(`${file.name} had no text Noctis could read. A scanned resume needs a text PDF, DOCX, or a photo of the page.`);
           continue;
         }
+        const text =
+          name.endsWith(".csv") || name.endsWith(".tsv")
+            ? `\`\`\`csv\n${rawText.trim()}\n\`\`\``
+            : name.endsWith(".json")
+              ? `\`\`\`json\n${rawText.trim()}\n\`\`\``
+              : rawText;
         next.push({ id: makeId(), name: file.name || "File", kind: "text", text });
       } catch {
         setError(`${file.name} could not be read.`);
@@ -5426,6 +5434,8 @@ export function NoctisDesk() {
     const token = ++run.current;
     const replyStartedAt = Date.now();
     setError("");
+    setLiveProgress([]);
+    setLiveStreamDraft("");
     setBusy(true);
     setThreads((rows) => rows.map((row) => (row.id === id ? { ...row, title, turns } : row)));
     let answer = "";
@@ -5500,61 +5510,136 @@ export function NoctisDesk() {
       shots = hallPictures(askedText).map((shot) => shot.src);
     } else try {
       rememberRule(askedText, person);
-      const result = await askNoctis({
-        data: {
-          turns: turnsForApi(turns, id, person),
-          desk: isCodeOrSecurity ? "chat" : desk,
-          think,
-          code: code || isCodeOrSecurity,
-          skill: isTrainCmd ? "talk" : useSkill || "talk",
-          engine: activeEngineId,
-          level: depthLock === "auto"
-            ? levelFromProgress(
-                turns.filter((turn) => turn.role === "user").at(-1)?.content || "",
-                learningBoard(
-                  posts.filter((post) => post.teach).map((post) => ({
-                    id: post.id,
-                    title: post.teach.hook || post.caption,
-                    text: `${post.teach.stamp} ${post.teach.hook} ${post.caption}`,
-                  })),
-                  played,
-                  Object.keys(passedMap).filter((id) => passedMap[id]),
-                ).bars,
-              )
-            : depthLock,
-          language: spoken,
-          brain: getBrainForEngine(getBrainConfig(), resolveNoctisEngine(activeEngineId).preferredProviderHint),
-          context: (() => {
-            try {
-              const isTempSession = priv || Boolean(live.current?.temp);
-              const voiceContext = voiceRef.current
-                ? "VOICE MODE CONVERSATION ACTIVE: You are speaking aloud live to the user via Noctis Voice. Give complete, articulate, highly intelligible, and natural conversational answers. Formulate every sentence clearly for spoken audio — avoid raw markdown tables, ascii charts, or dense code blocks unless explicitly requested. Conclude every thought and sentence completely."
-                : "";
-              return [
-                isTempSession
-                  ? "TEMPORARY CHAT ACTIVE: Do not reference prior chat history, saved user memory, or custom instructions."
-                  : formatContext(readNoctisContext(
-                      threads.filter((row) => row.title !== "New chat").map((row) => row.title),
-                      place,
-                    )),
-                voiceContext,
-                isTempSession ? "" : savedRules(person),
-                getNoctisPersonalizedContext({ skipAll: isTempSession }),
-                getActiveProjectContext(),
-                getActiveCustomAgentContext(),
-              ].filter(Boolean).join("\n\n");
-            } catch {
-              return savedRules(person);
+      const requestPayload = {
+        turns: turnsForApi(turns, id, person),
+        desk: isCodeOrSecurity ? "chat" : desk,
+        think,
+        code: code || isCodeOrSecurity,
+        skill: isTrainCmd ? "talk" : useSkill || "talk",
+        engine: activeEngineId,
+        level: depthLock === "auto"
+          ? levelFromProgress(
+              turns.filter((turn) => turn.role === "user").at(-1)?.content || "",
+              learningBoard(
+                posts.filter((post) => post.teach).map((post) => ({
+                  id: post.id,
+                  title: post.teach.hook || post.caption,
+                  text: `${post.teach.stamp} ${post.teach.hook} ${post.caption}`,
+                })),
+                played,
+                Object.keys(passedMap).filter((id) => passedMap[id]),
+              ).bars,
+            )
+          : depthLock,
+        language: spoken,
+        brain: getBrainForEngine(getBrainConfig(), resolveNoctisEngine(activeEngineId).preferredProviderHint),
+        context: (() => {
+          try {
+            const isTempSession = priv || Boolean(live.current?.temp);
+            const voiceContext = voiceRef.current
+              ? "VOICE MODE CONVERSATION ACTIVE: You are speaking aloud live to the user via Noctis Voice. Give complete, articulate, highly intelligible, and natural conversational answers. Formulate every sentence clearly for spoken audio — avoid raw markdown tables, ascii charts, or dense code blocks unless explicitly requested. Conclude every thought and sentence completely."
+              : "";
+            return [
+              isTempSession
+                ? "TEMPORARY CHAT ACTIVE: Do not reference prior chat history, saved user memory, or custom instructions."
+                : formatContext(readNoctisContext(
+                    threads.filter((row) => row.title !== "New chat").map((row) => row.title),
+                    place,
+                  )),
+              voiceContext,
+              isTempSession ? "" : savedRules(person),
+              getNoctisPersonalizedContext({ skipAll: isTempSession }),
+              getActiveProjectContext(),
+              getActiveCustomAgentContext(),
+            ].filter(Boolean).join("\n\n");
+          } catch {
+            return savedRules(person);
+          }
+        })(),
+      };
+
+      // Primary path: Live SSE Progress + Progressive Token Stream (/api/noctis stream: true)
+      let streamedOk = false;
+      try {
+        const sseRes = await fetch("/api/noctis", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "text/event-stream" },
+          body: JSON.stringify({ ...requestPayload, stream: true }),
+        });
+        if (sseRes.ok && sseRes.body && (sseRes.headers.get("content-type") || "").includes("text/event-stream")) {
+          const reader = sseRes.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let sseThink = "";
+          let sseVisible = "";
+          let sseRouteStamp: Record<string, unknown> | null = null;
+          let sseErr = "";
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (run.current !== token) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split("\n\n");
+            buffer = blocks.pop() || "";
+            for (const block of blocks) {
+              const lines = block.split("\n");
+              let evName = "message";
+              let evData = "";
+              for (const line of lines) {
+                if (line.startsWith("event:")) evName = line.slice(6).trim();
+                else if (line.startsWith("data:")) evData += line.slice(5).trim();
+              }
+              if (!evData) continue;
+              try {
+                const payload = JSON.parse(evData) as Record<string, any>;
+                if (evName === "status" || evName === "progress") {
+                  const detail = String(payload.detail || payload.label || payload.step || "Processing...");
+                  const step = String(payload.step || evName);
+                  const elapsedMs = Number(payload.elapsedMs || Date.now() - replyStartedAt);
+                  setLiveProgress((prev) => [...prev.slice(-6), { step, detail, elapsedMs }]);
+                } else if (evName === "thinking" && typeof payload.text === "string") {
+                  sseThink = payload.text;
+                } else if (evName === "delta" && typeof payload.text === "string") {
+                  sseVisible += payload.text;
+                  setLiveStreamDraft(sseVisible);
+                } else if (evName === "done") {
+                  if (payload.route && typeof payload.route === "object") sseRouteStamp = payload.route;
+                } else if (evName === "error" && typeof payload.error === "string") {
+                  sseErr = payload.error;
+                }
+              } catch {
+                /* ignore malformed SSE frame */
+              }
             }
-          })(),
-        },
-      });
-      const picked = pickAnswer(result);
-      answer = picked.answer;
-      failure = picked.failure;
+          }
+
+          if (sseVisible.trim()) {
+            const thinkWrapped = sseThink ? `<think>\n${sseThink}\n</think>\n\n${sseVisible}` : sseVisible;
+            answer = sseRouteStamp
+              ? `${thinkWrapped}\n<!-- noctis-route:${JSON.stringify(sseRouteStamp)} -->`
+              : thinkWrapped;
+            streamedOk = true;
+          } else if (sseErr) {
+            failure = sseErr;
+            streamedOk = true;
+          }
+        }
+      } catch {
+        /* fallback cleanly to askNoctis server function */
+      }
+
+      if (!streamedOk) {
+        const result = await askNoctis({ data: requestPayload });
+        const picked = pickAnswer(result);
+        answer = picked.answer;
+        failure = picked.failure;
+      }
     } catch (err) {
       failure = err instanceof Error && err.message ? err.message : "Noctis could not finish that answer.";
     }
+    setLiveProgress([]);
+    setLiveStreamDraft("");
     if (run.current !== token) return "";
     if (!answer) {
       setError(failure || "Noctis did not get an answer back.");
@@ -5577,6 +5662,8 @@ export function NoctisDesk() {
   async function paint(id: string, turns: Turn[], title: string, prompt: string) {
     const token = ++run.current;
     setError("");
+    setLiveProgress([]);
+    setLiveStreamDraft("");
     setBusy(true);
     setThreads((rows) => rows.map((row) => (row.id === id ? { ...row, title, turns } : row)));
     let image = "";
@@ -5610,6 +5697,8 @@ export function NoctisDesk() {
     const style = songStyle(prompt) || (song ? "soul" : "");
     const token = ++run.current;
     setError("");
+    setLiveProgress([]);
+    setLiveStreamDraft("");
     setBusy(true);
     setThreads((rows) => rows.map((row) => (row.id === id ? { ...row, title, turns } : row)));
     const attached = [...turns].reverse().find((turn) => turn.role === "user")?.images?.[0] || "";
@@ -10484,10 +10573,44 @@ export function NoctisDesk() {
                     <p className="text-sm text-zinc-500">
                       {imagine ? "Imagine is making the picture and the film…" : "Noctis is drawing…"}
                     </p>
-                  ) : (() => {
-                    const activeEngine = resolveNoctisEngine(activeEngineId);
-                    return <NoctisLiveThinkingPanel label={activeEngine.thinkingLabel} stages={activeEngine.thinkingStages} />;
-                  })()
+                  ) : (
+                    <div className="space-y-3" data-testid="noctis-live-execution-panel">
+                      {liveProgress.length > 0 ? (
+                        <div className="rounded-2xl border border-emerald-500/25 bg-emerald-950/20 px-4 py-3 text-xs text-zinc-200 backdrop-blur-sm">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="inline-flex items-center gap-2 font-semibold text-emerald-300">
+                              <span className="size-2 animate-pulse rounded-full bg-emerald-400" />
+                              Live Execution Telemetry (NOCTIS-SSE-STREAM-001)
+                            </span>
+                            <span className="font-mono text-[11px] text-zinc-400">
+                              {liveProgress[liveProgress.length - 1]?.elapsedMs ?? 0} ms
+                            </span>
+                          </div>
+                          <div className="space-y-1">
+                            {liveProgress.map((ev, idx) => (
+                              <div key={`${ev.step}-${idx}`} className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="truncate text-zinc-300">
+                                  <span className="mr-1.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                    {ev.step}
+                                  </span>
+                                  {ev.detail}
+                                </span>
+                                <span className="shrink-0 font-mono text-[10px] text-zinc-500">{ev.elapsedMs}ms</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (() => {
+                        const activeEngine = resolveNoctisEngine(activeEngineId);
+                        return <NoctisLiveThinkingPanel label={activeEngine.thinkingLabel} stages={activeEngine.thinkingStages} />;
+                      })()}
+                      {liveStreamDraft ? (
+                        <div className="rounded-2xl border border-white/10 bg-[#1a1a1a]/80 px-4 py-3 text-sm leading-relaxed text-zinc-200 whitespace-pre-wrap">
+                          {liveStreamDraft}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
                 ) : null}
                 {error ? <p className="text-sm text-red-400">{error}</p> : null}
               </div>

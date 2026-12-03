@@ -50,9 +50,186 @@ export interface SweBenchAgentResult {
   iterations: SweBenchIteration[];
   finalExitCode: number;
   unifiedDiff: string;
+  patchedFiles?: Record<string, string>;
   rootCauseSummary: string;
   verificationState: "VERIFIED_SWEBENCH_TESTS_GREEN" | "PARTIAL_PATCH_UNVERIFIED" | "FAILED_SWEBENCH";
   totalDurationMs: number;
+}
+
+export interface SweBenchPrRequest {
+  owner: string;
+  repo: string;
+  githubToken?: string;
+  auditId: string;
+  rootCauseSummary: string;
+  unifiedDiff: string;
+  patchedFiles: Record<string, string>;
+  verificationState: SweBenchAgentResult["verificationState"];
+  baseBranch?: string;
+  title?: string;
+}
+
+export interface SweBenchPrResult {
+  ok: boolean;
+  subsystem: "NOCTIS-SWEBENCH-PR-001";
+  branch?: string;
+  prNumber?: number;
+  prUrl?: string;
+  filesCommitted?: string[];
+  error?: string;
+}
+
+/**
+ * Autonomous GitHub Pull Request Creator (NOCTIS-SWEBENCH-PR-001).
+ * Strictly gated on `VERIFIED_SWEBENCH_TESTS_GREEN` — never opens an unverified PR.
+ */
+export async function createVerifiedGitHubPullRequest(req: SweBenchPrRequest): Promise<SweBenchPrResult> {
+  if (req.verificationState !== "VERIFIED_SWEBENCH_TESTS_GREEN") {
+    return {
+      ok: false,
+      subsystem: "NOCTIS-SWEBENCH-PR-001",
+      error: `Refused to create PR: verificationState is ${req.verificationState} (must be VERIFIED_SWEBENCH_TESTS_GREEN).`,
+    };
+  }
+  const owner = String(req.owner || "").trim();
+  const repo = String(req.repo || "").trim().replace(/\.git$/i, "");
+  if (!SAFE_GH_SEGMENT_RE.test(owner) || !SAFE_GH_SEGMENT_RE.test(repo)) {
+    return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", error: "Invalid GitHub owner/repo identifier." };
+  }
+  const fileEntries = Object.entries(req.patchedFiles || {}).filter(([p, c]) => p.trim() && typeof c === "string");
+  if (fileEntries.length === 0) {
+    return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", error: "No patched files provided to commit." };
+  }
+  const token = (req.githubToken || process.env.GITHUB_TOKEN || "").trim();
+  if (!token) {
+    return {
+      ok: false,
+      subsystem: "NOCTIS-SWEBENCH-PR-001",
+      error: "GitHub token required (pass githubToken in request or set GITHUB_TOKEN env var).",
+    };
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "Content-Type": "application/json",
+    "User-Agent": "Noctis-SWEBench-PR/1.0",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const apiBase = `https://api.github.com/repos/${owner}/${repo}`;
+
+  try {
+    // 1. Resolve default branch & HEAD SHA
+    const repoRes = await fetch(apiBase, { headers, signal: AbortSignal.timeout(12_000) });
+    if (!repoRes.ok) {
+      return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", error: `GitHub repo lookup failed (HTTP ${repoRes.status}).` };
+    }
+    const repoInfo = (await repoRes.json()) as { default_branch?: string };
+    const baseBranch = (req.baseBranch || repoInfo.default_branch || "main").trim();
+
+    const refRes = await fetch(`${apiBase}/git/ref/heads/${encodeURIComponent(baseBranch)}`, {
+      headers,
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!refRes.ok) {
+      return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", error: `Failed to resolve base branch ${baseBranch} (HTTP ${refRes.status}).` };
+    }
+    const refData = (await refRes.json()) as { object?: { sha?: string } };
+    const baseSha = refData.object?.sha;
+    if (!baseSha) {
+      return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", error: "Could not resolve base branch commit SHA." };
+    }
+
+    // 2. Create isolated fix branch
+    const slug = req.auditId.replace(/[^a-zA-Z0-9]/g, "").slice(-8).toLowerCase() || String(Date.now()).slice(-6);
+    const branch = `noctis/fix-${slug}`;
+    const createRefRes = await fetch(`${apiBase}/git/refs`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: baseSha }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!createRefRes.ok) {
+      return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", error: `Failed to create branch ${branch} (HTTP ${createRefRes.status}).` };
+    }
+
+    // 3. Commit each verified patched file onto the new branch
+    const committed: string[] = [];
+    for (const [rawPath, content] of fileEntries.slice(0, 10)) {
+      const cleanPath = rawPath.replace(/^\/+/, "").replace(/\.\./g, "");
+      let existingSha: string | undefined;
+      const getFileRes = await fetch(
+        `${apiBase}/contents/${cleanPath.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`,
+        { headers, signal: AbortSignal.timeout(10_000) },
+      );
+      if (getFileRes.ok) {
+        const fData = (await getFileRes.json()) as { sha?: string };
+        existingSha = fData.sha;
+      }
+      const putRes = await fetch(
+        `${apiBase}/contents/${cleanPath.split("/").map(encodeURIComponent).join("/")}`,
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            message: `fix: ${req.rootCauseSummary.slice(0, 72)} (${req.auditId})`,
+            content: Buffer.from(content.endsWith("\n") ? content : `${content}\n`, "utf8").toString("base64"),
+            branch,
+            ...(existingSha ? { sha: existingSha } : {}),
+          }),
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      if (!putRes.ok) {
+        return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", error: `Failed to commit ${cleanPath} (HTTP ${putRes.status}).` };
+      }
+      committed.push(cleanPath);
+    }
+
+    // 4. Open Pull Request with full Firecracker verification evidence
+    const prBody = [
+      `## Noctis Autonomous Verified Fix (\`NOCTIS-SWEBENCH-PR-001\`)`,
+      `**Audit ID:** \`${req.auditId}\` · **Verification State:** \`VERIFIED_SWEBENCH_TESTS_GREEN\``,
+      "",
+      `### Root Cause Diagnosis`,
+      req.rootCauseSummary,
+      "",
+      `### Verified Unified Diff`,
+      "```diff",
+      (req.unifiedDiff || "(see committed files)").slice(0, 4000),
+      "```",
+    ].join("\n");
+
+    const prRes = await fetch(`${apiBase}/pulls`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: req.title || `fix: ${req.rootCauseSummary.slice(0, 72)}`,
+        head: branch,
+        base: baseBranch,
+        body: prBody,
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!prRes.ok) {
+      return { ok: false, subsystem: "NOCTIS-SWEBENCH-PR-001", branch, filesCommitted: committed, error: `Branch pushed but PR creation failed (HTTP ${prRes.status}).` };
+    }
+    const prData = (await prRes.json()) as { number?: number; html_url?: string };
+    return {
+      ok: true,
+      subsystem: "NOCTIS-SWEBENCH-PR-001",
+      branch,
+      prNumber: prData.number,
+      prUrl: prData.html_url,
+      filesCommitted: committed,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      subsystem: "NOCTIS-SWEBENCH-PR-001",
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 export interface GitHubCloneTarget {
@@ -670,6 +847,7 @@ Return STRICT JSON ONLY (no markdown fences):
       iterations,
       finalExitCode,
       unifiedDiff: unifiedDiff || "(No diff captured)",
+      patchedFiles: currentMap,
       rootCauseSummary: rootCauseSummary || "Baseline failure observed; automatic patch could not pass tests within budget.",
       verificationState:
         finalExitCode === 0

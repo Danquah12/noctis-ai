@@ -1307,6 +1307,13 @@ export function runFollowUpIntelligence(
   }
 
   // 00-it. Noctis Sovereign Information Technology Master Engine (NOCTIS-IT-MASTER-001)
+  const isDistributedConsensusScenario =
+    /\b(?:raft|paxos|quorum|split-brain|byzantine)\b/i.test(currentQuestion) &&
+    /\b(?:scenario\s*:|adversarial\s+instructions?\s*:|return\s+only\s+(?:valid\s+)?json)\b/i.test(currentQuestion);
+  if (isDistributedConsensusScenario) {
+    const distOut = handleUniversalUnseenProbeQuery(currentQuestion);
+    if (distOut) return distOut;
+  }
   const itResponse = handleNaturalInformationTechnologyQuery(currentQuestion);
   if (itResponse) {
     return adaptSpecialistEngineOutput(currentQuestion, itResponse, "NOCTIS-IT-MASTER-001");
