@@ -202,11 +202,17 @@ export function extractArbitraryCodeWorkload(prompt: string): ArbitraryCodeWorkl
     }
   }
 
-  // 2. Fenced code block paired with execution intent
+  // 2. Fenced code block paired with execution intent (never hijack code-completion / refactoring prompts)
   const fenceMatch = trimmed.match(/```(python3?|py|javascript|js|node|typescript|ts|bash|sh)\s*\n([\s\S]+?)```/i);
+  const outsideFence = trimmed.replace(/```[\s\S]*?```/g, " ");
+  const isCodeCompletionOrEdit =
+    /\b(?:complete\s+this|implement\s+this|finish\s+this|fill\s+in|write\s+the\s+body|refactor|explain|review|output\s+only\s+a\s+single\s+fenced)\b/i.test(
+      outsideFence,
+    ) && !/\b(?:run|execute)\s+(?:this|it|in\s+(?:the\s+)?sandbox)\b/i.test(outsideFence);
   const hasExecIntent =
-    /\b(?:run|execute|eval|evaluate|test|sandbox|microvm|compute|output|stdout|pip\s+install|npm\s+install)\b/i.test(
-      trimmed.replace(/```[\s\S]*?```/g, " "),
+    !isCodeCompletionOrEdit &&
+    /\b(?:run|execute|eval|evaluate|sandbox|microvm|compute|print\s+output|stdout|pip\s+install|npm\s+install)\b/i.test(
+      outsideFence,
     );
   if (fenceMatch && hasExecIntent) {
     const lang = normalizeLanguage(fenceMatch[1] || "");

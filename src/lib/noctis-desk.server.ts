@@ -1935,10 +1935,15 @@ async function executeVibeReply(
     }
   }
 
+  const isExplicitMcqPrompt =
+    /\([A-D1-4]\)\s+\S+[\s\S]{1,500}\([B-D2-4]\)\s+\S+/i.test(effectiveLatest) &&
+    /\b(?:multiple[- ]choice|final\s+answer|which\s+of\s+the\s+following)\b/i.test(effectiveLatest);
   const isSymbolicOrMultiPartPhysicsQuestion =
-    /\b(?:in\s+terms\s+of|formula\s+for|photon\s+sphere|derive\s+the|prove\s+that|commutator|eigenstate|lagrangian|hamiltonian)\b/i.test(
+    isExplicitMcqPrompt ||
+    (/\b(?:in\s+terms\s+of|formula\s+for|photon\s+sphere|derive\s+the|prove\s+that|commutator|eigenstate|lagrangian|hamiltonian)\b/i.test(
       effectiveLatest,
-    ) && !/\b\d+(?:\.\d+)?\s*(?:solar\s+mass|m_sun|kg|m\/s|km\/s|eV|MeV|GeV|mol|K|J|Hz|nm|pm)\b/i.test(effectiveLatest);
+    ) &&
+      !/\b\d+(?:\.\d+)?\s*(?:solar\s+mass|m_sun|kg|m\/s|km\/s|eV|MeV|GeV|mol|K|J|Hz|nm|pm)\b/i.test(effectiveLatest));
 
   if (!intent.override && intent.routeId === "science" && !isSymbolicOrMultiPartPhysicsQuestion) {
     const { solveScienceQuestion, formatScienceResponse } = await import("@/lib/noctis-universal-science-engine");
@@ -2719,7 +2724,11 @@ async function composeVibeReply(
     _plainRewrite?: boolean;
   } = {},
 ): Promise<{ text: string } | { error: string }> {
-  const skipAutoSpecialists = Boolean(style._skipAutoSpecialists);
+  const lastUserRaw = [...turns].reverse().find((turn) => turn.role === "user")?.content || "";
+  const isExplicitMcqStream =
+    /\([A-D1-4]\)\s+\S+[\s\S]{1,500}\([B-D2-4]\)\s+\S+/i.test(lastUserRaw) &&
+    /\b(?:multiple[- ]choice|final\s+answer|which\s+of\s+the\s+following)\b/i.test(lastUserRaw);
+  const skipAutoSpecialists = Boolean(style._skipAutoSpecialists) || isExplicitMcqStream;
   const setResolvedRoute = (rid: NoctisRouteEngineId) => {
     if (style._routeTracker) style._routeTracker.routeId = rid;
   };

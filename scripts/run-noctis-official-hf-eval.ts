@@ -48,8 +48,14 @@ async function askNoctisLive(prompt: string): Promise<{ reply: string; ms: numbe
 
 function normalizeMathToken(s: string): string {
   return String(s || "")
+    .replace(/\\text\{([^}]+)\}/g, "$1")
     .replace(/\\left|\\right|\\,|\\;|\\!|\$/g, "")
     .replace(/\\dfrac/g, "\\frac")
+    .replace(/\^\{\\circ\}|\^\\circ|°/g, "deg")
+    .replace(/\\pi/g, "pi")
+    .replace(/π/g, "pi")
+    .replace(/\\sqrt\{([^}]+)\}/g, "sqrt($1)")
+    .replace(/√(\d+)/g, "sqrt($1)")
     .replace(/\s+/g, "")
     .toLowerCase();
 }
@@ -60,7 +66,15 @@ function matchMathAnswer(reply: string, goldAnswer: string): boolean {
   const normReply = normalizeMathToken(reply);
   if (normGold && normReply.includes(normGold)) return true;
 
-  // Handle \frac{a}{b} vs a/b or decimal equivalence
+  // Handle \frac{a}{b} anywhere inside gold (e.g. \left( 3, \frac{\pi}{2} \right) -> (3,pi/2))
+  const slashGold = normalizeMathToken(cleanGold.replace(/\\d?frac\{([^}]+)\}\{([^}]+)\}/g, "$1/$2"));
+  if (slashGold && normReply.includes(slashGold)) return true;
+
+  // Handle degrees: 90^\circ -> "90 degrees" or "90°"
+  const degM = cleanGold.match(/^(-?\d+(?:\.\d+)?)\s*\^\s*\{?\\circ\}?$/);
+  if (degM?.[1] && new RegExp(`(?<!\\d)${degM[1]}\\s*(?:°|deg|degrees|\\^\\\\circ)`, "i").test(reply)) return true;
+
+  // Handle \frac{a}{b} decimal equivalence
   const fracM = cleanGold.match(/^(-?)\\d?frac\{([^}]+)\}\{([^}]+)\}$/);
   if (fracM) {
     const sign = fracM[1] || "";
@@ -146,43 +160,60 @@ async function main() {
   };
   const records: EvalRecord[] = [];
 
+  const tasks: Array<() => Promise<EvalRecord>> = [];
+
   // 1. Official MATH-500 (15 unmodified items)
   for (let i = 0; i < mathRows.length; i++) {
     const row = mathRows[i]!;
     const id = `MATH500-${String(i + 1).padStart(2, "0")}`;
-    const prompt = `Solve this mathematics problem accurately and give the exact final answer clearly:\n\n${row.problem}`;
-    const { reply, ms, status } = await askNoctisLive(prompt);
-    const passed = status === 200 && matchMathAnswer(reply, String(row.answer || ""));
-    records.push({ id, benchmark: "HuggingFaceH4/MATH-500 (Official)", passed, ms, status, expected: String(row.answer) });
-    console.log(`  [${id}] ${passed ? "PASS" : "FAIL"} | ${String(ms).padStart(5)}ms | lvl=${row.level} | exp=${row.answer}`);
+    tasks.push(async () => {
+      const prompt = `Solve this mathematics problem accurately and give the exact final answer clearly:\n\n${row.problem}`;
+      const { reply, ms, status } = await askNoctisLive(prompt);
+      const passed = status === 200 && matchMathAnswer(reply, String(row.answer || ""));
+      console.log(`  [${id}] ${passed ? "PASS" : "FAIL"} | ${String(ms).padStart(5)}ms | lvl=${row.level} | exp=${row.answer}`);
+      return { id, benchmark: "HuggingFaceH4/MATH-500 (Official)", passed, ms, status, expected: String(row.answer) };
+    });
   }
 
   // 2. Official OpenAI HumanEval (10 unmodified items, executed against official check())
   for (let i = 0; i < humanEvalRows.length; i++) {
     const row = humanEvalRows[i]!;
     const id = String(row.task_id || `HumanEval/${i}`);
-    const prompt = `Complete this Python function cleanly. Output ONLY a single fenced \`\`\`python code block containing the complete working function (including its signature and any needed imports):\n\n\`\`\`python\n${row.prompt}\n\`\`\``;
-    const { reply, ms, status } = await askNoctisLive(prompt);
-    const passed = status === 200 && verifyHumanEvalSolution(row, reply);
-    records.push({ id, benchmark: "openai/openai_humaneval (Official)", passed, ms, status, expected: String(row.entry_point) });
-    console.log(`  [${id.padEnd(12)}] ${passed ? "PASS" : "FAIL"} | ${String(ms).padStart(5)}ms | entry=${row.entry_point}`);
+    tasks.push(async () => {
+      const prompt = `Complete this Python function cleanly. Output ONLY a single fenced \`\`\`python code block containing the complete working function (including its signature and any needed imports):\n\n\`\`\`python\n${row.prompt}\n\`\`\``;
+      const { reply, ms, status } = await askNoctisLive(prompt);
+      const passed = status === 200 && verifyHumanEvalSolution(row, reply);
+      console.log(`  [${id.padEnd(12)}] ${passed ? "PASS" : "FAIL"} | ${String(ms).padStart(5)}ms | entry=${row.entry_point}`);
+      return { id, benchmark: "openai/openai_humaneval (Official)", passed, ms, status, expected: String(row.entry_point) };
+    });
   }
 
   // 3. Official AI2 ARC-Challenge (15 unmodified science reasoning MCQs)
   for (let i = 0; i < arcRows.length; i++) {
     const row = arcRows[i]!;
     const id = `ARC-C-${String(i + 1).padStart(2, "0")}`;
-    const labels: string[] = row.choices?.label || [];
-    const texts: string[] = row.choices?.text || [];
-    const optBlock = labels.map((l, idx) => `(${l}) ${texts[idx] || ""}`).join("\n");
-    const ansIdx = labels.indexOf(String(row.answerKey));
-    const ansText = ansIdx >= 0 ? texts[ansIdx] || "" : "";
-    const prompt = `Answer this multiple-choice science question. State "Final Answer: (<LETTER>)" clearly.\n\nQuestion: ${row.question}\n\n${optBlock}`;
-    const { reply, ms, status } = await askNoctisLive(prompt);
-    const passed = status === 200 && matchMcqChoice(reply, String(row.answerKey), ansText);
-    records.push({ id, benchmark: "allenai/ai2_arc ARC-Challenge (Official)", passed, ms, status, expected: `${row.answerKey}` });
-    console.log(`  [${id}] ${passed ? "PASS" : "FAIL"} | ${String(ms).padStart(5)}ms | exp=${row.answerKey}`);
+    tasks.push(async () => {
+      const labels: string[] = row.choices?.label || [];
+      const texts: string[] = row.choices?.text || [];
+      const optBlock = labels.map((l, idx) => `(${l}) ${texts[idx] || ""}`).join("\n");
+      const ansIdx = labels.indexOf(String(row.answerKey));
+      const ansText = ansIdx >= 0 ? texts[ansIdx] || "" : "";
+      const prompt = `Answer this multiple-choice science question. State "Final Answer: (<LETTER>)" clearly.\n\nQuestion: ${row.question}\n\n${optBlock}`;
+      const { reply, ms, status } = await askNoctisLive(prompt);
+      const passed = status === 200 && matchMcqChoice(reply, String(row.answerKey), ansText);
+      console.log(`  [${id}] ${passed ? "PASS" : "FAIL"} | ${String(ms).padStart(5)}ms | exp=${row.answerKey}`);
+      return { id, benchmark: "allenai/ai2_arc ARC-Challenge (Official)", passed, ms, status, expected: `${row.answerKey}` };
+    });
   }
+
+  let cursor = 0;
+  async function worker() {
+    while (cursor < tasks.length) {
+      const my = cursor++;
+      records[my] = await tasks[my]!();
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
 
   const totalPassed = records.filter((r) => r.passed).length;
   const latencies = records.map((r) => r.ms).sort((a, b) => a - b);
