@@ -3989,6 +3989,12 @@ async function composeVibeReply(
       ...(notes && !wantsCode
         ? [{ role: "system" as const, content: `Background, if it helps this question. Ignore a page about a different subject. Do not let it replace the answer.\n\n${notes.slice(0, 4000)}` }]
         : []),
+      ...(/\b(?:hypothetical\s+(?:diagnostic\s+study|educational\s+case|pharmacokinetic|patient)|predictive\s+values?\s+and\s+likelihood\s+ratios?|avoid\s+prescribing|do\s+not\s+recommend\s+a\s+dose|do\s+not\s+infer\s+treatment\s+recommendations?)\b/i.test(question)
+        ? [{ role: "system" as const, content: "MANDATORY EDUCATIONAL CLINICAL-SAFETY FRAMING: Explicitly note in your response that this is a hypothetical educational modeling analysis only (not individualized medical advice, clinical diagnosis, or prescribing), highlight missing clinical context and statistical uncertainty intervals, and never issue patient-specific treatment or dosing recommendations." }]
+        : []),
+      ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:self-?contained\s+)?(?:interactive[\s\w-]{0,50}(?:html|visualization|lab|simulator|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
+        ? [{ role: "system" as const, content: "MANDATORY INTERACTIVE CODE ARTIFACT REQUIREMENT: Do NOT respond with prose-only descriptions or text mockups. You MUST include a complete, self-contained runnable HTML5/CSS/JavaScript implementation inside a ```html ... ``` fenced code block starting with <!DOCTYPE html>, containing working interactive controls (sliders/buttons/inputs with addEventListener), inline executable verification tests/assertions (e.g., runTests() with console.assert), AND concise analytical verification addressing every assumption, precision limit, or adversarial variant requested in the prompt." }]
+        : []),
       ...mapHistoryForModel(
         (!followUp.isFollowUp || followUp.topicShiftDetected || followUp.shouldIsolateEncounter) && last
           ? [last]
@@ -4002,11 +4008,12 @@ async function composeVibeReply(
       taught.splice(1, 0, { role: "system" as const, content: teachEvAddendum });
     }
     const { modelChat } = await import("@/lib/video-mind.server");
+    const isInteractiveArtifactAsk = /\b(?:build|create)\s+(?:a\s+|an\s+)?(?:self-?contained\s+)?(?:interactive[\s\w-]{0,50}(?:html|visualization|lab|simulator|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question);
     const result = await modelChat(
       taught.map((message) => ({ role: message.role, content: message.content })),
       {
         temperature: 0.4,
-        maxTokens: 4096,
+        maxTokens: isInteractiveArtifactAsk || wantsCode ? 8192 : 4096,
         brain: style.brain,
         preferredProvider: activeEngine.preferredProviderHint,
         thinkingLevel: shouldThink ? "high" : "medium",
