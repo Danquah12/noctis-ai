@@ -4432,11 +4432,15 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
           </div>
           <span className="text-[11px] text-zinc-400">
             {activeResponseTab === "full"
-              ? /\bVerification State:\*?\*?\s*`?(?:FAILED|UNVERIFIED)`?/i.test(lesson)
-                ? "Unverified / fallback execution notice"
-                : /\bVerification State:\*?\*?\s*`?INDEPENDENTLY_CHECKED_FALLBACK`?/i.test(lesson)
-                  ? "Independently checked fallback output"
-                  : "Complete verified output"
+              ? /\bVerification State:\*?\*?\s*`?(?:FAILED|UNVERIFIED|EXECUTION_FAILED|EXECUTION_NOT_AVAILABLE|SIMULATION_NOT_EXECUTED|REQUIRED_TOOL_NOT_EXECUTED|CODE_GENERATED_NOT_EXECUTED|EXAMPLE_OUTPUT_ONLY)`?/i.test(lesson)
+                ? "Unverified / execution withheld"
+                : /\bVerification State:\*?\*?\s*`?(?:PARTIAL_VERIFICATION|STATISTICAL_EVIDENCE_MISSING|MANDATORY_DELIVERABLE_MISSING|SAMPLE_COUNT_MISMATCH|RANDOM_SEED_MISMATCH|EXECUTION_EVIDENCE_MISSING|EXECUTION_CONTRACT_VIOLATION)`?/i.test(lesson)
+                  ? "Partial verification — inspect contract gate"
+                  : /\bVerification State:\*?\*?\s*`?INDEPENDENTLY_CHECKED_FALLBACK`?/i.test(lesson)
+                    ? "Independently checked fallback output"
+                    : /\bVerification State:\*?\*?\s*`?VERIFIED_[A-Z0-9_]+`?/i.test(lesson)
+                      ? "Complete verified output"
+                      : "Full response"
               : activeResponseTab === "summary"
                 ? "Executive summary & key verdicts"
                 : "Plain-English guide & 1-click user replies"}

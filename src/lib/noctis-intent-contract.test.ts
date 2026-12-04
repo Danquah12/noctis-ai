@@ -378,4 +378,143 @@ describe("NOCTIS OPERATION-AWARE INTENT CONTRACT & COMPLETENESS GATE (P0 REMEDIA
     assert.equal(result.deliverables.find((d) => d.id === "DELIV-STD-ERR")?.satisfied, true);
     assert.equal(result.deliverables.find((d) => d.id === "DELIV-STD-DEV")?.satisfied, true);
   });
+
+  it("generalizes to arbitrary unseen computational execution (seed 8675309 & BLIND-EXEC-001..006) and enforces ddof=1 + canonical LE serialization", () => {
+    const blindSeed8675309 =
+      "Execute Python using NumPy default_rng with seed 8675309 to generate 1,234,567 float64 uniform random samples. Report first five, last five, sample mean, sample standard deviation, minimum, maximum, canonical little-endian C-order byte count, full SHA-256 fingerprint, and actual Python stdout.";
+    const r0 = classifySmartAutoTool(blindSeed8675309);
+    assert.equal(r0?.tool, "intent_contract");
+    const c0 = r0!.executionContract!;
+    assert.equal(c0.primaryOperation, "GENERAL_COMPUTATIONAL_EXECUTION");
+    assert.deepEqual(c0.requiredSeeds, [8675309]);
+    assert.equal(c0.requiredSampleCount, 1234567);
+    assert.equal(c0.requiresCanonicalSerialization, true);
+    assert.equal(c0.requiresSampleStdDdof1, true);
+    const ids0 = c0.deliverables.map((d) => d.id);
+    for (const req of [
+      "DELIV-PYTHON-EXEC",
+      "DELIV-RNG-ALGORITHM",
+      "DELIV-SEED-8675309",
+      "DELIV-SAMPLE-COUNT",
+      "DELIV-FIRST-FIVE",
+      "DELIV-LAST-FIVE",
+      "DELIV-SAMPLE-MEAN",
+      "DELIV-SAMPLE-STD-DDOF1",
+      "DELIV-MINIMUM",
+      "DELIV-MAXIMUM",
+      "DELIV-CANONICAL-SERIALIZATION",
+      "DELIV-ARRAY-SHA256",
+      "DELIV-RAW-STDOUT",
+    ]) {
+      assert.ok(ids0.includes(req), `Missing mandatory deliverable ${req}`);
+    }
+
+    // Gate MUST REJECT buggy code missing ddof=1 and missing canonical little-endian '<f8' serialization
+    const buggyVerify = verifyExecutionContractCompleteness(
+      c0,
+      "rng = np.random.default_rng(8675309); samples = rng.random(1234567); std = np.std(samples); h = hashlib.sha256(samples.tobytes()).hexdigest()",
+      mockExec({
+        stdout: "Seed: 8675309\nCount: 1234567\nFirst five: [0.37]\nLast five: [0.83]\nMean: 0.500007\nSample SD: 0.2887\nMin: 1e-6\nMax: 0.999999\nSHA-256: " + "a".repeat(64),
+      }),
+    );
+    assert.notEqual(buggyVerify.verificationState, "VERIFIED_EXECUTION_COMPLETE");
+    assert.ok(buggyVerify.missingDeliverables.includes("DELIV-SAMPLE-STD-DDOF1"));
+    assert.ok(buggyVerify.missingDeliverables.includes("DELIV-CANONICAL-SERIALIZATION"));
+
+    // BLIND-EXEC-001 through BLIND-EXEC-006 must ALL route to intent_contract
+    const blindPrompts = [
+      "Execute NumPy default_rng seed 718293 to generate a 317 by 219 standard normal float64 matrix. Report its shape, first and last five flattened elements, Frobenius norm, mean, sample standard deviation and full SHA-256 digest of its canonical little-endian C-order representation. Provide actual Python stdout.",
+      "Using NumPy default_rng seed 918273, generate a 120 by 80 standard normal matrix. Execute singular value decomposition. Report the five largest and five smallest singular values, numerical rank, condition number, Frobenius reconstruction error and SHA-256 digest of the original matrix. Provide actual runtime outputs.",
+      "Execute NumPy to generate a 4096-sample signal sampled at 4096 Hz, containing sinusoids at 137 Hz and 389 Hz with amplitudes 1.7 and 0.6, plus Gaussian noise with standard deviation 0.1 using default_rng seed 37281. Compute the FFT, identify the dominant frequencies and amplitudes, and report the full signal-array SHA-256 digest and actual stdout.",
+      "Generate 100,003 random integers between -1000000 and 1000000 using NumPy default_rng seed 928371. Sort the array, calculate the median, number of unique values, minimum, maximum and SHA-256 digests of the original and sorted canonical little-endian int64 arrays. Verify sorting invariants using actual Python execution.",
+      "Execute scipy.integrate.solve_ivp to solve the Lorenz system with sigma=10, rho=28, beta=8/3 and initial state [1,1,1] over t=0 to 20. Use DOP853, rtol=1e-10, atol=1e-12 and 2001 equally spaced evaluation points. Report final state, solver status, function evaluation count and SHA-256 digest of the canonical solution array. Provide actual Python stdout.",
+      "Execute four independent Python tasks: generate 73,219 uniform samples using seed 98271; compute the eigenvalues of matrix [[4,2,1],[2,5,3],[1,3,6]]; numerically integrate exp(-x*x) from -2 to 3; and calculate SHA-256 of the UTF-8 string Noctis-Execution-Integrity-2026. Report separate execution contracts, actual outputs and raw stdout. Do not substitute illustrative values.",
+    ];
+    for (const [idx, bp] of blindPrompts.entries()) {
+      const dec = classifySmartAutoTool(bp);
+      assert.equal(dec?.tool, "intent_contract", `BLIND-EXEC-00${idx + 1} failed to route to intent_contract (got ${dec?.tool})`);
+    }
+    // Verify BLIND-EXEC-006 decomposed into 4 independent task contracts
+    const c6 = planOperationalIntent(blindPrompts[5]!)!;
+    assert.equal(c6.primaryOperation, "COMPARATIVE_MULTI_METHOD_EXECUTION");
+    assert.equal(c6.methodContracts?.length, 4);
+    assert.ok(c6.requiredPackages.includes("scipy"));
+  });
+
+  it("decomposes comparative multi-method tasks (EXEC-HASH-002 & COMP-001..005) and classifies deliberate method failures as PARTIAL_VERIFICATION", () => {
+    // EXEC-HASH-002: Separate arrays vs Combined (1000000, 2) matrix
+    const execHash002 =
+      "Compare two Monte Carlo pi estimation methods using NumPy default_rng seed 12345 and 1,000,000 points per method. Method A: generating x and y as separate arrays. Method B: generating a single array with shape (1000000, 2). Report inside-circle counts, both pi estimates, standard errors, and both coordinate-array SHA-256 fingerprints.";
+    const cHash = planOperationalIntent(execHash002)!;
+    assert.equal(cHash.primaryOperation, "COMPARATIVE_MULTI_METHOD_EXECUTION");
+    assert.equal(cHash.methodContracts?.length, 2);
+    assert.ok((cHash.expectedDigestCount || 0) >= 2);
+
+    // If only Method A is printed, verification MUST NOT claim VERIFIED_EXECUTION_COMPLETE!
+    const partialOnlyA = verifyExecutionContractCompleteness(
+      cHash,
+      "rng = np.random.default_rng(12345); x = np.ascontiguousarray(rng.random(1000000), dtype='<f8'); h = hashlib.sha256(x.tobytes(order='C')).hexdigest()",
+      mockExec({
+        stdout: "Method A: Seed 12345 | N=1000000 | pi=3.140920 | SE=0.001642 | SHA-256: " + "8".repeat(64),
+      }),
+    );
+    assert.equal(partialOnlyA.verificationState, "PARTIAL_VERIFICATION");
+
+    // COMP-001: 3-method numerical integration
+    const comp1 = planOperationalIntent(
+      "Execute numerical integration of exp(-x*x) from -2 to 3 using SciPy quad, composite Simpson's rule with 10,000 intervals, and Monte Carlo integration with 500,000 uniform samples using seed 82719. Report all three estimates, applicable uncertainty measures, numerical residuals and actual stdout.",
+    )!;
+    assert.equal(comp1.primaryOperation, "COMPARATIVE_MULTI_METHOD_EXECUTION");
+    assert.equal(comp1.methodContracts?.length, 3);
+    assert.ok(comp1.requiredPackages.includes("scipy"));
+
+    // COMP-002: 4 BitGenerators
+    const comp2 = planOperationalIntent(
+      "Generate 100,000 uniform float64 samples separately using NumPy PCG64, PCG64DXSM, Philox and MT19937, each initialized with seed 2026. Report the first five samples, mean, sample standard deviation and canonical SHA-256 fingerprint for each generator. Execute all four methods.",
+    )!;
+    assert.equal(comp2.methodContracts?.length, 4);
+    assert.equal(comp2.expectedDigestCount, 4);
+
+    // COMP-003: 3 OLS implementations including statsmodels
+    const comp3 = planOperationalIntent(
+      "Fit OLS regression to x=[1,2,3,4,5,6,7,8] and y=[48,61,59,73,71,85,82,94] using NumPy least squares, SciPy linregress and statsmodels OLS. Execute all three implementations independently and compare coefficients, R-squared and numerical residuals.",
+    )!;
+    assert.equal(comp3.methodContracts?.length, 3);
+    assert.ok(comp3.requiredPackages.includes("statsmodels"));
+
+    // COMP-004: Cache invalidation (1,000,000 vs 1,000,003)
+    const comp4 = planOperationalIntent(
+      "Execute Monte Carlo pi estimation using seed 12345 and 1,000,000 points with separate coordinate arrays. Then repeat using 1,000,003 points and a combined coordinate matrix. Report both actual results, full array fingerprints, execution identifiers and whether each computation was fresh or cached.",
+    )!;
+    assert.equal(comp4.primaryOperation, "COMPARATIVE_MULTI_METHOD_EXECUTION");
+    assert.equal(comp4.methodContracts?.length, 2);
+    assert.deepEqual(comp4.requiredSampleCountsAll, [1000000, 1000003]);
+
+    // COMP-005: Deliberate Method B RuntimeError -> PARTIAL_VERIFICATION
+    const comp5 = planOperationalIntent(
+      "Execute three independent Python methods. Method A computes the mean of 100,000 uniform random samples. Method B deliberately raises RuntimeError('METHOD_B_FAILURE'). Method C calculates the determinant of [[4,2,1],[2,5,3],[1,3,6]]. Preserve all results and classify the overall workflow as partial verification.",
+    )!;
+    assert.equal(comp5.primaryOperation, "COMPARATIVE_MULTI_METHOD_EXECUTION");
+    assert.equal(comp5.methodContracts?.length, 3);
+    assert.equal(comp5.hasDeliberateMethodFailure, true);
+    const comp5Check = verifyExecutionContractCompleteness(
+      comp5,
+      "n=100000; raise RuntimeError('METHOD_B_FAILURE')",
+      mockExec({
+        stdout: [
+          "Method A: N=100000 | Mean=0.499812 | STATUS: PASS",
+          "Method B: STATUS: FAILED (RuntimeError: METHOD_B_FAILURE)",
+          "Method C: Determinant=65.0 | STATUS: PASS",
+          "WORKFLOW_STATUS: PARTIAL_VERIFICATION",
+        ].join("\n"),
+      }),
+    );
+    assert.equal(comp5Check.verificationState, "PARTIAL_VERIFICATION");
+    assert.equal(comp5Check.missingDeliverables.length, 0);
+
+    // Non-hijack guardrail: HumanEval function stub MUST NOT trigger intent_contract
+    const humanEvalStub =
+      "Complete the following Python function:\n```python\nfrom typing import List\ndef has_close_elements(numbers: List[float], threshold: float) -> bool:\n    pass\n```";
+    assert.equal(planOperationalIntent(humanEvalStub), null);
+  });
 });
