@@ -2270,7 +2270,7 @@ MANDATORY ENGINEERING RULES:
 1. Output ONLY one fenced \`\`\`python ... \`\`\` code block. Zero prose outside the block.
 2. STRICT PACKAGE WHITELIST: ONLY import Python stdlib (math, hashlib, random, statistics, sys, json, csv, traceback, time, uuid, warnings, decimal, fractions) plus the exact packages listed in \`requiredPackages\` (numpy, scipy, statsmodels, mpmath, sympy). NEVER import pandas, matplotlib, seaborn, tabulate, or any third-party library not in \`requiredPackages\`!
 3. NEVER apply string-alignment specifiers to tuples (e.g., NEVER do \`f"{ci:<30}"\`). Format intervals cleanly as \`f"[{lo:.9f}, {hi:.9f}]"\`.
-4. Print runtime header FIRST: \`print(f"Python: {sys.version.split()[0]} | NumPy: {np.__version__}")\` (if numpy imported).
+4. Print runtime header FIRST: \`print(f"Python: {sys.version.split()[0]} | NumPy: {np.__version__}")\` (if numpy imported), AND if \`requiredSeeds\` is non-empty ALWAYS print EVERY seed explicitly in stdout (e.g. \`print(f"Seed: {seed}")\`)!
 5. CANONICAL ARRAY SERIALIZATION & SHA-256 RULE (MANDATORY FOR ALL ARRAY HASHING):
    - For float64 arrays/matrices: \`canonical = np.ascontiguousarray(arr, dtype="<f8"); digest = hashlib.sha256(canonical.tobytes(order="C")).hexdigest()\`
    - For int64 arrays: \`canonical = np.ascontiguousarray(arr, dtype="<i8"); digest = hashlib.sha256(canonical.tobytes(order="C")).hexdigest()\`
