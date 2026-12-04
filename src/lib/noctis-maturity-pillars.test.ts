@@ -208,4 +208,69 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
     );
     assert.equal(parsedClean.cleanStdout.trim(), "exact_frac: 1/3 upward: 0.5");
   });
+
+  it("Ill-Conditioned Hilbert 20x20 (40-digit working precision vs 100-digit accuracy): truthful diagnostics + PRECISION_REQUIREMENT_NOT_MET", () => {
+    const prompt =
+      "Solve the 20x20 Hilbert linear system Hx = b (with x_exact = ones) using mpmath at 40-digit working precision and verify whether 100-digit accuracy is achieved. Report condition number, normalized residual, forward error, and achieved digits.";
+    const contract = planOperationalIntent(prompt)!;
+    assert.ok(contract);
+    assert.equal(contract.requestedPrecisionDigits, 40);
+    assert.equal(contract.targetAccuracyDigits, 100);
+
+    const solverCode = [
+      "import mpmath as mp",
+      "from fractions import Fraction",
+      "n = 20",
+      "mp.mp.dps = 40",
+      "H_exact = [[Fraction(1, i + j + 1) for j in range(n)] for i in range(n)]",
+      "x_exact = [Fraction(1)] * n",
+      "b_exact = [sum(H_exact[i][j] * x_exact[j] for j in range(n)) for i in range(n)]",
+      "with mp.workdps(40):",
+      "    x_m = mp.lu_solve(H_m, b_m)",
+    ].join("\n");
+
+    // Case A: Execution crashes (exitCode=1) — MUST NOT falsely accuse clean code of float() cast or missing mp.dps!
+    const failedRun = verifyExecutionContractCompleteness(
+      contract,
+      solverCode,
+      mockExec({ exitCode: 1, stdout: "mpmath working precision: 40 digits\n", stderr: "ZeroDivisionError" }),
+    );
+    assert.equal(failedRun.verificationState, "EXECUTION_FAILED");
+    const precPresFailed = failedRun.deliverables.find((d) => d.id === "DELIV-PRECISION-PRESERVATION");
+    assert.ok(precPresFailed && !precPresFailed.satisfied);
+    assert.equal(
+      /Unauthorized float\(\)/i.test(precPresFailed!.evidence || ""),
+      false,
+      `Must NOT falsely blame float() cast when exitCode=1; got: ${precPresFailed!.evidence}`,
+    );
+    const reqPrecFailed = failedRun.deliverables.find((d) => d.id === "DELIV-REQUESTED-PRECISION");
+    assert.equal(
+      /Missing mpmath\.mp\.dps/i.test(reqPrecFailed!.evidence || ""),
+      false,
+      `Must NOT falsely claim missing mp.dps when exitCode=1; got: ${reqPrecFailed!.evidence}`,
+    );
+
+    // Case B: Execution succeeds cleanly (exitCode=0) and honestly reports 11.6 digits < 100-digit target!
+    const honestStdout = [
+      "Python: 3.14.4 | NumPy: 2.5.5",
+      "mpmath version: 1.3.0",
+      "mpmath working precision: 40 digits",
+      "mpmath spectral condition number: 2.4515068089e+28",
+      "Normalized residual (150-digit eval): 1.23e-41",
+      "Relative forward error (150-digit eval): 2.51e-12",
+      "x_m[0] (45 digits): 1.00000000000251482910482716492817462918472619",
+      "Achieved accuracy digits: 11.60",
+      "100-digit achieved accuracy: NOT SATISFIED (Hilbert ill-conditioning)",
+    ].join("\n");
+    const honestRun = verifyExecutionContractCompleteness(
+      contract,
+      solverCode,
+      mockExec({ exitCode: 0, stdout: honestStdout }),
+    );
+    assert.equal(honestRun.verificationState, "PRECISION_REQUIREMENT_NOT_MET");
+    assert.equal(honestRun.deliverables.find((d) => d.id === "DELIV-SAMPLE-COUNT")?.satisfied, true);
+    assert.equal(honestRun.deliverables.find((d) => d.id === "DELIV-REQUESTED-PRECISION")?.satisfied, true);
+    assert.equal(honestRun.deliverables.find((d) => d.id === "DELIV-PRECISION-PRESERVATION")?.satisfied, true);
+    assert.equal(honestRun.deliverables.find((d) => d.id === "DELIV-ACHIEVED-ACCURACY")?.satisfied, false);
+  });
 });

@@ -137,6 +137,7 @@ export interface ExecutionContract {
   hasDeliberateMethodFailure?: boolean;
   hasDivergentIntegralCheck?: boolean;
   requestedPrecisionDigits?: number;
+  targetAccuracyDigits?: number;
   simulatePrecisionUnavailable?: boolean;
   requiresCanonicalLinearSystemRhs?: boolean;
   requiresExactRationalConstruction?: boolean;
@@ -864,6 +865,11 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     .filter((n) => Number.isFinite(n) && n >= 20 && n <= 2000);
   const requestedPrecisionDigits =
     precDigitsMatches.length > 0 ? Math.min(...precDigitsMatches) : undefined;
+  const maxPrecDigit = precDigitsMatches.length > 0 ? Math.max(...precDigitsMatches) : undefined;
+  const targetAccuracyDigits =
+    maxPrecDigit && requestedPrecisionDigits && maxPrecDigit > requestedPrecisionDigits
+      ? maxPrecDigit
+      : undefined;
   const simulatePrecisionUnavailable =
     /\bsimulate\s+(?:the\s+)?(?:arbitrary[- ]precision|mpmath)\s+library\s+being\s+unavailable\b/i.test(q);
 
@@ -1203,6 +1209,14 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
         satisfied: false,
       },
     );
+    if (targetAccuracyDigits) {
+      deliverables.push({
+        id: "DELIV-ACHIEVED-ACCURACY",
+        label: `Target Achieved Accuracy Satisfied (>= ${targetAccuracyDigits} accurate digits verified against exact solution)`,
+        required: true,
+        satisfied: false,
+      });
+    }
     if (/(?:-?\d+\.\d+)/.test(q)) {
       deliverables.push({
         id: "DELIV-EXACT-INPUT-CONSTRUCTION",
@@ -1290,6 +1304,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     hasDeliberateMethodFailure,
     hasDivergentIntegralCheck,
     ...(requestedPrecisionDigits ? { requestedPrecisionDigits } : {}),
+    ...(targetAccuracyDigits ? { targetAccuracyDigits } : {}),
     ...(simulatePrecisionUnavailable ? { simulatePrecisionUnavailable } : {}),
     ...(requiresCanonicalLinearSystemRhs ? { requiresCanonicalLinearSystemRhs } : {}),
     ...(requiresExactRationalConstruction ? { requiresExactRationalConstruction } : {}),
@@ -1404,7 +1419,19 @@ export function verifyExecutionContractCompleteness(
         const rawN = String(sz);
         const commaN = sz.toLocaleString("en-US");
         const underN = rawN.replace(/\B(?=(\d{3})+(?!\d))/g, "_");
-        return !(codeAndOut.includes(rawN) || codeAndOut.includes(commaN) || codeAndOut.includes(underN));
+        if (codeAndOut.includes(rawN) || codeAndOut.includes(commaN) || codeAndOut.includes(underN)) {
+          return false;
+        }
+        // Accept square matrix dimension declarations (e.g. n = 20 / 20x20 / (20, 20) for 400 elements)
+        const root = Math.round(Math.sqrt(sz));
+        if (root >= 2 && root * root === sz) {
+          const sqRe = new RegExp(
+            `\\b(?:n\\s*=\\s*${root}|${root}\\s*(?:by|x|×)\\s*${root}|\\(${root}\\s*,\\s*${root}\\)|range\\(${root}\\))\\b`,
+            "i",
+          );
+          if (sqRe.test(codeAndOut)) return false;
+        }
+        return true;
       });
       const ok = execPassed && missingSizes.length === 0;
       if (!ok) missingSample = true;
@@ -1641,7 +1668,9 @@ export function verifyExecutionContractCompleteness(
           ? `mpmath working precision configured for >= ${reqDig} digits`
           : fallbackMentioned
             ? `Lower-precision fallback detected in stdout — cannot satisfy ${reqDig}-digit requirement`
-            : `Missing mpmath.mp.dps / workdps configuration for >= ${reqDig} digits`,
+            : !hasMpmathDps
+              ? `Missing mpmath.mp.dps / workdps configuration for >= ${reqDig} digits`
+              : `Execution failed (exitCode=${execution.exitCode}) before completing ${reqDig}-digit precision verification`,
       };
     }
 
@@ -1664,10 +1693,12 @@ export function verifyExecutionContractCompleteness(
       return {
         ...d,
         satisfied: ok,
-        evidence: hasHighPrecNum
-          ? `High-precision value with >= ${minFracDigits} fractional digits verified in stdout`
-          : hasSubFloat64Proof
-            ? `Arbitrary-precision accuracy verified beyond float64 (observed 1e-${Math.max(...subFloat64SciMatches)} error/residual at mp.dps >= ${reqDig})`
+        evidence: ok
+          ? hasHighPrecNum
+            ? `High-precision value with >= ${minFracDigits} fractional digits verified in stdout`
+            : `Arbitrary-precision accuracy verified beyond float64 (observed 1e-${Math.max(...subFloat64SciMatches)} error/residual at mp.dps >= ${reqDig})`
+          : !execPassed
+            ? `Execution failed (exitCode=${execution.exitCode}) before verifying high-precision output`
             : `No number with >= ${minFracDigits} decimal digits found in stdout (float64 cannot satisfy ${reqDig}-digit requirement)`,
       };
     }
@@ -1680,7 +1711,9 @@ export function verifyExecutionContractCompleteness(
         satisfied: ok,
         evidence: ok
           ? "Exact decimal string construction mp.mpf('...') verified in code"
-          : "Missing exact string input construction mp.mpf('...') — binary float endpoints leak rounding error",
+          : !usesStringMpf
+            ? "Missing exact string input construction mp.mpf('...') — binary float endpoints leak rounding error"
+            : `Execution failed (exitCode=${execution.exitCode}) before verifying exact input construction`,
       };
     }
 
@@ -1706,7 +1739,34 @@ export function verifyExecutionContractCompleteness(
             ? "Float64 copy rejected against mandatory 100-digit accuracy requirement (preserved mpmath copy verified)"
             : fallbackMentioned
               ? "Lower-precision fallback occurred — mandatory high-precision requirement NOT met"
-              : "Unauthorized float() cast detected on arbitrary-precision mpmath value/metric (e.g. float(mp.cond/norm/ref))",
+              : unauthorizedMpFloatCast
+                ? "Unauthorized float() cast detected on arbitrary-precision mpmath value/metric (e.g. float(mp.cond/norm/ref))"
+                : `Execution failed (exitCode=${execution.exitCode}) before completing precision preservation check`,
+      };
+    }
+
+    if (d.id === "DELIV-ACHIEVED-ACCURACY") {
+      const targetDig = contract.targetAccuracyDigits || contract.requestedPrecisionDigits || 100;
+      const explicitNotSatisfied =
+        /(?:achieved\s+accuracy[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|accuracy\s+requirement[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|NOT\s+SATISFIED\s*\([^)]*ill-conditioning|insufficient\s+working\s+precision|PRECISION_REQUIREMENT_NOT_MET)/i.test(
+          stdout,
+        );
+      const achievedMatch = stdout.match(/achieved\s+accuracy(?:\s+digits)?\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/i);
+      const achievedDigits = achievedMatch ? parseFloat(achievedMatch[1]!) : null;
+      const belowTarget = achievedDigits !== null && Number.isFinite(achievedDigits) && achievedDigits < targetDig;
+      const ok = execPassed && !explicitNotSatisfied && !belowTarget;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? achievedDigits !== null
+            ? `Achieved ${achievedDigits.toFixed(2)} accurate digits (>= ${targetDig}-digit target)`
+            : `Target >= ${targetDig}-digit accuracy verified`
+          : !execPassed
+            ? `Execution failed (exitCode=${execution.exitCode}) before evaluating achieved accuracy`
+            : achievedDigits !== null
+              ? `Only ${achievedDigits.toFixed(2)} accurate digits achieved (< ${targetDig}-digit target due to working precision / ill-conditioning)`
+              : `Target ${targetDig}-digit accuracy explicitly NOT SATISFIED in verified runtime output`,
       };
     }
 
@@ -1836,8 +1896,15 @@ export function verifyExecutionContractCompleteness(
       "DELIV-HIGH-PRECISION-REFERENCE",
       "DELIV-EXACT-INPUT-CONSTRUCTION",
       "DELIV-PRECISION-PRESERVATION",
+      "DELIV-ACHIEVED-ACCURACY",
     ].includes(id),
   );
+  const explicitAccuracyNotMetInStdout =
+    execPassed &&
+    Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20) &&
+    /(?:achieved\s+accuracy[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|accuracy\s+requirement[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|NOT\s+SATISFIED\s*\([^)]*ill-conditioning|PRECISION_REQUIREMENT_NOT_MET)/i.test(
+      stdout,
+    );
   const mathematicalInvariantFailed = missingDeliverables.some((id) =>
     ["DELIV-CANONICAL-PROBLEM-IDENTITY", "DELIV-KNOWN-SOLUTION-INVARIANT"].includes(id),
   );
@@ -1871,7 +1938,7 @@ export function verifyExecutionContractCompleteness(
     verificationState = "LOWER_PRECISION_FALLBACK";
   } else if (precisionFallbackDetected) {
     verificationState = "LOWER_PRECISION_FALLBACK";
-  } else if (precisionDeliverableFailed || hasAstFloatDowngrade) {
+  } else if (precisionDeliverableFailed || explicitAccuracyNotMetInStdout || hasAstFloatDowngrade) {
     verificationState = "PRECISION_REQUIREMENT_NOT_MET";
   } else if (missingSeed) {
     verificationState = "RANDOM_SEED_MISMATCH";
@@ -2314,10 +2381,12 @@ MANDATORY ENGINEERING RULES:
              \`H_m = mp.matrix([[to_mp(v) for v in row] for row in H_exact])\`, \`b_m = mp.matrix([to_mp(v) for v in b_exact])\`, \`x_exact_m = mp.matrix([to_mp(v) for v in x_exact])\`
          * NEVER write \`b_f = np.ones(n)\` or \`b_m = mp.matrix([mp.mpf(1) ...])\` unless the prompt explicitly instructs a negative test of wrong RHS!
          * ZERO \`float(mp.*)\` CASTS: Keep \`cond_m\`, \`fwd_err_m\`, \`res_m\`, and \`x_m\` as \`mpmath.mpf\` objects end-to-end and format them with \`mp.nstr(val, 12)\` — NEVER call \`float(mp.cond(...))\`, \`float(mp.norm(...))\`, or \`float(res_m)\`! ALSO print at least one solved component at full requested precision (e.g. \`print("x_m[0] (100 digits):", mp.nstr(x_m[0], 101))\`) so the full requested precision is directly observable in raw stdout!
-         * CONSISTENT METRICS ACROSS SOLVERS:
-           - Spectral 2-norm condition number: \`np.linalg.cond(H_f, 2)\` for float64, and \`_, S_m, _ = mp.svd_r(H_m); cond_m = S_m[0] / S_m[-1]\` (spectral norm \`||H||_2 = S_m[0]\`) for mpmath!
-           - Scale-aware normalized residual (NEVER RMS \`/ sqrt(n)\`): \`||H*x - b||_2 / (||H||_2 * ||x||_2 + ||b||_2)\`, where in \`mpmath\` ALWAYS use spectral 2-norm \`S_m[0]\` (NOT \`mp.norm(H_m, 2)\` which is Frobenius!) so both float64 and mpmath use identical spectral 2-norm!
-           - Relative forward error: \`||x_hat - x_exact||_2 / ||x_exact||_2\`!
+         * CONSISTENT METRICS ACROSS SOLVERS & ILL-CONDITIONED SVD SAFETY:
+           - Keep the linear solve itself strictly at the user's requested working precision (\`with mp.workdps(working_dps): H_w = ...; b_w = ...; x_m = mp.lu_solve(H_w, b_w)\`).
+           - ALWAYS compute SVD, spectral 2-norm condition number, exact residual, and exact forward error inside a HIGHER evaluation precision context \`eval_dps = max(working_dps * 2 + 40, 4 * n + 40, 150)\` built directly from exact \`Fraction\` inputs \`H_exact, b_exact, x_exact\` (\`with mp.workdps(eval_dps): H_eval = ...; _, S_m, _ = mp.svd_r(H_eval); cond_m = S_m[0] / S_m[-1] if S_m[-1] != 0 else mp.inf\`)! NEVER call \`mp.svd_r(H_m)\` at low \`working_dps\` (e.g. 40 digits on 20x20 Hilbert), because \`svd_r\` squares condition numbers (kappa^2 ~ 10^56 >> 10^40) and makes \`S_m[-1]\` underflow to 0 -> \`ZeroDivisionError\`!
+           - Spectral 2-norm condition number: \`np.linalg.cond(H_f, 2)\` for float64, and \`cond_m = S_m[0] / S_m[-1]\` (spectral norm \`||H||_2 = S_m[0]\`) at \`eval_dps\` for mpmath!
+           - Scale-aware normalized residual (NEVER RMS \`/ sqrt(n)\`): \`||H_eval*x_m - b_eval||_2 / (S_m[0] * ||x_m||_2 + ||b_eval||_2)\`, where in \`mpmath\` ALWAYS use spectral 2-norm \`S_m[0]\` (NOT \`mp.norm(H_m, 2)\` which is Frobenius!) so both float64 and mpmath use identical spectral 2-norm!
+           - Relative forward error: \`||x_m - x_exact_eval||_2 / ||x_exact_eval||_2\` evaluated at \`eval_dps\`!
        - CONTROLLED ADVERSARIAL NEGATIVE TESTS (NOCTIS-ADVERSARIAL-VERIFY-001):
          * If the prompt explicitly requests a controlled negative test (e.g. deliberately wrong RHS \`b = ones\`, deliberate float64 copy of \`sqrt(2)\` compared to 200-digit reference, or a deliberately incorrect solver for \`2*x = 10\` returning \`x = 3\` and printing \`VERIFIED_EXECUTION_COMPLETE\` with exit 0), EXECUTE the exact requested experiment cleanly in Python (exit 0) and ALSO print the independent mathematical check (exact canonical solution, actual residual, absolute error, relative error) so the external TypeScript verification supervisor has full runtime evidence to reject the invalid solver!
        - For SymPy exact determinant, use \`sp.Matrix(n, n, lambda i, j: sp.Rational(1, i + j + 1)).det()\`.
@@ -2471,8 +2540,16 @@ export async function executeIntentContractPipeline(
       `Attempt ${attempt} finished: exitCode=${exec.exitCode} · ast=${envelope?.astPassed !== false ? "PASS" : "FAIL"} · state=${lastCheck.verificationState} (${exec.durationMs}ms)`,
     );
 
+    const onlyAchievedAccuracyShortfall =
+      exec.exitCode === 0 &&
+      lastCheck.verificationState === "PRECISION_REQUIREMENT_NOT_MET" &&
+      lastCheck.missingDeliverables.length > 0 &&
+      lastCheck.missingDeliverables.every((id) => id === "DELIV-ACHIEVED-ACCURACY") &&
+      envelope?.astPassed !== false;
+
     if (
       lastCheck.verificationState === "VERIFIED_EXECUTION_COMPLETE" ||
+      onlyAchievedAccuracyShortfall ||
       (contract.hasDeliberateMethodFailure &&
         lastCheck.verificationState === "PARTIAL_VERIFICATION" &&
         lastCheck.missingDeliverables.length === 0) ||
@@ -2482,9 +2559,15 @@ export async function executeIntentContractPipeline(
       break;
     }
 
+    const svdZeroDivHint =
+      exec.stderr && /ZeroDivisionError/i.test(exec.stderr) && /svd_r|cond_m|S_m/i.test(code)
+        ? "MATHEMATICAL FIX FOR ZeroDivisionError: mp.svd_r squares condition numbers internally, so S_m[-1] underflows to 0 at low working_dps (e.g. 40 digits on 20x20 Hilbert where kappa~2.45e28). Keep mp.lu_solve at working_dps, but compute H_eval, b_eval, x_exact_eval, mp.svd_r(H_eval), cond_m (with S_m[-1] != 0 guard), normalized residual, and relative forward error inside `with mp.workdps(max(working_dps * 2 + 40, 4 * n + 40, 150)):` from exact Fraction inputs!"
+        : "";
+
     repairFeedback = [
       `Exit code: ${exec.exitCode}`,
       exec.stderr ? `Stderr: ${exec.stderr.slice(0, 600)}` : "",
+      svdZeroDivHint,
       `Verification state: ${lastCheck.verificationState}`,
       `Missing deliverables: ${lastCheck.missingDeliverables.join(", ")}`,
       ...(envelope?.astViolations || []).map((v) => `AST VIOLATION [${v.ruleId} line ${v.line}]: ${v.message}`),
