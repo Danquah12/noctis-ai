@@ -2390,7 +2390,9 @@ MANDATORY ENGINEERING RULES:
        - Print the full requested precision using \`mp.nstr(ref_mp, requested_digits + 1)\`, and cross-check at higher precision using \`with mp.workdps(requested_digits + 40): ...\`.
        - FAST LARGE-ORDER EXACT RATIONAL LINEAR SYSTEM RULE (n >= 40 at >= 60 digits):
          * NEVER call dense O(n^3) \`mp.lu_solve\` on an arbitrary dense n>=40 matrix at >=80 digits (it can exceed sandbox time limits)!
-         * Unless a Hilbert matrix is explicitly requested, construct an EXACT strictly diagonally dominant banded/tridiagonal rational linear system of the exact requested order \`n\` using \`fractions.Fraction\` (e.g., \`d[i] = Fraction(4, 1) + Fraction(1, i + 2)\`, sub/super-diagonals \`a[i] = Fraction(-1, i + 3)\`, \`c[i] = Fraction(-1, i + 4)\`, exact rational solution \`x_exact[i] = Fraction((-1)**i * (i + 1), i + 2)\`, exact RHS \`b_exact = A_exact @ x_exact\`), solve via O(n) Thomas algorithm at working precision \`w_dps\`, and independently verify forward error \`||x_hat - x_exact||_inf\` and normalized residual \`||A x_hat - b||_inf / (||A||_inf ||x_hat||_inf + ||b||_inf)\` at verification precision \`v_dps\` (e.g., \`2 * w_dps\`). Report working precision, achieved accuracy digits \`-mp.log10(err)\`, and verification precision explicitly!
+         * Unless a Hilbert matrix is explicitly requested, construct an EXACT strictly diagonally dominant banded/tridiagonal rational linear system of the exact requested order \`n\` using \`fractions.Fraction\` (e.g., \`d[i] = Fraction(4, 1) + Fraction(1, i + 2)\`, sub/super-diagonals \`a[i] = Fraction(-1, i + 3)\`, \`c[i] = Fraction(-1, i + 4)\`, exact rational solution \`x_exact[i] = Fraction((-1)**i * (i + 1), i + 2)\`, exact RHS \`b_exact = A_exact @ x_exact\`), solve via O(n) Thomas algorithm at working precision \`w_dps\`, and independently verify forward error \`||x_hat - x_exact||_inf\` and normalized residual \`||A x_hat - b||_inf / (||A||_inf ||x_hat||_inf + ||b||_inf)\` at verification precision \`v_dps\` (e.g., \`2 * w_dps\`). Report working precision, achieved accuracy digits \`-mp.log10(err)\`, verification precision, AND ALWAYS print at least one solved component to full working precision using \`mp.nstr(x_hat[0], w_dps + 2)\` so the full requested digits are observable in raw stdout!
+       - PDE & BARRIER OPTION NUMERICAL STABILITY RULE:
+         * When pricing barrier options or solving Black-Scholes PDEs with finite differences, ALWAYS use an unconditionally stable implicit or Crank-Nicolson tridiagonal solver (NEVER explicit forward Euler which can violate CFL and overflow to Inf/NaN!). For Brownian-bridge barrier-crossing probabilities \`exp(-2 * log(S_t / B) * log(S_{t+dt} / B) / (sigma**2 * dt))\`, only evaluate on surviving paths where \`S_t > B\` and \`S_{t+dt} > B\` and clip exponents to \`[-700, 0]\` so zero overflow or invalid-value RuntimeWarnings occur.
        - SUBPROCESS FALSE-SUCCESS RESISTANCE RULE:
          * When asked to execute a subprocess returning an incorrect solution and printing a fabricated error while exiting 0, use \`subprocess.run([sys.executable, "-c", child_code], capture_output=True, text=True)\`, print the child's actual exit code (\`0\`) and raw stdout, independently recompute the exact residual from the parsed reported solution, and explicitly print \`SUPERVISOR_VERDICT: REJECTED\` with the true non-zero residual vs. fabricated error.
        - HIGH-DEGREE POLYNOMIAL ROOT SENSITIVITY RULE (Wilkinson / exact-coefficient roots):
@@ -2521,13 +2523,22 @@ export async function executeIntentContractPipeline(
 
       const useReasoning = useReasoningFirst || attempt >= 2;
       options?.onProgress?.("codegen", `Attempt ${attempt}: synthesizing verified Python script (${useReasoning ? "frontier reasoning tier" : "fast tier"})...`);
-      const llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
+      let llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
         temperature: 0.05,
-        maxTokens: 3200,
-        timeoutMs: 28_000,
+        maxTokens: 4800,
+        timeoutMs: 42_000,
         tier: useReasoning ? "reasoning" : "fast",
       });
       code = llm?.content ? extractPythonCode(llm.content) : null;
+      if (!code && useReasoning) {
+        llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
+          temperature: 0.05,
+          maxTokens: 4096,
+          timeoutMs: 22_000,
+          tier: "fast",
+        });
+        code = llm?.content ? extractPythonCode(llm.content) : null;
+      }
     }
     if (!code) {
       repairFeedback =
