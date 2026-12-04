@@ -64,4 +64,33 @@ describe("NOCTIS STATISTICAL INFERENCE, BAYESIAN & CAUSAL ENGINE (NOCTIS-STATS-C
     assert.match(md, /SIMPSONS_PARADOX_CONFIRMED/);
     assert.match(md, /Back-Door Criterion/i);
   });
+
+  it("detects implicit Simpson's Paradox with 6 fractions (overall + 4 strata), computes Mantel-Haenszel OR, and flags headline sample-size discrepancy", async () => {
+    const q =
+      "In an observational study of two hospitals, Treatment A has a 78% overall survival rate (780/1000) vs Treatment B's 83% (830/1000). However, among mild cases Treatment A has 93% survival (81/87) vs B's 87% (234/270), and among severe cases Treatment A has 73% survival (192/263) vs B's 69% (55/80). Does this observational dataset support a causal conclusion that Treatment B is superior?";
+    const route = classifySmartAutoTool(q);
+    assert.equal(route?.tool, "stats");
+
+    const sp = trySolveSimpsonsParadox(q);
+    assert.ok(sp, "Must detect Simpson's Paradox even without the literal phrase 'Simpson'");
+    assert.equal(sp!.paradoxDetected, true);
+    assert.deepEqual(sp!.armNames, ["Treatment A", "Treatment B"]);
+    assert.equal(sp!.stratumA.treatCount.x, 81);
+    assert.equal(sp!.stratumA.treatCount.n, 87);
+    assert.equal(sp!.stratumB.ctrlCount.x, 55);
+    assert.equal(sp!.stratumB.ctrlCount.n, 80);
+    assert.equal(sp!.reportedHeadline?.discrepancyDetected, true);
+    assert.ok(sp!.crudeOddsRatio < 1, "Crude OR must favor Treatment B (< 1)");
+    assert.ok(sp!.mantelHaenszelOddsRatio > 1, "Mantel-Haenszel stratified OR must flip to favor Treatment A (> 1)");
+
+    const res = await executeStatsCausalCommand(q);
+    assert.equal(res.mode, "SIMPSONS_PARADOX");
+    assert.equal(res.verificationState, "VERIFIED_EXACT_STATISTICAL");
+    const md = formatStatsCausalReport(res);
+    assert.match(md, /SIMPSONS_PARADOX_CONFIRMED/);
+    assert.match(md, /75\.1%/);
+    assert.match(md, /22\.9%/);
+    assert.match(md, /Sample-Size Discrepancy Detected/);
+    assert.match(md, /OR_MH/);
+  });
 });

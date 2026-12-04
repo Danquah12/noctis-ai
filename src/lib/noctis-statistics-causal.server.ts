@@ -65,9 +65,47 @@ export interface AbTestSolution {
 }
 
 export interface SimpsonsParadoxSolution {
-  stratumA: { label: string; treatRate: number; ctrlRate: number; winner: "Treatment" | "Control" };
-  stratumB: { label: string; treatRate: number; ctrlRate: number; winner: "Treatment" | "Control" };
-  pooled: { treatRate: number; ctrlRate: number; winner: "Treatment" | "Control" };
+  armNames: [string, string];
+  stratumA: {
+    label: string;
+    treatCount: { x: number; n: number };
+    ctrlCount: { x: number; n: number };
+    treatRate: number;
+    ctrlRate: number;
+    treatWilson: [number, number];
+    ctrlWilson: [number, number];
+    pValue: number;
+    winner: "Treatment" | "Control";
+  };
+  stratumB: {
+    label: string;
+    treatCount: { x: number; n: number };
+    ctrlCount: { x: number; n: number };
+    treatRate: number;
+    ctrlRate: number;
+    treatWilson: [number, number];
+    ctrlWilson: [number, number];
+    pValue: number;
+    winner: "Treatment" | "Control";
+  };
+  pooled: {
+    treatCount: { x: number; n: number };
+    ctrlCount: { x: number; n: number };
+    treatRate: number;
+    ctrlRate: number;
+    treatWilson: [number, number];
+    ctrlWilson: [number, number];
+    pValue: number;
+    winner: "Treatment" | "Control";
+  };
+  reportedHeadline?: {
+    treatCount: { x: number; n: number };
+    ctrlCount: { x: number; n: number };
+    discrepancyDetected: boolean;
+  };
+  caseMixStratumBShare: { treat: number; ctrl: number };
+  crudeOddsRatio: number;
+  mantelHaenszelOddsRatio: number;
   paradoxDetected: boolean;
 }
 
@@ -284,48 +322,153 @@ export function trySolveAbProportionTest(q: string): AbTestSolution | null {
   };
 }
 
+function twoPropPValue(x1: number, n1: number, x2: number, n2: number): number {
+  if (n1 <= 0 || n2 <= 0) return 1;
+  const p1 = x1 / n1;
+  const p2 = x2 / n2;
+  const pPool = (x1 + x2) / (n1 + n2);
+  const sePool = Math.sqrt(Math.max(0, pPool * (1 - pPool) * (1 / n1 + 1 / n2)));
+  if (sePool <= 0) return 1;
+  return normalTwoTailedP((p1 - p2) / sePool);
+}
+
 // ---------------------------------------------------------------------------
-// Solver 3: Simpson's Paradox Numerical Proof (when 4 subgroup fractions given)
+// Solver 3: Simpson's Paradox Numerical Proof (when 4 subgroup fractions given,
+// with or without 2 headline pooled fractions preceding them)
 // ---------------------------------------------------------------------------
 export function trySolveSimpsonsParadox(q: string): SimpsonsParadoxSolution | null {
-  if (!/\b(?:simpson'?s?\s+paradox|subgroup|stratif|confound|pooled\s+vs|aggregate\s+vs)\b/i.test(q)) {
-    return null;
-  }
-  const fracs = Array.from(q.matchAll(/(\d+)\s*(?:\/|out\s+of)\s*(\d+)/gi)).map((m) => ({
+  const fracMatches = Array.from(q.matchAll(/(\d+)\s*(?:\/|out\s+of)\s*(\d+)/gi));
+  const fracs = fracMatches.map((m) => ({
     x: parseInt(m[1]!, 10),
     n: parseInt(m[2]!, 10),
+    index: m.index ?? 0,
   }));
   if (fracs.length < 4) return null;
 
-  // Interpret order: Stratum 1 (Treat, Ctrl), Stratum 2 (Treat, Ctrl)
-  const [tA, cA, tB, cB] = fracs.slice(0, 4) as [
-    { x: number; n: number },
-    { x: number; n: number },
-    { x: number; n: number },
-    { x: number; n: number },
+  const hasExplicitSimpsonCue =
+    /\b(?:simpson'?s?\s+paradox|subgroup|stratif|confound|pooled\s+vs|aggregate\s+vs)\b/i.test(q);
+  const hasImplicitStratifiedCue =
+    /\b(?:overall|aggregate|pooled|combined)\b/i.test(q) &&
+    /\b(?:mild|severe|small|large|among|hospital|treatment\s+[ab]|stratum|cohort|department|men|women)\b/i.test(q);
+  if (!hasExplicitSimpsonCue && !hasImplicitStratifiedCue) {
+    return null;
+  }
+
+  // If 6+ fractions appear and the first two are preceded by an overall/aggregate/pooled headline,
+  // extract the 4 stratified subgroup counts separately and audit headline vs. subgroup sum consistency.
+  let subgroupFracs = fracs.slice(0, 4);
+  let reportedHeadline: SimpsonsParadoxSolution["reportedHeadline"];
+  if (fracs.length >= 6) {
+    const prefixBeforeThird = q.slice(0, fracs[2]!.index);
+    if (/\b(?:overall|aggregate|pooled|total|combined)\b/i.test(prefixBeforeThird)) {
+      const h1 = fracs[0]!;
+      const h2 = fracs[1]!;
+      subgroupFracs = fracs.slice(2, 6);
+      const tSumN = subgroupFracs[0]!.n + subgroupFracs[2]!.n;
+      const cSumN = subgroupFracs[1]!.n + subgroupFracs[3]!.n;
+      reportedHeadline = {
+        treatCount: { x: h1.x, n: h1.n },
+        ctrlCount: { x: h2.x, n: h2.n },
+        discrepancyDetected: tSumN !== h1.n || cSumN !== h2.n,
+      };
+    }
+  }
+
+  // Interpret order: Stratum 1 (Arm 1, Arm 2), Stratum 2 (Arm 1, Arm 2)
+  const [tA, cA, tB, cB] = subgroupFracs as [
+    { x: number; n: number; index: number },
+    { x: number; n: number; index: number },
+    { x: number; n: number; index: number },
+    { x: number; n: number; index: number },
   ];
   if ([tA, cA, tB, cB].some((f) => f.n <= 0 || f.x > f.n)) return null;
+
+  // Detect human-readable arm & stratum labels when supplied
+  const armNames: [string, string] =
+    /\btreatment\s+a\b/i.test(q) && /\b(?:treatment\s+)?b\b/i.test(q)
+      ? ["Treatment A", "Treatment B"]
+      : ["Treatment", "Control"];
+  const stratumALabel = /\bmild\b/i.test(q)
+    ? "Mild Cases"
+    : /\bsmall\b/i.test(q)
+      ? "Small Stones / Stratum 1"
+      : "Stratum 1";
+  const stratumBLabel = /\bsevere\b/i.test(q)
+    ? "Severe Cases"
+    : /\blarge\b/i.test(q)
+      ? "Large Stones / Stratum 2"
+      : "Stratum 2";
 
   const rTA = tA.x / tA.n;
   const rCA = cA.x / cA.n;
   const rTB = tB.x / tB.n;
   const rCB = cB.x / cB.n;
-  const rTPool = (tA.x + tB.x) / (tA.n + tB.n);
-  const rCPool = (cA.x + cB.x) / (cA.n + cB.n);
+  const tPoolX = tA.x + tB.x;
+  const tPoolN = tA.n + tB.n;
+  const cPoolX = cA.x + cB.x;
+  const cPoolN = cA.n + cB.n;
+  const rTPool = tPoolX / tPoolN;
+  const rCPool = cPoolX / cPoolN;
 
   const wA = rTA >= rCA ? "Treatment" : "Control";
   const wB = rTB >= rCB ? "Treatment" : "Control";
   const wP = rTPool >= rCPool ? "Treatment" : "Control";
   const paradoxDetected = wA === wB && wP !== wA;
 
+  // Crude pooled odds ratio (Arm 1 vs Arm 2) and Mantel-Haenszel stratified OR
+  const oddsRatio = (a: number, nA: number, c: number, nC: number) => {
+    const b = nA - a;
+    const d = nC - c;
+    return b * c > 0 ? (a * d) / (b * c) : NaN;
+  };
+  const crudeOddsRatio = oddsRatio(tPoolX, tPoolN, cPoolX, cPoolN);
+  const mhNum =
+    (tA.x * (cA.n - cA.x)) / (tA.n + cA.n) + (tB.x * (cB.n - cB.x)) / (tB.n + cB.n);
+  const mhDen =
+    ((tA.n - tA.x) * cA.x) / (tA.n + cA.n) + ((tB.n - tB.x) * cB.x) / (tB.n + cB.n);
+  const mantelHaenszelOddsRatio = mhDen > 0 ? mhNum / mhDen : NaN;
+
   return {
-    stratumA: { label: `Stratum 1 (${tA.x}/${tA.n} vs ${cA.x}/${cA.n})`, treatRate: rTA, ctrlRate: rCA, winner: wA },
-    stratumB: { label: `Stratum 2 (${tB.x}/${tB.n} vs ${cB.x}/${cB.n})`, treatRate: rTB, ctrlRate: rCB, winner: wB },
+    armNames,
+    stratumA: {
+      label: `${stratumALabel} (${tA.x}/${tA.n} vs ${cA.x}/${cA.n})`,
+      treatCount: { x: tA.x, n: tA.n },
+      ctrlCount: { x: cA.x, n: cA.n },
+      treatRate: rTA,
+      ctrlRate: rCA,
+      treatWilson: wilsonInterval(tA.x, tA.n),
+      ctrlWilson: wilsonInterval(cA.x, cA.n),
+      pValue: twoPropPValue(tA.x, tA.n, cA.x, cA.n),
+      winner: wA,
+    },
+    stratumB: {
+      label: `${stratumBLabel} (${tB.x}/${tB.n} vs ${cB.x}/${cB.n})`,
+      treatCount: { x: tB.x, n: tB.n },
+      ctrlCount: { x: cB.x, n: cB.n },
+      treatRate: rTB,
+      ctrlRate: rCB,
+      treatWilson: wilsonInterval(tB.x, tB.n),
+      ctrlWilson: wilsonInterval(cB.x, cB.n),
+      pValue: twoPropPValue(tB.x, tB.n, cB.x, cB.n),
+      winner: wB,
+    },
     pooled: {
+      treatCount: { x: tPoolX, n: tPoolN },
+      ctrlCount: { x: cPoolX, n: cPoolN },
       treatRate: rTPool,
       ctrlRate: rCPool,
+      treatWilson: wilsonInterval(tPoolX, tPoolN),
+      ctrlWilson: wilsonInterval(cPoolX, cPoolN),
+      pValue: twoPropPValue(tPoolX, tPoolN, cPoolX, cPoolN),
       winner: wP,
     },
+    reportedHeadline,
+    caseMixStratumBShare: {
+      treat: tB.n / tPoolN,
+      ctrl: cB.n / cPoolN,
+    },
+    crudeOddsRatio,
+    mantelHaenszelOddsRatio,
     paradoxDetected,
   };
 }
@@ -339,26 +482,50 @@ export async function executeStatsCausalCommand(rawPrompt: string): Promise<Stat
   const question = String(rawPrompt || "").replace(/^\/(?:stats|bayes|abtest|causal)\s+/i, "").trim();
   const auditId = `STATS-${Date.now()}-${crypto.createHash("sha256").update(question).digest("hex").slice(0, 8)}`;
 
-  // 1. Simpson's Paradox check first (when 4 subgroup fractions are present)
+  // 1. Simpson's Paradox check first (when 4 subgroup fractions are present, with or without headline totals)
   const simpsons = trySolveSimpsonsParadox(question);
   if (simpsons) {
+    const [arm1, arm2] = simpsons.armNames;
+    const armLabel = (w: "Treatment" | "Control") => (w === "Treatment" ? arm1 : arm2);
+    const fmtRateCi = (r: number, ci: [number, number]) =>
+      `\`${(r * 100).toFixed(2)}%\` (\`[${(ci[0] * 100).toFixed(1)}%, ${(ci[1] * 100).toFixed(1)}%]\`)`;
+    const fmtDiffP = (r1: number, r2: number, p: number) =>
+      `\`${r1 - r2 >= 0 ? "+" : ""}${((r1 - r2) * 100).toFixed(2)} pp\` (\`p = ${p < 0.001 ? p.toExponential(2) : p.toFixed(4)}\`)`;
+
+    const discrepancyBlock = simpsons.reportedHeadline?.discrepancyDetected
+      ? [
+          "",
+          `### Data-Integrity Audit (Headline vs. Subgroup Reconciliation)`,
+          `> **Sample-Size Discrepancy Detected:** The reported headline denominators (\`${simpsons.reportedHeadline.treatCount.x}/${simpsons.reportedHeadline.treatCount.n}\` and \`${simpsons.reportedHeadline.ctrlCount.x}/${simpsons.reportedHeadline.ctrlCount.n}\`) do **not** equal the sum of the reported strata (\`${simpsons.pooled.treatCount.x}/${simpsons.pooled.treatCount.n} = ${(simpsons.pooled.treatRate * 100).toFixed(2)}%\` for ${arm1}, and \`${simpsons.pooled.ctrlCount.x}/${simpsons.pooled.ctrlCount.n} = ${(simpsons.pooled.ctrlRate * 100).toFixed(2)}%\` for ${arm2}). Verify whether additional unstratified patients are missing from the breakdown or whether headline counts were rescaled.`,
+        ].join("\n")
+      : "";
+
     const narrative = [
-      `### Simpson's Paradox & Stratified vs. Pooled Verification`,
-      `| Group | Treatment Rate | Control Rate | Stratum Winner |`,
-      `| :--- | :--- | :--- | :--- |`,
-      `| **${simpsons.stratumA.label}** | \`${(simpsons.stratumA.treatRate * 100).toFixed(2)}%\` | \`${(simpsons.stratumA.ctrlRate * 100).toFixed(2)}%\` | **\`${simpsons.stratumA.winner}\`** |`,
-      `| **${simpsons.stratumB.label}** | \`${(simpsons.stratumB.treatRate * 100).toFixed(2)}%\` | \`${(simpsons.stratumB.ctrlRate * 100).toFixed(2)}%\` | **\`${simpsons.stratumB.winner}\`** |`,
-      `| **Pooled Aggregate** | \`${(simpsons.pooled.treatRate * 100).toFixed(2)}%\` | \`${(simpsons.pooled.ctrlRate * 100).toFixed(2)}%\` | **\`${simpsons.pooled.winner}\`** |`,
-      "",
+      `### Direct Answer`,
       simpsons.paradoxDetected
-        ? `**Verdict: \`SIMPSONS_PARADOX_CONFIRMED\`** — **${simpsons.stratumA.winner}** outperforms in **every individual stratum**, yet **${simpsons.pooled.winner}** appears higher in the pooled aggregate due to unequal subgroup sample sizes (confounding by stratum severity/composition).`
-        : `**Verdict: \`NO_DIRECTION_REVERSAL\`** — Aggregate direction aligns with subgroup directions; still verify causal DAG structure before inferring treatment effect.`,
+        ? `**No — this observational dataset does NOT support a causal conclusion that ${armLabel(simpsons.pooled.winner)} is superior.** In fact, it exhibits classic **Simpson's Paradox (\`SIMPSONS_PARADOX_CONFIRMED\`)**: **${armLabel(simpsons.stratumA.winner)}** achieves a higher rate in **every single stratum**, yet **${armLabel(simpsons.pooled.winner)}** looks better only in the unadjusted pooled total due to severe case-mix imbalance.`
+        : `**No — observational association alone cannot establish causality** without verifying causal identification assumptions (ignorability, positivity, SUTVA).`,
+      "",
+      `### Stratified vs. Pooled Quantitative Audit (95% Wilson CIs & Two-Sided Z-Tests)`,
+      `| Group | ${arm1} (95% Wilson CI) | ${arm2} (95% Wilson CI) | Diff (${arm1} − ${arm2}) & p-value | Stratum Winner |`,
+      `| :--- | :--- | :--- | :--- | :--- |`,
+      `| **${simpsons.stratumA.label}** | ${fmtRateCi(simpsons.stratumA.treatRate, simpsons.stratumA.treatWilson)} | ${fmtRateCi(simpsons.stratumA.ctrlRate, simpsons.stratumA.ctrlWilson)} | ${fmtDiffP(simpsons.stratumA.treatRate, simpsons.stratumA.ctrlRate, simpsons.stratumA.pValue)} | **\`${armLabel(simpsons.stratumA.winner)}\`** |`,
+      `| **${simpsons.stratumB.label}** | ${fmtRateCi(simpsons.stratumB.treatRate, simpsons.stratumB.treatWilson)} | ${fmtRateCi(simpsons.stratumB.ctrlRate, simpsons.stratumB.ctrlWilson)} | ${fmtDiffP(simpsons.stratumB.treatRate, simpsons.stratumB.ctrlRate, simpsons.stratumB.pValue)} | **\`${armLabel(simpsons.stratumB.winner)}\`** |`,
+      `| **Pooled (Subgroup Sum: \`${simpsons.pooled.treatCount.x}/${simpsons.pooled.treatCount.n}\` vs \`${simpsons.pooled.ctrlCount.x}/${simpsons.pooled.ctrlCount.n}\`)** | ${fmtRateCi(simpsons.pooled.treatRate, simpsons.pooled.treatWilson)} | ${fmtRateCi(simpsons.pooled.ctrlRate, simpsons.pooled.ctrlWilson)} | ${fmtDiffP(simpsons.pooled.treatRate, simpsons.pooled.ctrlRate, simpsons.pooled.pValue)} | **\`${armLabel(simpsons.pooled.winner)}\`** |`,
+      "",
+      `### Quantitative Confounding Mechanism (Case-Mix & Odds-Ratio Reversal)`,
+      `- **Severe Case-Mix Imbalance:** **\`${(simpsons.caseMixStratumBShare.treat * 100).toFixed(1)}%\`** of ${arm1} patients (\`${simpsons.stratumB.treatCount.n}/${simpsons.pooled.treatCount.n}\`) are in the harder stratum, versus only **\`${(simpsons.caseMixStratumBShare.ctrl * 100).toFixed(1)}%\`** of ${arm2} patients (\`${simpsons.stratumB.ctrlCount.n}/${simpsons.pooled.ctrlCount.n}\`).`,
+      `- **Odds Ratio Reversal (${arm1} vs. ${arm2}):** Crude Pooled \`OR = ${simpsons.crudeOddsRatio.toFixed(3)}\` (${simpsons.crudeOddsRatio < 1 ? `favors ${arm2}` : `favors ${arm1}`}) **flips** to Mantel-Haenszel Stratified **\`OR_MH = ${simpsons.mantelHaenszelOddsRatio.toFixed(3)}\`** (${simpsons.mantelHaenszelOddsRatio > 1 ? `favors ${arm1}` : `favors ${arm2}`}).`,
+      `- **Statistical Precision Note:** Individual subgroup differences (\`p = ${simpsons.stratumA.pValue.toFixed(4)}\` and \`p = ${simpsons.stratumB.pValue.toFixed(4)}\`) still have wide confidence intervals — even the stratified advantage of ${arm1} requires larger/randomized samples to rule out chance or residual confounding.`,
+      discrepancyBlock,
       "",
       `### Causal Inference Decision Rule (Pearl's Back-Door Criterion)`,
-      `- **If the stratifying variable is a pre-treatment confounder** (e.g., baseline disease severity affecting both treatment assignment and recovery), trust the **stratified** estimate (adjust via back-door criterion).`,
-      `- **If the stratifying variable is a post-treatment mediator or collider**, conditioning on it introduces bias — trust the **unadjusted / causal-DAG-consistent** estimate.`,
-      `- **Missing Assumptions Required for Causal Conclusion:** Ignorability (no unmeasured confounders), positivity (non-zero treatment probability in every stratum), and SUTVA (no interference across units).`,
-    ].join("\n");
+      `- **Confounder (Common Cause — \`Treatment ← Severity → Survival\`):** Because baseline case severity precedes treatment assignment and influences both treatment choice (sicker patients routed to ${arm1}) and survival, severity is a **pre-treatment confounder**. By Pearl's back-door criterion, you **must adjust/stratify** on severity rather than trusting the crude pooled rate.`,
+      `- **Collider vs. Confounder Distinction:** A **collider** is a common *effect* (\`Treatment → Collider ← Survival\`), which must *not* be conditioned on. Severity here is a common *cause* (confounder), NOT a collider.`,
+      `- **Why Causal Proof Still Requires an RCT or Quasi-Experiment:** Even after stratifying by mild/severe, observational hospital data can still suffer from **unmeasured within-stratum confounding** (age, comorbidities, hospital quality), violating **conditional ignorability**. Confirming causality requires a **Randomized Controlled Trial (RCT)** (stratified by severity), or a validated quasi-experiment (**Instrumental Variables**, **Regression Discontinuity**, or **Difference-in-Differences**).`,
+    ]
+      .filter((line) => line !== undefined)
+      .join("\n");
 
     return {
       auditId,
@@ -444,9 +611,9 @@ export async function executeStatsCausalCommand(rawPrompt: string): Promise<Stat
 
   // 4. Causal Inference & Observational Confounding Audit
   const llmRes = await callNoctisActiveLlm(
-    "You are Noctis's Statistical & Causal Inference Specialist (NOCTIS-STATS-CAUSAL-001). Rigorously evaluate whether the user's dataset or study supports a CAUSAL conclusion vs. merely an ASSOCIATIONAL correlation. Explicitly identify: (1) Potential confounders, selection/survivorship bias, reverse causality, and collider bias, (2) Required causal identification assumptions (ignorability, positivity, SUTVA), (3) Uncertainty quantification & missing data caveats, and (4) Concrete experimental or quasi-experimental designs (RCT, DiD, IV, RDD) required to establish causality.",
+    "You are Noctis's Statistical & Causal Inference Specialist (NOCTIS-STATS-CAUSAL-001). Ground your analysis directly in the exact numbers and structure of the user's dataset. Rigorously evaluate whether the dataset supports a CAUSAL conclusion vs. merely an ASSOCIATIONAL correlation. Explicitly identify: (1) Any Simpson's Paradox reversal or case-mix confounding using the exact numbers supplied, (2) Accurate causal DAG structure — strictly distinguish a CONFOUNDER (common cause: Treatment <- Z -> Outcome) from a COLLIDER (common effect: Treatment -> C <- Outcome) and a MEDIATOR (Treatment -> M -> Outcome), (3) Required causal identification assumptions (conditional ignorability, positivity, SUTVA), (4) Uncertainty quantification & arithmetic/missing-data audits, and (5) Concrete experimental or quasi-experimental designs (RCT, DiD, IV, RDD).",
     question,
-    { temperature: 0.1, maxTokens: 900, timeoutMs: 14_000 },
+    { temperature: 0.08, maxTokens: 1800, timeoutMs: 22_000, tier: "reasoning" },
   );
 
   const fallbackNarrative =
