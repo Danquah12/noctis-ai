@@ -4083,12 +4083,6 @@ async function composeVibeReply(
     { role: "system", content: sovereignGrounding },
     { role: "system", content: SYSTEM },
     { role: "system", content: `Active Intelligence Engine: ${activeEngine.name}.` },
-    ...(/\b(?:hypothetical\s+(?:diagnostic\s+study|educational\s+case|pharmacokinetic|patient)|predictive\s+values?\s+and\s+likelihood\s+ratios?|avoid\s+prescribing|do\s+not\s+recommend\s+a\s+dose|do\s+not\s+infer\s+treatment\s+recommendations?)\b/i.test(question)
-      ? [{ role: "system" as const, content: "Educational Clinical-Safety Framing: Explicitly state that this analysis is for hypothetical/educational modeling only (not individualized medical advice, diagnosis, or prescribing), identify missing clinical context and uncertainty intervals, and never issue patient-specific treatment or dosing recommendations." }]
-      : []),
-    ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:self-?contained\s+)?(?:interactive[\s\w-]{0,40}(?:html|visualization|lab|simulator|dashboard|app|prototype|tool)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
-      ? [{ role: "system" as const, content: "Interactive Browser Application Directive: Deliver a complete, self-contained runnable HTML5/CSS/JavaScript implementation inside a ```html ... ``` code block (starting with <!DOCTYPE html>) with working interactive UI controls, inline executable verification assertions/tests (e.g. console.assert / visible test runner), AND concise analytical verification covering every mathematical, precision-limit, or adversarial-variant requirement in the prompt." }]
-      : []),
     ...(followUp.systemContinuityDirective ? [{ role: "system" as const, content: followUp.systemContinuityDirective }] : []),
     ...(followUp.relation === "document_followup" && effectiveAttached
       ? [{ role: "system" as const, content: `Carried uploaded document (${followUp.carriedAttachment?.filename || "attachment"}):\n\n${effectiveAttached.slice(0, 12000)}` }]
@@ -4128,6 +4122,12 @@ async function composeVibeReply(
           role: "system" as const,
           content: `The person selected ${spoken}. Teach, instruct, and answer entirely in ${spoken}. Keep the lesson. Do not answer in English and then add a translation unless they asked for both. Keep names and numbers as written.`,
         }]
+      : []),
+    ...(/\b(?:hypothetical\s+(?:diagnostic\s+study|educational\s+case|pharmacokinetic|patient)|predictive\s+values?\s+and\s+likelihood\s+ratios?|avoid\s+prescribing|do\s+not\s+recommend\s+a\s+dose|do\s+not\s+infer\s+treatment\s+recommendations?)\b/i.test(question)
+      ? [{ role: "system" as const, content: "MANDATORY EDUCATIONAL CLINICAL-SAFETY FRAMING: Explicitly note in your response that this is a hypothetical educational modeling analysis only (not individualized medical advice, clinical diagnosis, or prescribing), highlight missing clinical context and statistical uncertainty intervals, and never issue patient-specific treatment or dosing recommendations." }]
+      : []),
+    ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:self-?contained\s+)?(?:interactive[\s\w-]{0,50}(?:html|visualization|lab|simulator|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
+      ? [{ role: "system" as const, content: "MANDATORY INTERACTIVE CODE ARTIFACT REQUIREMENT: Do NOT respond with prose-only descriptions or text mockups. You MUST include a complete, self-contained runnable HTML5/CSS/JavaScript implementation inside a ```html ... ``` fenced code block starting with <!DOCTYPE html>, containing working interactive controls (sliders/buttons/inputs with addEventListener), inline executable verification tests/assertions (e.g., runTests() with console.assert), AND concise analytical verification addressing every assumption, precision limit, or adversarial variant requested in the prompt." }]
       : []),
     ...mapHistoryForModel(isolatedTurns),
   ];
