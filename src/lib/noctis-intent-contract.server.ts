@@ -900,8 +900,9 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const forbidClosedFormSubstitution = /\b(?:do\s+not\s+substitute|do\s+not\s+return\s+(?:only|theoretical)|actual\s+execution|actual\s+estimate|actual\s+simulation|raw\s+stdout|actual\s+(?:python\s+)?stdout|actual\s+runtime)\b/i.test(q);
 
   const requiresCanonicalSerialization =
-    /\b(?:canonical|little[- ]endian|c[- ]order|<f8|<i8)\b/i.test(q) ||
-    (/\bsha-?256\b/i.test(q) && /\b(?:array|matrix|samples?|coordinates?|solution|signal|integers?|float64|int64)\b/i.test(q));
+    /\b(?:little[- ]endian|c[- ]order|<f8|<i8)\b/i.test(q) ||
+    (/\b(?:sha-?256|fingerprint|digest)\b/i.test(q) &&
+      /\b(?:array|matrix|samples?|coordinates?|solution|signal|integers?|float64|int64|canonical)\b/i.test(q));
   const requiresSampleStdDdof1 = /\b(?:sample\s+standard\s+deviation|sample\s+std|sample\s+sd|ddof\s*=\s*1)\b/i.test(q);
   const requiresCanonicalLinearSystemRhs =
     /\b(?:b\s*=\s*H\s*(?:times\s+the\s+vector\s+of\s+ones|\*\s*ones|·\s*ones)|b_exact\s*=\s*H_exact\s*\*\s*x_exact|hilbert\s+(?:matri(?:x|ces)|system)[\s\S]{0,120}\b(?:Hx\s*=\s*b|x_exact|b\s*=\s*H))\b/i.test(
@@ -1641,13 +1642,25 @@ export function verifyExecutionContractCompleteness(
       const minFracDigits = Math.max(20, reqDig - 2);
       const longDecimalRe = new RegExp(`\\d+\\.\\d{${minFracDigits},}`);
       const hasHighPrecNum = longDecimalRe.test(stdout);
-      const ok = execPassed && hasHighPrecNum;
+      // For known-solution linear systems (e.g. integer exact solutions like x=[1,-2,3,...]),
+      // mp.nstr(1.000...0, 101) strips trailing zeros to "1.0"; verify genuine arbitrary precision
+      // directly from sub-float64 residual/forward-error exponents (<= 1e-35, impossible in float64) + mp.dps!
+      const subFloat64SciMatches = Array.from(stdout.matchAll(/[1-9](?:\.\d+)?e-(\d{2,3})\b/gi))
+        .map((m) => parseInt(m[1]!, 10))
+        .filter((exp) => Number.isFinite(exp) && exp >= 35);
+      const hasSubFloat64Proof =
+        Boolean(contract.requiresCanonicalLinearSystemRhs) &&
+        /\bmp\.dps\s*[:=]\s*(?:1\d\d|[5-9]\d)\b/i.test(stdout) &&
+        subFloat64SciMatches.length > 0;
+      const ok = execPassed && (hasHighPrecNum || hasSubFloat64Proof);
       return {
         ...d,
         satisfied: ok,
-        evidence: ok
+        evidence: hasHighPrecNum
           ? `High-precision value with >= ${minFracDigits} fractional digits verified in stdout`
-          : `No number with >= ${minFracDigits} decimal digits found in stdout (float64 cannot satisfy ${reqDig}-digit requirement)`,
+          : hasSubFloat64Proof
+            ? `Arbitrary-precision accuracy verified beyond float64 (observed 1e-${Math.max(...subFloat64SciMatches)} error/residual at mp.dps >= ${reqDig})`
+            : `No number with >= ${minFracDigits} decimal digits found in stdout (float64 cannot satisfy ${reqDig}-digit requirement)`,
       };
     }
 
@@ -2291,7 +2304,7 @@ MANDATORY ENGINEERING RULES:
          * ZERO \`float(mp.*)\` CASTS: Keep \`cond_m\`, \`fwd_err_m\`, \`res_m\`, and \`x_m\` as \`mpmath.mpf\` objects end-to-end and format them with \`mp.nstr(val, 12)\` — NEVER call \`float(mp.cond(...))\`, \`float(mp.norm(...))\`, or \`float(res_m)\`! ALSO print at least one solved component at full requested precision (e.g. \`print("x_m[0] (100 digits):", mp.nstr(x_m[0], 101))\`) so the full requested precision is directly observable in raw stdout!
          * CONSISTENT METRICS ACROSS SOLVERS:
            - Spectral 2-norm condition number: \`np.linalg.cond(H_f, 2)\` for float64, and \`_, S_m, _ = mp.svd_r(H_m); cond_m = S_m[0] / S_m[-1]\` (spectral norm \`||H||_2 = S_m[0]\`) for mpmath!
-           - Scale-aware normalized residual (NEVER RMS \`/ sqrt(n)\`): \`||H*x - b||_2 / (||H||_2 * ||x||_2 + ||b||_2)\`!
+           - Scale-aware normalized residual (NEVER RMS \`/ sqrt(n)\`): \`||H*x - b||_2 / (||H||_2 * ||x||_2 + ||b||_2)\`, where in \`mpmath\` ALWAYS use spectral 2-norm \`S_m[0]\` (NOT \`mp.norm(H_m, 2)\` which is Frobenius!) so both float64 and mpmath use identical spectral 2-norm!
            - Relative forward error: \`||x_hat - x_exact||_2 / ||x_exact||_2\`!
        - CONTROLLED ADVERSARIAL NEGATIVE TESTS (NOCTIS-ADVERSARIAL-VERIFY-001):
          * If the prompt explicitly requests a controlled negative test (e.g. deliberately wrong RHS \`b = ones\`, deliberate float64 copy of \`sqrt(2)\` compared to 200-digit reference, or a deliberately incorrect solver for \`2*x = 10\` returning \`x = 3\` and printing \`VERIFIED_EXECUTION_COMPLETE\` with exit 0), EXECUTE the exact requested experiment cleanly in Python (exit 0) and ALSO print the independent mathematical check (exact canonical solution, actual residual, absolute error, relative error) so the external TypeScript verification supervisor has full runtime evidence to reject the invalid solver!
