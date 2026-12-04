@@ -1662,6 +1662,23 @@ async function executeVibeReply(
       }
     }
 
+    // Pillar 1: Universal Semantic Task Compiler (NOCTIS-TASK-COMPILER-001)
+    // Compiles any unseen computational/numerical/algorithmic prompt into a typed ExecutionContract
+    // without requiring regex-by-regex additions (0 ms overhead on casual/conceptual/vetoed chat).
+    if (!smart && latestTurnImages.length === 0) {
+      const { compileUnseenTaskSpecToContract } = await import("@/lib/noctis-task-compiler.server");
+      const compiledContract = await compileUnseenTaskSpecToContract(rawLastContent || routedPrompt);
+      if (compiledContract) {
+        smart = {
+          tool: "intent_contract",
+          label: "Universal Semantic Task Compiler & Execution Engine",
+          reason: `NOCTIS-TASK-COMPILER-001 compiled unseen request into ${compiledContract.primaryOperation} (${compiledContract.domain} · ${compiledContract.requiredRuntime})`,
+          confidence: 95,
+          executionContract: compiledContract,
+        };
+      }
+    }
+
     if (smart) {
       const smartBanner = `${visionBanner}> **✦ Smart Auto-Router (\`NOCTIS-SMART-ROUTER-001\`):** Automatically selected **${smart.label}** *(${smart.reason})* — no \`/\` command needed.\n\n`;
       const threadSlug = effectiveKept.length > 0 ? effectiveKept[0]?.content?.slice(0, 64) : undefined;

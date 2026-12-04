@@ -257,6 +257,15 @@ export function isArbitraryCodeExecutionQuery(prompt: string): boolean {
   return extractArbitraryCodeWorkload(prompt) !== null;
 }
 
+const WARM_SCIENTIFIC_PACKAGES = new Set([
+  "numpy",
+  "scipy",
+  "mpmath",
+  "sympy",
+  "statsmodels",
+  "pytest",
+]);
+
 function hasVercelSandboxCredentials(): boolean {
   return Boolean(
     process.env.VERCEL_OIDC_TOKEN ||
@@ -335,13 +344,39 @@ export async function executeArbitraryCodeInMicroVm(
               }
             : ("deny-all" as const);
 
-      sandbox = await Sandbox.create({
-        resources: { vcpus: 2 },
-        timeout: 60_000,
-        persistent: false,
-        networkPolicy,
-        tags: { engine: "noctis-nuaee", lang: workload.language },
-      });
+      // Pillar 4 (NOCTIS-WARM-SANDBOX-001): Boot from pre-baked warm scientific Firecracker snapshot
+      // when NOCTIS_VERCEL_SANDBOX_SNAPSHOT_ID is configured (skips 15-25s pip install wait!),
+      // with automatic transparent fallback to a fresh microVM if snapshot is absent/expired.
+      const warmSnapshotId =
+        workload.language === "python"
+          ? (process.env.NOCTIS_VERCEL_SANDBOX_SNAPSHOT_ID || "").trim()
+          : "";
+      let usedWarmSnapshot = false;
+      if (warmSnapshotId) {
+        try {
+          sandbox = await Sandbox.create({
+            source: { type: "snapshot", snapshotId: warmSnapshotId },
+            resources: { vcpus: 2 },
+            timeout: 60_000,
+            persistent: false,
+            networkPolicy,
+            tags: { engine: "noctis-nuaee-warm", lang: workload.language },
+          });
+          usedWarmSnapshot = true;
+        } catch {
+          sandbox = null;
+          usedWarmSnapshot = false;
+        }
+      }
+      if (!sandbox) {
+        sandbox = await Sandbox.create({
+          resources: { vcpus: 2 },
+          timeout: 60_000,
+          persistent: false,
+          networkPolicy,
+          tags: { engine: "noctis-nuaee", lang: workload.language },
+        });
+      }
 
       const filePath =
         workload.language === "python"
@@ -374,14 +409,26 @@ export async function executeArbitraryCodeInMicroVm(
       const installedPackages: string[] = [];
 
       if (workload.packages.length > 0 && workload.packageManager === "pip") {
-        const pipRes = await sandbox.runCommand(
-          "python3",
-          ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", ...workload.packages],
-          { timeoutMs: 25_000 },
-        );
-        const pipOut = [await pipRes.stdout(), await pipRes.stderr()].filter(Boolean).join("\n").trim();
-        packageInstallLog = pipOut.slice(0, 1200);
-        if (pipRes.exitCode === 0) installedPackages.push(...workload.packages);
+        const preinstalled = usedWarmSnapshot
+          ? workload.packages.filter((p) => WARM_SCIENTIFIC_PACKAGES.has(p.toLowerCase()))
+          : [];
+        const remainingToInstall = usedWarmSnapshot
+          ? workload.packages.filter((p) => !WARM_SCIENTIFIC_PACKAGES.has(p.toLowerCase()))
+          : workload.packages;
+        if (preinstalled.length > 0) {
+          installedPackages.push(...preinstalled);
+          packageInstallLog = `Warm snapshot (${warmSnapshotId.slice(0, 12)}) pre-installed: ${preinstalled.join(", ")}`;
+        }
+        if (remainingToInstall.length > 0) {
+          const pipRes = await sandbox.runCommand(
+            "python3",
+            ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", ...remainingToInstall],
+            { timeoutMs: 25_000 },
+          );
+          const pipOut = [await pipRes.stdout(), await pipRes.stderr()].filter(Boolean).join("\n").trim();
+          packageInstallLog = [packageInstallLog, pipOut.slice(0, 1200)].filter(Boolean).join("\n");
+          if (pipRes.exitCode === 0) installedPackages.push(...remainingToInstall);
+        }
       } else if (workload.packages.length > 0 && workload.packageManager === "npm") {
         const npmRes = await sandbox.runCommand(
           "npm",

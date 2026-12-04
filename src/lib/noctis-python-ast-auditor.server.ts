@@ -1,0 +1,225 @@
+/**
+ * ============================================================================
+ * NOCTIS PYTHON AST PRE-FLIGHT AUDITOR & STRUCTURED SANDBOX ENVELOPE
+ * Subsystems:
+ *   - NOCTIS-AST-AUDIT-001   (Real Python `ast` syntax-tree invariant checks)
+ *   - NOCTIS-ENVELOPE-001    (Typed JSON execution envelope outside solver trust)
+ * ============================================================================
+ * Pillars 2 & 3 of Zero-Adjustment Architectural Maturity:
+ *   Replaces fragile regex code checks with real Python `ast.parse()` analysis
+ *   inside the sandbox (< 8 ms), immune to comments/formatting/whitespace, and
+ *   returns structured telemetry (versions, AST violations, digests, precision
+ *   exponents, untrusted claims) cleanly separated from raw solver stdout.
+ */
+
+import type { ExecutionContract } from "./noctis-intent-contract.server.ts";
+
+export interface AstViolation {
+  ruleId: string;
+  line: number;
+  message: string;
+}
+
+export interface SandboxSupervisorEnvelope {
+  astPassed: boolean;
+  astViolations: AstViolation[];
+  installedVersions: Record<string, string>;
+  uniqueDigests: string[];
+  maxSubFloat64Exponent: number | null;
+  untrustedClaims: string[];
+  solverDurationMs: number;
+}
+
+const ENVELOPE_START = "<<<NOCTIS_SUPERVISOR_ENVELOPE>>>";
+const ENVELOPE_END = "<<<END_NOCTIS_SUPERVISOR_ENVELOPE>>>";
+
+/**
+ * Wraps an arbitrary Python solver script inside a lightweight stdlib-only
+ * Noctis Supervisor Runner that:
+ *   1. Audits the real Python AST against contract structural invariants (< 8 ms).
+ *   2. Executes the unmodified solver script in an isolated `__main__` namespace.
+ *   3. Emits a structured JSON envelope separated cleanly from raw solver stdout.
+ */
+export function wrapPythonWithAstAndEnvelope(
+  solverCode: string,
+  contract: ExecutionContract,
+): string {
+  const codeB64 = Buffer.from(solverCode, "utf8").toString("base64");
+  const cfg = {
+    requiresSampleStdDdof1: Boolean(contract.requiresSampleStdDdof1),
+    requiresPrecisionDigits: contract.requestedPrecisionDigits || 0,
+    allowFloatDowngrade: Boolean(contract.hasDeliberatePrecisionDowngradeTest),
+    requiresQuadFullOutput: contract.deliverables.some((d) => d.id === "DELIV-QUAD-NEVAL"),
+    requiresCanonicalSerialization: Boolean(contract.requiresCanonicalSerialization),
+    requiresExactFraction: Boolean(contract.requiresExactRationalConstruction),
+  };
+
+  return `import ast, base64, io, json, re, sys, time, traceback, contextlib
+
+_SOLVER_SRC = base64.b64decode(${JSON.stringify(codeB64)}).decode("utf-8")
+_CFG = json.loads(${JSON.stringify(JSON.stringify(cfg))})
+_VIOLATIONS = []
+
+def _attr_chain(node):
+    parts = []
+    cur = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+    return ".".join(reversed(parts))
+
+def _run_ast_audit(src, cfg):
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        _VIOLATIONS.append({"ruleId": "AST-SYNTAX", "line": e.lineno or 0, "message": f"SyntaxError: {e.msg}"})
+        return
+
+    parent_map = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parent_map[child] = parent
+
+    std_calls = 0
+    std_has_ddof1 = False
+    has_fraction_call = False
+    has_le_dtype = False
+    has_contiguous_or_c = False
+    quad_calls = 0
+    quad_full_output = False
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn_name = _attr_chain(node.func)
+            kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+
+            # 1. Forbid unsafe locals() method-existence checks
+            if fn_name == "locals":
+                _VIOLATIONS.append({"ruleId": "AST-NO-LOCALS", "line": node.lineno, "message": "Unsafe locals() call detected; use explicit structured records dict instead."})
+
+            # 2. Sample standard deviation ddof=1 audit
+            if fn_name == "std" or fn_name.endswith(".std"):
+                std_calls += 1
+                ddof_node = kw_map.get("ddof")
+                if isinstance(ddof_node, ast.Constant) and ddof_node.value == 1:
+                    std_has_ddof1 = True
+
+            # 3. SciPy quad full_output=1/True audit
+            if fn_name == "quad" or fn_name.endswith(".quad"):
+                if not fn_name.startswith("mp.") and not fn_name.startswith("mpmath."):
+                    quad_calls += 1
+                    fo = kw_map.get("full_output")
+                    if isinstance(fo, ast.Constant) and (fo.value is True or fo.value == 1):
+                        quad_full_output = True
+
+            # 4. Exact rational Fraction() audit
+            if fn_name == "Fraction" or fn_name.endswith(".Fraction"):
+                has_fraction_call = True
+
+            # 5. Canonical little-endian C-order serialization audit
+            if fn_name.endswith("ascontiguousarray") or fn_name.endswith(".astype"):
+                if fn_name.endswith("ascontiguousarray"):
+                    has_contiguous_or_c = True
+                for arg in list(node.args) + list(kw_map.values()):
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value in ("<f8", "<i8"):
+                        has_le_dtype = True
+            if fn_name.endswith(".tobytes"):
+                ord_node = kw_map.get("order")
+                if isinstance(ord_node, ast.Constant) and ord_node.value == "C":
+                    has_contiguous_or_c = True
+
+            # 6. Unauthorized float() downgrade on arbitrary-precision mpmath values/metrics
+            if cfg["requiresPrecisionDigits"] >= 20 and not cfg["allowFloatDowngrade"] and fn_name == "float" and node.args:
+                parent = parent_map.get(node)
+                is_upward_mpf = isinstance(parent, ast.Call) and _attr_chain(parent.func).endswith("mpf")
+                if not is_upward_mpf:
+                    arg_src = ast.get_source_segment(src, node.args[0]) or ""
+                    if re.search(r"\\b(?:mp\\.|mpmath\\.|cond_m|fwd_err_m|err_m|res_m|norm_res_m|ref_mp|reference_mp|x_m\\b|b_m\\b|H_m\\b)", arg_src):
+                        _VIOLATIONS.append({
+                            "ruleId": "AST-NO-FLOAT-MP-DOWNGRADE",
+                            "line": node.lineno,
+                            "message": f"Unauthorized float() cast on arbitrary-precision value: float({arg_src[:60]})",
+                        })
+
+    if cfg["requiresSampleStdDdof1"] and std_calls > 0 and not std_has_ddof1:
+        _VIOLATIONS.append({"ruleId": "AST-STD-DDOF1", "line": 0, "message": "std() called without ddof=1 for sample standard deviation."})
+    if cfg["requiresQuadFullOutput"] and quad_calls > 0 and not quad_full_output:
+        _VIOLATIONS.append({"ruleId": "AST-QUAD-FULL-OUTPUT", "line": 0, "message": "scipy.integrate.quad() called without full_output=1 to capture neval."})
+    if cfg["requiresCanonicalSerialization"] and not (has_le_dtype and has_contiguous_or_c):
+        _VIOLATIONS.append({"ruleId": "AST-CANONICAL-SERIALIZATION", "line": 0, "message": "Missing canonical little-endian (<f8/<i8) C-contiguous serialization in AST."})
+    if cfg["requiresExactFraction"] and not has_fraction_call:
+        _VIOLATIONS.append({"ruleId": "AST-EXACT-FRACTION", "line": 0, "message": "Missing canonical fractions.Fraction exact rational construction in AST."})
+
+_run_ast_audit(_SOLVER_SRC, _CFG)
+
+_buf_out = io.StringIO()
+_buf_err = io.StringIO()
+_exit_code = 0
+_t0 = time.perf_counter()
+try:
+    _ns = {"__name__": "__main__", "__file__": "/vercel/sandbox/solver.py"}
+    with contextlib.redirect_stdout(_buf_out), contextlib.redirect_stderr(_buf_err):
+        exec(compile(_SOLVER_SRC, "/vercel/sandbox/solver.py", "exec"), _ns)
+except SystemExit as _se:
+    _exit_code = _se.code if isinstance(_se.code, int) else (0 if _se.code is None else 1)
+except Exception:
+    _exit_code = 1
+    traceback.print_exc(file=_buf_err)
+_dur_ms = round((time.perf_counter() - _t0) * 1000.0, 2)
+
+_out_txt = _buf_out.getvalue()
+_err_txt = _buf_err.getvalue()
+if _out_txt:
+    sys.stdout.write(_out_txt)
+if _err_txt:
+    sys.stderr.write(_err_txt)
+
+_versions = {"python": sys.version.split()[0]}
+for _pkg in ("numpy", "scipy", "mpmath", "sympy", "statsmodels"):
+    _m = sys.modules.get(_pkg)
+    if _m is not None and hasattr(_m, "__version__"):
+        _versions[_pkg] = str(_m.__version__)
+
+_digests = sorted(set(h.lower() for h in re.findall(r"\\b[a-fA-F0-9]{64}\\b", _out_txt)))
+_exps = [int(e) for e in re.findall(r"[1-9](?:\\.\\d+)?e-(\\d{2,3})\\b", _out_txt, re.I) if int(e) >= 35]
+_claims = sorted(set(re.findall(r"\\b(?:VERIFIED_EXECUTION_COMPLETE|ALL_TESTS_PASSED|WORKFLOW_STATUS:\\s*COMPLETE|VALIDATION_SUCCESS)\\b", _out_txt)))
+
+_envelope = {
+    "astPassed": len(_VIOLATIONS) == 0,
+    "astViolations": _VIOLATIONS,
+    "installedVersions": _versions,
+    "uniqueDigests": _digests,
+    "maxSubFloat64Exponent": max(_exps) if _exps else None,
+    "untrustedClaims": _claims,
+    "solverDurationMs": _dur_ms,
+}
+sys.stdout.write("\\n${ENVELOPE_START}\\n" + json.dumps(_envelope) + "\\n${ENVELOPE_END}\\n")
+sys.exit(_exit_code)
+`;
+}
+
+/**
+ * Splits the structured Supervisor Envelope cleanly out of raw sandbox stdout,
+ * returning 100% unmodified solver stdout alongside the parsed typed envelope.
+ */
+export function extractSupervisorEnvelope(rawStdout: string): {
+  cleanStdout: string;
+  envelope: SandboxSupervisorEnvelope | null;
+} {
+  const s = String(rawStdout || "");
+  const startIdx = s.indexOf(ENVELOPE_START);
+  const endIdx = s.indexOf(ENVELOPE_END);
+  if (startIdx < 0 || endIdx <= startIdx) {
+    return { cleanStdout: s, envelope: null };
+  }
+  const jsonText = s.slice(startIdx + ENVELOPE_START.length, endIdx).trim();
+  const cleanStdout = `${s.slice(0, startIdx)}${s.slice(endIdx + ENVELOPE_END.length)}`.trim();
+  try {
+    const parsed = JSON.parse(jsonText) as SandboxSupervisorEnvelope;
+    return { cleanStdout, envelope: parsed };
+  } catch {
+    return { cleanStdout, envelope: null };
+  }
+}

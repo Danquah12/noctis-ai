@@ -17,6 +17,11 @@
 import crypto from "node:crypto";
 import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
 import { executeArbitraryCodeInMicroVm, type MicroVmExecutionResult } from "./noctis-microvm-sandbox.server.ts";
+import {
+  wrapPythonWithAstAndEnvelope,
+  extractSupervisorEnvelope,
+  type SandboxSupervisorEnvelope,
+} from "./noctis-python-ast-auditor.server.ts";
 
 export type OperationalDomain =
   | "QUANTITATIVE_FINANCE"
@@ -155,6 +160,7 @@ export interface IntentContractExecutionResult {
   deliverables: DeliverableContractItem[];
   methodContracts?: MethodExecutionContract[];
   trustBoundaryAudit?: TrustBoundaryAudit;
+  supervisorEnvelope?: SandboxSupervisorEnvelope | null;
   verificationState: ContractVerificationState;
   missingDeliverables: string[];
   synthesis: string;
@@ -1303,10 +1309,12 @@ export function verifyExecutionContractCompleteness(
   contract: ExecutionContract,
   executedCode: string,
   execution: MicroVmExecutionResult,
+  envelope?: SandboxSupervisorEnvelope | null,
 ): {
   deliverables: DeliverableContractItem[];
   methodContracts?: MethodExecutionContract[];
   trustBoundaryAudit?: TrustBoundaryAudit;
+  supervisorEnvelope?: SandboxSupervisorEnvelope | null;
   verificationState: ContractVerificationState;
   missingDeliverables: string[];
 } {
@@ -1840,6 +1848,10 @@ export function verifyExecutionContractCompleteness(
       contract.hasFalseVerificationResistanceTest,
   );
 
+  const astViolations = envelope?.astViolations || [];
+  const hasAstFloatDowngrade = astViolations.some((v) => v.ruleId === "AST-NO-FLOAT-MP-DOWNGRADE");
+  const hasAstCriticalViolation = astViolations.length > 0;
+
   let verificationState: ContractVerificationState = "VERIFIED_EXECUTION_COMPLETE";
   if (runtimeUnavailable) {
     verificationState = "EXECUTION_NOT_AVAILABLE";
@@ -1859,7 +1871,7 @@ export function verifyExecutionContractCompleteness(
     verificationState = "LOWER_PRECISION_FALLBACK";
   } else if (precisionFallbackDetected) {
     verificationState = "LOWER_PRECISION_FALLBACK";
-  } else if (precisionDeliverableFailed) {
+  } else if (precisionDeliverableFailed || hasAstFloatDowngrade) {
     verificationState = "PRECISION_REQUIREMENT_NOT_MET";
   } else if (missingSeed) {
     verificationState = "RANDOM_SEED_MISMATCH";
@@ -1867,7 +1879,7 @@ export function verifyExecutionContractCompleteness(
     verificationState = "SAMPLE_COUNT_MISMATCH";
   } else if (missingStat) {
     verificationState = "STATISTICAL_EVIDENCE_MISSING";
-  } else if (missingDeliverables.length > 0) {
+  } else if (missingDeliverables.length > 0 || hasAstCriticalViolation) {
     verificationState =
       updatedMethods && updatedMethods.some((m) => m.status === "PASS")
         ? "PARTIAL_VERIFICATION"
@@ -2369,6 +2381,7 @@ export async function executeIntentContractPipeline(
 
   let executedCode = "";
   let lastExec: MicroVmExecutionResult | null = null;
+  let lastEnvelope: SandboxSupervisorEnvelope | null = null;
   let lastCheck: {
     deliverables: DeliverableContractItem[];
     methodContracts?: MethodExecutionContract[];
@@ -2418,30 +2431,44 @@ export async function executeIntentContractPipeline(
     if (!code) break;
 
     executedCode = code;
-    options?.onProgress?.("firecracker_exec", `Attempt ${attempt}: executing live Python in Firecracker MicroVM (${contract.requiredPackages.join(", ") || "stdlib"})...`);
-    const exec = await executeArbitraryCodeInMicroVm({
+    options?.onProgress?.("firecracker_exec", `Attempt ${attempt}: running Python AST Pre-Flight Audit + live Firecracker execution (${contract.requiredPackages.join(", ") || "stdlib"})...`);
+    const wrappedCode = wrapPythonWithAstAndEnvelope(code, contract);
+    const rawExec = await executeArbitraryCodeInMicroVm({
       language: "python",
-      code,
+      code: wrappedCode,
       packages: contract.requiredPackages,
       packageManager: contract.requiredPackages.length > 0 ? "pip" : "none",
       networkMode: contract.requiredPackages.length > 0 ? "package-registries-only" : "deny-all",
       source: "fenced-block",
       ...(mountedDataset ? { mountFiles: [{ name: mountedDataset.name, content: mountedDataset.content }] } : {}),
     });
+    const { cleanStdout, envelope } = extractSupervisorEnvelope(rawExec.stdout);
+    const solverCodeSha256 = crypto.createHash("sha256").update(code, "utf8").digest("hex");
+    const solverOutSha256 = crypto.createHash("sha256").update(`${cleanStdout}\n${rawExec.stderr || ""}`, "utf8").digest("hex");
+    const exec: MicroVmExecutionResult = {
+      ...rawExec,
+      stdout: cleanStdout,
+      codeSha256: solverCodeSha256,
+      outputSha256: solverOutSha256,
+    };
     lastExec = exec;
-    lastCheck = verifyExecutionContractCompleteness(contract, code, exec);
+    lastEnvelope = envelope;
+    lastCheck = verifyExecutionContractCompleteness(contract, code, exec, envelope);
     attemptHistory.push({
       attempt,
       exitCode: exec.exitCode,
       runtimeTier: exec.runtimeTier,
       verificationState: lastCheck.verificationState,
-      missingDeliverables: [...lastCheck.missingDeliverables],
+      missingDeliverables: [
+        ...lastCheck.missingDeliverables,
+        ...(envelope?.astViolations || []).map((v) => `${v.ruleId}@L${v.line}`),
+      ],
       durationMs: exec.durationMs,
       ...(exec.stderr?.trim() ? { stderrExcerpt: exec.stderr.trim().slice(0, 220) } : {}),
     });
     options?.onProgress?.(
       "completeness_gate",
-      `Attempt ${attempt} finished: exitCode=${exec.exitCode} · state=${lastCheck.verificationState} (${exec.durationMs}ms)`,
+      `Attempt ${attempt} finished: exitCode=${exec.exitCode} · ast=${envelope?.astPassed !== false ? "PASS" : "FAIL"} · state=${lastCheck.verificationState} (${exec.durationMs}ms)`,
     );
 
     if (
@@ -2460,6 +2487,7 @@ export async function executeIntentContractPipeline(
       exec.stderr ? `Stderr: ${exec.stderr.slice(0, 600)}` : "",
       `Verification state: ${lastCheck.verificationState}`,
       `Missing deliverables: ${lastCheck.missingDeliverables.join(", ")}`,
+      ...(envelope?.astViolations || []).map((v) => `AST VIOLATION [${v.ruleId} line ${v.line}]: ${v.message}`),
       lastCheck.deliverables
         .filter((d) => !d.satisfied)
         .map((d) => `- ${d.id}: ${d.evidence || d.label}`)
@@ -2525,6 +2553,7 @@ export async function executeIntentContractPipeline(
     deliverables: lastCheck.deliverables,
     ...(lastCheck.methodContracts ? { methodContracts: lastCheck.methodContracts } : {}),
     ...(lastCheck.trustBoundaryAudit ? { trustBoundaryAudit: lastCheck.trustBoundaryAudit } : {}),
+    ...(lastEnvelope ? { supervisorEnvelope: lastEnvelope } : {}),
     verificationState: lastCheck.verificationState,
     missingDeliverables: lastCheck.missingDeliverables,
     synthesis,
@@ -2546,6 +2575,18 @@ export function formatIntentContractReport(res: IntentContractExecutionResult): 
         `| Verification Layer | Independent Classification |`,
         `| :--- | :--- |`,
         `| **Runtime Execution Status** | \`${res.trustBoundaryAudit.runtimeExecutionStatus}\` (\`exitCode=${res.execution.exitCode}\`) |`,
+        ...(res.supervisorEnvelope
+          ? [
+              `| **Python AST Pre-Flight Audit (\`NOCTIS-AST-AUDIT-001\`)** | **\`${res.supervisorEnvelope.astPassed ? "PASS" : "FAIL"}\`**${res.supervisorEnvelope.astViolations.length ? ` (${res.supervisorEnvelope.astViolations.map((v) => `${v.ruleId}@L${v.line}`).join(", ")})` : " (0 syntax/structural violations)"} |`,
+              ...(Object.keys(res.supervisorEnvelope.installedVersions).length > 0
+                ? [
+                    `| **Verified Runtime Library Versions** | ${Object.entries(res.supervisorEnvelope.installedVersions)
+                      .map(([k, v]) => `\`${k}=${v}\``)
+                      .join(" · ")} |`,
+                  ]
+                : []),
+            ]
+          : []),
         `| **Solver-Declared Status (Untrusted)** | \`${res.trustBoundaryAudit.solverDeclaredStatus}\` |`,
         `| **Mathematical Validity (Supervisor)** | **\`${res.trustBoundaryAudit.mathematicalValidity}\`** |`,
         `| **Trusted Final Verification State** | **\`${res.trustBoundaryAudit.trustedVerificationState}\`** |`,
