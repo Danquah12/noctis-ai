@@ -87,24 +87,33 @@ export async function verifyAndRepairStandalonePython(
       return `${responseBody}\n\n> **✓ Noctis Live Code Verification (\`NOCTIS-CODE-SELF-VERIFY-001\`):** Executed standalone Python code and inline test suite in isolated Firecracker MicroVM (\`exitCode=0\`, \`${exec1.durationMs}ms\`).`;
     }
 
-    // Attempt 1-shot traceback-guided repair
-    const stderr = (exec1.stderr || exec1.stdout || "Non-zero exit code").trim().slice(0, 1200);
-    const repairedMd = await repairFn(code, stderr);
-    if (!repairedMd) return responseBody;
-    const repairedCode = extractLargestPythonBlock(repairedMd);
-    if (!repairedCode || !isStdlibOnlyPython(repairedCode)) return responseBody;
+    // Attempt up to 2 traceback-guided repairs in Firecracker before falling back
+    let currentCode = code;
+    let currentStderr = (exec1.stderr || exec1.stdout || "Non-zero exit code").trim().slice(0, 1200);
+    for (let repairAttempt = 1; repairAttempt <= 2; repairAttempt++) {
+      const streamingHint =
+        /\b(?:csv|chunk|quote)\b/i.test(question)
+          ? "\nHINT FOR STREAMING CSV STATE MACHINES: Use an explicit 3-state machine (`NORMAL`, `IN_QUOTES`, `QUOTE_IN_QUOTES`) so an escaped `\"\"` split across 1-character chunks is handled deterministically without multi-character lookahead!"
+          : "";
+      const repairedMd = await repairFn(currentCode, `${currentStderr}${streamingHint}`);
+      if (!repairedMd) break;
+      const repairedCode = extractLargestPythonBlock(repairedMd);
+      if (!repairedCode || !isStdlibOnlyPython(repairedCode)) break;
 
-    const exec2 = await executeArbitraryCodeInMicroVm({
-      language: "python",
-      code: repairedCode,
-      packages: [],
-      packageManager: "none",
-      networkMode: "deny-all",
-      source: "fenced-block",
-    });
+      const execRep = await executeArbitraryCodeInMicroVm({
+        language: "python",
+        code: repairedCode,
+        packages: [],
+        packageManager: "none",
+        networkMode: "deny-all",
+        source: "fenced-block",
+      });
 
-    if (exec2.exitCode === 0) {
-      return `${repairedMd}\n\n> **✓ Noctis Live Code Verification (\`NOCTIS-CODE-SELF-VERIFY-001\`):** Caught runtime/assertion defect on initial draft, automatically repaired via traceback, and verified passing in isolated Firecracker MicroVM (\`exitCode=0\`, \`${exec2.durationMs}ms\`).`;
+      if (execRep.exitCode === 0) {
+        return `${repairedMd}\n\n> **✓ Noctis Live Code Verification (\`NOCTIS-CODE-SELF-VERIFY-001\`):** Caught runtime/assertion defect on initial draft, automatically repaired via traceback (attempt ${repairAttempt}), and verified passing in isolated Firecracker MicroVM (\`exitCode=0\`, \`${execRep.durationMs}ms\`).`;
+      }
+      currentCode = repairedCode;
+      currentStderr = (execRep.stderr || execRep.stdout || "Non-zero exit code").trim().slice(0, 1200);
     }
 
     return responseBody;

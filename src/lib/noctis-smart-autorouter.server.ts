@@ -263,7 +263,9 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     /\b(?:size\s+(?:a|the)\s+(?:battery|bess|storage|microgrid|solar)|battery\s+(?:storage\s+)?(?:system|bank)\s+(?:for\s+)?(?:a\s+)?\d+(?:\.\d+)?\s*(?:mw|kw)|load\s+operating\s+for\s+\d+\s*(?:hours?|hrs?))\b/i.test(
       q,
     );
-  if (hasSymbolicMath || hasPowerSizing) {
+  const isOdeIvpWithPointEval =
+    /\by''/.test(q) && /\by'?\s*\(\s*[+-]?\d+(?:\.\d+)?\s*\)\s*=/.test(q) && /\bevaluate\s+y\s*\(/i.test(q);
+  if ((hasSymbolicMath && !isOdeIvpWithPointEval) || hasPowerSizing) {
     return {
       tool: "math",
       label: hasPowerSizing ? "SymPy & Dimensional Audit" : "Symbolic & Numeric Math Engine",

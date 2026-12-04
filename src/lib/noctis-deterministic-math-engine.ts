@@ -729,6 +729,10 @@ function trySolveGaussianIntegral(q: string, t0: number): DeterministicMathSolut
 // ---------------------------------------------------------------------------
 function trySolveSecondOrderOde(q: string, t0: number): DeterministicMathSolution | null {
   const normalized = q.replace(/−/g, "-").replace(/\s+/g, " ");
+  // Do NOT intercept IVPs with initial conditions or point evaluations (general-solution-only solver would omit them)
+  if (/\by'?\s*\(\s*[+-]?\d+(?:\.\d+)?\s*\)\s*=|\bevaluate\s+y\s*\(/i.test(normalized)) {
+    return null;
+  }
   // Match a*y'' + b*y' + c*y = 0 (also accepts y'' - 3y' + 2y = 0, y'' + 4y = 0, etc.)
   const odeRe =
     /([+-]?\s*\d*(?:\.\d+)?)?\s*\*?\s*y''(?:\s*([+-]\s*\d*(?:\.\d+)?)\s*\*?\s*y')?(?:\s*([+-]\s*\d*(?:\.\d+)?)\s*\*?\s*y(?![\w']))?\s*=\s*0/i;

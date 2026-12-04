@@ -676,5 +676,18 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
     assert.equal(shouldSelfVerifyPythonResponse("Write a Python function without running code.", samplePy), false);
     assert.equal(isStdlibOnlyPython("import decimal\nfrom collections import deque\n"), true);
     assert.equal(isStdlibOnlyPython("import pandas as pd\n"), false);
+
+    // GT-34 & NOCTIS-COMPUTE-EXPLAIN-001: ODE IVP with point eval MUST NOT be hijacked by general-solution math fast-path, and concrete numeric STEM MUST trigger compute scratchpad
+    const { shouldRunComputeScratchpad } = await import("./noctis-compute-verify.server.ts");
+    const gt34 = "Solve the initial value problem y'' + 4y = 0 with y(0) = 3 and y'(0) = -4, and evaluate y(pi/6) to 5 decimal places.";
+    assert.equal(classifySmartAutoTool(gt34), null);
+    assert.equal(shouldRunComputeScratchpad(gt34), true);
+    assert.equal(
+      shouldRunComputeScratchpad(
+        "Compute the exact equilibrium [H+] and pH of a 0.003 M aqueous solution of a diprotic acid H2A with pKa1 = 3.0 and pKa2 = 7.0.",
+      ),
+      true,
+    );
+    assert.equal(shouldRunComputeScratchpad("Solve the Lindblad steady-state for Omega=0.3 and gamma=1.7 without running code."), false);
   });
 });

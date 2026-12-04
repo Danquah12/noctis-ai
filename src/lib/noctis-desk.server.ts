@@ -4011,6 +4011,15 @@ async function composeVibeReply(
       taught.splice(1, 0, { role: "system" as const, content: teachEvAddendum });
     }
     const { modelChat } = await import("@/lib/video-mind.server");
+    if (!wantsCode && !wantsRawJson) {
+      const { runComputeVerifyScratchpad } = await import("@/lib/noctis-compute-verify.server");
+      const scratchpad = await runComputeVerifyScratchpad(question, (msgs, opts) =>
+        modelChat(msgs, { ...opts, brain: style.brain, preferredProvider: "gemini" }),
+      );
+      if (scratchpad?.systemBlock) {
+        taught.splice(1, 0, { role: "system" as const, content: scratchpad.systemBlock });
+      }
+    }
     const isInteractiveArtifactAsk = /\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w/-]{0,60}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w/-]{0,60}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question);
     const result = await modelChat(
       taught.map((message) => ({ role: message.role, content: message.content })),
@@ -4172,6 +4181,15 @@ async function composeVibeReply(
   const { modelChat } = await import("@/lib/video-mind.server");
   const { needsFrontierReasoningEscalation } = await import("@/lib/noctis-sovereign-llm.server");
   const escalateReasoning = shouldThink || needsFrontierReasoningEscalation(question);
+  if (!wantsCode && !wantsRawJson && !seeing) {
+    const { runComputeVerifyScratchpad } = await import("@/lib/noctis-compute-verify.server");
+    const scratchpad = await runComputeVerifyScratchpad(question, (msgs, opts) =>
+      modelChat(msgs, { ...opts, brain: style.brain, preferredProvider: "gemini" }),
+    );
+    if (scratchpad?.systemBlock) {
+      messages.splice(1, 0, { role: "system" as const, content: scratchpad.systemBlock });
+    }
+  }
   const flat = messages.map((message) => ({
     role: message.role,
     content: message.content,
