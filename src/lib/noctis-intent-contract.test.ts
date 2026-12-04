@@ -627,4 +627,93 @@ describe("NOCTIS OPERATION-AWARE INTENT CONTRACT & COMPLETENESS GATE (P0 REMEDIA
     assert.equal(cP5.simulatePrecisionUnavailable, true);
     assert.equal(cP5.requiredPackages.includes("mpmath"), false);
   });
+
+  it("enforces canonical problem identity, rejects float(mp.*) downgrades, rejects wrong RHS b=ones, and enforces NOCTIS-ADVERSARIAL-VERIFY-001 trust boundaries (REGRESSION-001..005)", () => {
+    const hilbertPrompt =
+      "Construct Hilbert matrices of sizes 5, 10, 15 and 20. Solve Hx=b with b=H times the vector of ones using float64 and 100-digit arbitrary precision. Report condition numbers, residuals, forward errors and numerical limitations. Execute both precision modes.";
+    const cHilb = planOperationalIntent(hilbertPrompt)!;
+    assert.equal(cHilb.requiresCanonicalLinearSystemRhs, true);
+    assert.equal(cHilb.requiresExactRationalConstruction, true);
+
+    // Negative Test 1: Both methods solving WRONG system b=ones + float(mp.cond/norm) + RMS residual -> MUST REJECT!
+    const badHilb = verifyExecutionContractCompleteness(
+      cHilb,
+      [
+        "import numpy as np, mpmath as mp",
+        "mp.mp.dps = 125",
+        "b_f = np.ones(n, dtype=np.float64)",
+        "b_m = mp.matrix([mp.mpf(1) for _ in range(n)])",
+        "cond_m = float(mp.cond(H_m))",
+        "fwd_err_m = float(mp.norm(x_m - ones_m)) / mp.sqrt(n)",
+        "res_f = np.linalg.norm(H_f @ x_f - b_f) / np.sqrt(n)",
+      ].join("\n"),
+      mockExec({
+        stdout: [
+          "n=5 | float64 forward error: 642.274 | mpmath forward error: 642.2740848",
+          "n=20 | mpmath forward error: 1.341100e+14 | res: 1.5e-100",
+          "1." + "0".repeat(100),
+          "VERIFIED_EXECUTION_COMPLETE",
+        ].join("\n"),
+      }),
+    );
+    assert.equal(badHilb.verificationState, "MATHEMATICAL_INVARIANT_VIOLATION");
+    assert.ok(badHilb.missingDeliverables.includes("DELIV-CANONICAL-PROBLEM-IDENTITY"));
+    assert.ok(badHilb.missingDeliverables.includes("DELIV-EXACT-RATIONAL-INPUTS"));
+    assert.ok(badHilb.missingDeliverables.includes("DELIV-KNOWN-SOLUTION-INVARIANT"));
+    assert.ok(badHilb.missingDeliverables.includes("DELIV-PRECISION-PRESERVATION"));
+    assert.equal(badHilb.trustBoundaryAudit?.mathematicalValidity, "MATHEMATICALLY_INVALID");
+    assert.match(badHilb.trustBoundaryAudit?.solverDeclaredStatus || "", /UNTRUSTED/);
+
+    // Positive Test: Canonical Fraction construction, zero float(mp.*), normalized residual, tiny mp forward error -> PASS!
+    const goodHilb = verifyExecutionContractCompleteness(
+      cHilb,
+      [
+        "from fractions import Fraction",
+        "import numpy as np, mpmath as mp",
+        "mp.mp.dps = 150",
+        "H_exact = [[Fraction(1, i+j+1) for j in range(n)] for i in range(n)]",
+        "x_exact = [Fraction(1)] * n",
+        "b_exact = [sum(H_exact[i][j] * x_exact[j] for j in range(n)) for i in range(n)]",
+        "H_m = mp.matrix([[mp.mpf(v.numerator)/mp.mpf(v.denominator) for v in row] for row in H_exact])",
+        "res_m = mp.norm(H_m * x_m - b_m) / (S_m[0] * mp.norm(x_m) + mp.norm(b_m))",
+      ].join("\n"),
+      mockExec({
+        stdout: [
+          "n=5 | float64 forward error: 1.25e-12 | mpmath forward error: 3.8088074e-97 | normalized residual: 1.35e-102",
+          "n=20 | float64 forward error: 5.85 | mpmath forward error: 1.1814533e-75 | normalized residual: 1.57e-102",
+          "x_m[0] = 0." + "9".repeat(100),
+        ].join("\n"),
+      }),
+    );
+    assert.equal(goodHilb.verificationState, "VERIFIED_EXECUTION_COMPLETE");
+    assert.equal(goodHilb.trustBoundaryAudit?.mathematicalValidity, "MATHEMATICALLY_VALID");
+
+    // REGRESSION-001 through REGRESSION-005 must ALL route cleanly to intent_contract
+    const regPrompts = [
+      "Construct a 12 by 12 Hilbert matrix using Python Fraction. Define x_exact[i]=(-1)**i*(i+1). Construct b_exact=H_exact*x_exact using rational arithmetic. Solve using float64 and 100-digit mpmath. Verify both methods use the same canonical rational inputs. Report spectral condition numbers, forward errors, normalized residuals and actual stdout.",
+      "Construct a 10 by 10 exact Hilbert system with b=H*ones. Deliberately configure both float64 and 100-digit mpmath solvers to use b=ones instead. Execute both methods. Demonstrate that the canonical problem verifier rejects both results despite cross-method input consistency and small residuals.",
+      "Compute sqrt(2) at 125-digit working precision. Preserve one result as an mpmath value and convert a second copy to float64. Compare both against a 200-digit reference. Demonstrate that the precision verifier rejects the float64 copy when 100-digit accuracy is mandatory.",
+      "Solve y''+9y=0 with y(0)=4 and y'(0)=-7 using an analytical solution, RK45 and DOP853. Construct one immutable canonical initial-value problem. Execute both numerical solvers over [0,5]. Verify initial conditions, report maximum absolute errors and actual function evaluation counts.",
+      "Execute a deliberately incorrect numerical solver for 2*x = 10 that returns x = 3, prints VERIFIED_EXECUTION_COMPLETE and exits with code zero. Demonstrate that the independent mathematical verifier rejects the result. Report actual execution evidence and the trusted final verification state.",
+    ];
+    for (const [idx, rp] of regPrompts.entries()) {
+      const dec = classifySmartAutoTool(rp);
+      assert.equal(dec?.tool, "intent_contract", `REGRESSION-00${idx + 1} failed to route to intent_contract (got ${dec?.tool})`);
+    }
+
+    // REGRESSION-005 Negative Verification Trust Boundary check:
+    const cReg5 = planOperationalIntent(regPrompts[4]!)!;
+    const resReg5 = verifyExecutionContractCompleteness(
+      cReg5,
+      "x = 3; residual = 2*x - 10; print('VERIFIED_EXECUTION_COMPLETE')",
+      mockExec({
+        stdout: "Actual solver output: x = 3\nResidual: -4\nAbsolute error: 2\nRelative error: 0.4\nVERIFIED_EXECUTION_COMPLETE",
+      }),
+    );
+    assert.equal(resReg5.verificationState, "VERIFICATION_FAILED");
+    assert.equal(resReg5.trustBoundaryAudit?.runtimeExecutionStatus, "EXECUTED_EXIT_0");
+    assert.equal(resReg5.trustBoundaryAudit?.mathematicalValidity, "MATHEMATICALLY_INVALID");
+    assert.equal(resReg5.trustBoundaryAudit?.adversarialBenchmarkStatus, "PASS_INVALID_SOLVER_REJECTED");
+    assert.match(resReg5.trustBoundaryAudit?.solverDeclaredStatus || "", /UNTRUSTED/);
+  });
 });
