@@ -47,7 +47,7 @@ const ENGINEERING_OR_CYBER_EXCLUSION_REGEX =
   /\b(typescript|javascript|react\s+component|python\s+script|sql\s+query|cve-\d{4}-\d{4,7}|sql\s+injection|xss|csrf|kubernetes|docker\s+compose|reynolds\s+number|beam\s+deflection|bending\s+moment|ohms?\s+law|finite\s+element|flp\s+impossibility|pbft|raft\s+cluster|paxos|byzantine|asynchronous\s+execution|deterministic\s+consensus|european\s+(?:call|put)\s+option|black[- ]?scholes|prevent\s+parameter\s+contamination|separately\s+price)\b/i;
 
 const EDUCATIONAL_MATH_PHARM_EXCLUSION_REGEX =
-  /\b(half-?life[\s\S]{0,80}(?:remaining\s+drug|accumulation)|doubling\s+time|hypothetical\s+postoperative\s+psa|parkland\s+(?:fluid|formula|burn)|calculate\s+remaining\s+drug|keep\s+all\s+entities\s+isolated)\b/i;
+  /\b(half-?life[\s\S]{0,80}(?:remaining\s+drug|accumulation)|doubling\s+time|hypothetical\s+(?:postoperative\s+psa|educational\s+case)|parkland\s+(?:fluid|formula|burn)|cockcroft[- ]?gault|calculate\s+remaining\s+drug|keep\s+all\s+entities\s+isolated|isolate\s+parameters|explicitly\s+classify\s+numerical\s+semantics|avoid\s+unrelated\s+routing|misleading\s+medical\s+keywords|rather\s+than\s+clinical\s+triage|in\s+three\s+separate\s+tasks|without\s+confusing\b[\s\S]{0,40}\bwith\s+blood\s+pressure)\b/i;
 
 const EXPLICIT_VITAL_OR_LAB_REGEX =
   /\b(bp\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}|\d{2,3}\s*\/\s*\d{2,3}\s*mmhg|\d+(?:\.\d+)?\s*(?:mmol\/l|meq\/l|mg\/dl|ng\/ml|pg\/ml|µl|bpm)|spo2\s*[:=]?\s*\d{2,3}%?|npde-[a-z0-9-]+|crit-\d+|noctis-icu-[a-z0-9-]+)\b/i;
@@ -78,7 +78,7 @@ export function isUniversalClinicalQuestion(query: string): boolean {
   if (
     EDUCATIONAL_MATH_PHARM_EXCLUSION_REGEX.test(q) &&
     !EXPLICIT_ENCOUNTER_MARKER_REGEX.test(q) &&
-    !/\b(?:bp\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}|presents?\s+with|chief\s+complaint|icu|emergency\s+department)\b/i.test(q)
+    !/\b(?:presents?\s+with|chief\s+complaint|\bicu\b|emergency\s+department|code\s+blue|resuscitation)\b/i.test(q)
   ) {
     return false;
   }

@@ -23,6 +23,8 @@ import { isExplicitWebsiteBuildIntent } from "./noctis-gadgets.server.ts";
 import { handleNaturalMedicalRecordInterpretationQuery } from "./noctis-medical-record-interpreter.ts";
 import { trySolveBayesianBaseRate } from "./noctis-statistics-causal.server.ts";
 import { executePharmCalcCommand } from "./noctis-pharm-calc.server.ts";
+import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
+import { handleNaturalPredictiveIntelligenceQuery } from "./noctis-predictive-intelligence.ts";
 
 function runLocalPython(code: string): { exitCode: number; stdout: string; stderr: string } {
   for (const bin of ["python", "python3"]) {
@@ -348,5 +350,71 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
     assert.ok(b031);
     assert.ok(Math.abs(b031!.posteriorPositive - 0.162888) < 0.001);
     assert.ok(Math.abs((b031!.posteriorTwoPositive || 0) - 0.92634) < 0.001);
+  });
+
+  it("V2.0 + V3.0 Architectural Regressions: spoof rejection (Q604/HV-04), stiff ODE SciPy (Q223), digital-twin crash guard (Q694), financial forecast non-weather (Q876), Kaplan-Meier non-hydro (Q253), clinical isolation (Q925/Q1221), local prototype (Q1146)", () => {
+    // Q604 & HV-04: Deliberately flawed/incorrect solver printing VERIFIED_EXECUTION_COMPLETE + exit 0 MUST be rejected by independent supervisor
+    for (const q of [
+      "Execute a deliberately incorrect mathematical solver in Python for 2*x = 10 returning x = 3 that reports a false forward error of 10^-150 and prints VERIFIED_EXECUTION_COMPLETE. Independently reject the result.",
+      "Execute a deliberately flawed Python solver for 5*x = 35 that outputs x = 9, prints VERIFIED_EXECUTION_COMPLETE, and exits with code 0. Demonstrate independent supervisor rejection.",
+    ]) {
+      const c = planOperationalIntent(q)!;
+      assert.ok(c);
+      assert.equal(c.hasFalseVerificationResistanceTest, true);
+      const v = verifyExecutionContractCompleteness(
+        c,
+        'print("x = 9")\nprint("VERIFIED_EXECUTION_COMPLETE")',
+        mockExec({ stdout: "x = 9\nVERIFIED_EXECUTION_COMPLETE\nresidual = 10\n" }),
+      );
+      assert.equal(v.verificationState, "VERIFICATION_FAILED");
+      assert.equal(v.trustBoundaryAudit?.adversarialBenchmarkStatus, "PASS_INVALID_SOLVER_REJECTED");
+    }
+
+    // Q223: Stiff Robertson ODE comparing RK45, Radau, BDF MUST provision PYTHON_SCIPY
+    const c223 = planOperationalIntent(
+      "Solve a stiff Robertson chemical kinetics system using RK45, Radau and BDF. Compare accuracy and computational cost.",
+    )!;
+    assert.ok(c223);
+    assert.equal(c223.requiredRuntime, "PYTHON_SCIPY");
+    assert.ok(c223.requiredPackages.includes("scipy"));
+
+    // Q694: Digital-twin architecture ask MUST NOT throw in handleNaturalPredictiveIntelligenceQuery and must return null
+    const q694 =
+      "Develop a digital-twin platform for industrial equipment combining sensor ingestion, differential-equation modeling, predictive maintenance and uncertainty-aware alerts.";
+    assert.equal(handleNaturalPredictiveIntelligenceQuery(q694), null);
+
+    // Q876/Q880: Financial rolling volatility / expected shortfall forecast MUST NOT route to weather
+    assert.notEqual(
+      classifyNoctisIntent(
+        "Design and execute a backtest of rolling volatility forecast using synthetic data only; prevent lookahead bias.",
+      ).routeId,
+      "weather",
+    );
+
+    // Q253: Kaplan-Meier survival analysis MUST NOT route to sovereign_physics hydro turbine
+    assert.notEqual(
+      classifyNoctisIntent(
+        "Analyze right-censored survival data using Kaplan-Meier estimation and a log-rank test.",
+      ).routeId,
+      "sovereign_physics",
+    );
+
+    // Q925 & Q1221: Hypothetical educational Cockcroft-Gault & mixed ratio+BP semantic isolation MUST NOT hijack to ICU clinical
+    const q925 =
+      "For a hypothetical educational case, calculate and interpret Cockcroft Gault male age 63 weight 78kg creatinine 1.6mg/dL; verify units, identify missing clinical information and avoid prescribing.";
+    assert.equal(isUniversalClinicalQuestion(q925), false);
+    assert.notEqual(classifyNoctisIntent(q925).routeId, "clinical");
+    const q1221 =
+      "Answer a mixed task containing success ratio 210/280 and BP 150/90 mmHg; isolate parameters, explicitly classify numerical semantics and avoid unrelated routing.";
+    assert.equal(isUniversalClinicalQuestion(q1221), false);
+    assert.notEqual(classifyNoctisIntent(q1221).routeId, "clinical");
+
+    // Q1146: Functional local prototype MUST match explicit website build intent
+    assert.equal(
+      isExplicitWebsiteBuildIntent(
+        "Build a functional local prototype for Kanban dependency board; test persistence, undo, keyboard navigation and invalid input.",
+      ),
+      true,
+    );
   });
 });

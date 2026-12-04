@@ -504,7 +504,7 @@ export function isExplicitWebsiteBuildIntent(question: string): boolean {
   if (isDirective) return true;
 
   const hasExplicitSiteNoun =
-    /\b(?:build|create|make|design|generate|code|develop|draft|scaffold|architect|prepare)\b[\s\S]{0,180}\b(?:web\s*site|website|web\s*page|webpage|landing\s*page|html\s*page|interactive\s+html(?:\/svg)?|html\/svg|homepage|home\s*page|storefront|web\s*app|web\s+application|portal|marketplace|portfolio|booking\s+page|site)\b/i.test(
+    /\b(?:build|create|make|design|generate|code|develop|draft|scaffold|architect|prepare)\b[\s\S]{0,180}\b(?:web\s*site|website|web\s*page|webpage|landing\s*page|html\s*page|interactive\s+html(?:\/svg)?|html\/svg|interactive\s+visualization|functional\s+local\s+prototype|browser\s+application|homepage|home\s*page|storefront|web\s*app|web\s+application|portal|marketplace|portfolio|booking\s+page|site)\b/i.test(
       question,
     ) ||
     /^\s*(?:web\s*site|website|web\s*page|webpage|landing\s*page)\s+(?:for|of|on|about|covering)\b/i.test(

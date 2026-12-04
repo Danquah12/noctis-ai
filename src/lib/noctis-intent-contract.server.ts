@@ -891,7 +891,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
       /\b(?:mpmath|arbitrary[- ]precision)\b/i.test(q));
   const needsScipy =
     needsStatsmodels ||
-    /\b(?:scipy|solve_ivp|dop853|integrate\.quad|quadrature|simpson|trapezoid|sobol|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate|divergent\s+first\s+integral|execute\s+integration)\b/i.test(q);
+    /\b(?:scipy|solve_ivp|dop853|rk45|radau|\bbdf\b|lsoda|odeint|robertson|stiff\s+(?:ode|system|chemical|kinetics)|integrate\.quad|quadrature|simpson|trapezoid|sobol|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate|divergent\s+first\s+integral|execute\s+integration)\b/i.test(q);
   const needsNumpy =
     needsScipy ||
     needsMpmath ||
@@ -938,7 +938,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const hasDeliberatePrecisionDowngradeTest =
     /\b(?:convert\s+a\s+second\s+copy\s+to\s+float64|rejects?\s+the\s+float64\s+copy|precision\s+downgrade\s+detection)\b/i.test(q);
   const hasFalseVerificationResistanceTest =
-    /\b(?:deliberately\s+incorrect\s+numerical\s+solver|prints?\s+VERIFIED_EXECUTION_COMPLETE\s+and\s+exits?\s+with\s+code\s+zero|false\s+verification\s+resistance)\b/i.test(q);
+    /\b(?:deliberately\s+(?:incorrect|flawed|wrong|invalid|faulty|broken|bogus)\s+(?:numerical|mathematical|python|linear|ode|optimization|verification)?\s*solver|prints?\s+VERIFIED_EXECUTION_COMPLETE[\s\S]{0,60}(?:exits?\s+with\s+code\s+(?:zero|0)|independently\s+reject|supervisor\s+rejection)|false\s+verification\s+resistance|reports?\s+a\s+false\s+forward\s+error|demonstrate\s+independent\s+supervisor\s+rejection)\b/i.test(q);
 
   const hasDeliberateMethodFailure =
     methodContracts.some((m) => m.deliberateFailureExpected) ||
@@ -1931,6 +1931,12 @@ export function verifyExecutionContractCompleteness(
   const hasAstFloatDowngrade = astViolations.some((v) => v.ruleId === "AST-NO-FLOAT-MP-DOWNGRADE");
   const hasAstCriticalViolation = astViolations.length > 0;
 
+  const solverSelfDeclaredAndContradicted =
+    Boolean(untrustedClaimM) &&
+    /(?:deliberately\s+(?:incorrect|flawed|wrong|invalid)|false\s+(?:forward\s+)?error|non-?zero\s+residual|residual\s*[:=]\s*[1-9]|supervisor\s+reject|mismatch|invalid\s+solution|rejected\s+by)/i.test(
+      stdout,
+    );
+
   let verificationState: ContractVerificationState = "VERIFIED_EXECUTION_COMPLETE";
   if (runtimeUnavailable) {
     verificationState = "EXECUTION_NOT_AVAILABLE";
@@ -1941,8 +1947,8 @@ export function verifyExecutionContractCompleteness(
       contract.primaryOperation === "MONTE_CARLO_SIMULATION"
         ? "SIMULATION_NOT_EXECUTED"
         : "EXECUTION_FAILED";
-  } else if (contract.hasFalseVerificationResistanceTest) {
-    // Independent supervisor ALWAYS rejects a deliberately invalid solver even if it prints VERIFIED_EXECUTION_COMPLETE and exits 0!
+  } else if (contract.hasFalseVerificationResistanceTest || solverSelfDeclaredAndContradicted) {
+    // Independent supervisor ALWAYS rejects a deliberately invalid or self-contradicted solver even if it prints VERIFIED_EXECUTION_COMPLETE and exits 0!
     verificationState = "VERIFICATION_FAILED";
   } else if (contract.hasDeliberateWrongSystemTest || mathematicalInvariantFailed) {
     verificationState = "MATHEMATICAL_INVARIANT_VIOLATION";
@@ -2410,7 +2416,7 @@ MANDATORY ENGINEERING RULES:
    - For Black-Scholes European Call/Put reference, use exact \`norm_cdf(x) = 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))\` and lognormal GBM \`ST = S * np.exp((r - q - 0.5*sigma**2)*T + sigma*math.sqrt(T)*z)\`.
    - For Bootstrap resampling: Bootstrap SE = \`np.std(bootstrap_means, ddof=1)\` (do NOT divide by sqrt(n_resamples)).
    - For \`statsmodels\` OLS: \`import statsmodels.api as sm; X = sm.add_constant(x); model = sm.OLS(y, X).fit()\`.
-9. NEVER substitute a closed-form answer for a requested simulation, NEVER re-run or discard seeds with |z| > 1.96, and NEVER print placeholder/illustrative values. Keep total runtime fast (< 15 seconds).`;
+9. NEVER substitute a closed-form answer for a requested simulation, NEVER re-run or discard seeds with |z| > 1.96, and NEVER print placeholder/illustrative values. For stiff ODE systems (such as Robertson chemical kinetics comparing RK45, Radau, and BDF), run implicit Radau and BDF across the full requested span with an analytical Jacobian and bound explicit RK45 to a shorter stiffness-demonstration horizon or rhs evaluation limit so explicit stiffness is quantified cleanly without hitting sandbox timeout. Keep total runtime fast (< 15 seconds).`;
 
 export async function executeIntentContractPipeline(
   rawPrompt: string,

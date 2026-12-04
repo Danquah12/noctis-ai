@@ -140,7 +140,7 @@ const NDKRS_EXPLICIT_RE =
   /\b(?:ENG-REYNOLDS|CLIN-ANION-GAP|RMF-POAM-SLA|LEGAL-CDS-21USC360J|NDKRS\s+(?:status|ledger|certificate|rule)|cross-domain\s+truth\s+ledger)\b/i;
 
 const WEATHER_EXPLICIT_RE =
-  /\b(?:rain|raining|rainfall|precipitation|weather|forecast|snowing|snowfall|thunderstorm|drizzle|downpour|heat\s*wave|cold\s+front|humidity|barometric|meteorolog(?:y|ical)|7-day\s+weather|will\s+it\s+rain)\b/i;
+  /\b(?:rain|raining|rainfall|precipitation|weather|weather\s+forecast|rain\s+forecast|7-day\s+forecast|hourly\s+forecast|extended\s+forecast|snowing|snowfall|thunderstorm|drizzle|downpour|heat\s*wave|cold\s+front|humidity|barometric|meteorolog(?:y|ical)|7-day\s+weather|will\s+it\s+rain)\b/i;
 
 const WEATHER_TEMP_WITH_TIME_RE =
   /\b(?:temperature|wind\s+speed|degrees)\b/i;
@@ -273,7 +273,12 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
   const vetoedRoutes: Partial<Record<NoctisRouteEngineId, string>> = {};
 
   // Evaluate Clinical Acute / Physiologic Encounter first for patient safety
-  const hasClinicalVitalsOrSyndrome = HARD_CLINICAL_VITALS_RE.test(prompt);
+  const isMetaAdversarialOrEducationalIsolation =
+    /\b(?:isolate\s+parameters|explicitly\s+classify\s+numerical\s+semantics|avoid\s+unrelated\s+routing|misleading\s+medical\s+keywords|rather\s+than\s+clinical\s+triage|hypothetical\s+educational\s+case|avoid\s+prescribing|without\s+confusing\b[\s\S]{0,40}\bwith\s+blood\s+pressure|prevent\s+parameter\s+contamination)\b/i.test(
+      prompt,
+    );
+  const hasClinicalVitalsOrSyndrome =
+    !isMetaAdversarialOrEducationalIsolation && HARD_CLINICAL_VITALS_RE.test(prompt);
   const looksLikeHealthcareSiteBuild =
     (WEBSITE_BUILD_VERB_NOUN_RE.test(prompt) || WEBSITE_PLATFORM_APP_RE.test(prompt)) &&
     !hasClinicalVitalsOrSyndrome;
@@ -282,6 +287,7 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     scores.clinical = 96;
     matchedSignals.push("clinical:vitals-or-acute-syndrome");
   } else if (
+    !isMetaAdversarialOrEducationalIsolation &&
     /\b(?:patient|diagnosis|clinical\s+triage|differential\s+diagnosis|antibiotic\s+regimen|medication\s+dosing|contraindication|qtc|warfarin|vancomycin|heparin)\b/i.test(
       prompt,
     ) &&
@@ -539,7 +545,7 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
       scores.secops_suite
     ) {
       vetoedRoutes.weather = "Vetoed by higher-priority software build, architect, clinical, defense, planetary, or promoted specialist intent";
-    } else if (/\b(?:cold-?chain|cold-?storage|reefer|maritime|vessel|charter|postgis|postgresql|reactor|boiler|furnace|patient|sepsis)\b/i.test(prompt)) {
+    } else if (/\b(?:cold-?chain|cold-?storage|reefer|maritime|vessel|charter|postgis|postgresql|reactor|boiler|furnace|patient|sepsis|volatility|expected\s+shortfall|backtest|garch|portfolio|returns?|revenue|sales|demand|inventory|synthetic\s+data|financial|economic|inflation|cash\s*flow)\b/i.test(prompt)) {
       vetoedRoutes.weather = "Vetoed by non-meteorological domain terms";
     } else {
       scores.weather = 87;

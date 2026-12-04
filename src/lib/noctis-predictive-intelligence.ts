@@ -2501,7 +2501,17 @@ export function handleNaturalPredictiveIntelligenceQuery(query: string): string 
     /\b(json|contract|schema|pred-\d+|pred-pdm-\d+|pred-eng-\d+|noctis-pred-\d+|p2a-flow-\d+)\b/i.test(q);
 
   // 1. Predictive Maintenance & Equipment Health (pumps, motors, bearings, engines, HVAC, inverters, RUL, vibration/temperature)
+  const hasEquipmentTelemetryOrFailureSymptom =
+    /\b(pump-cent-204b|(?:\d+(?:\.\d+)?)\s*mm\/s|\d+(?:\.\d+)?\s*°?\s*c\b|\d[\d,]*\s*(?:operating\s+)?hours|(?:pump|motor|compressor|generator|turbine|inverter|gearbox)\s+(?:is\s+)?(?:vibrating|overheating|failing)|bearing\s+(?:spall|overheating))\b/i.test(
+      q,
+    );
+  const isArchitecturalPlatformDesignAsk =
+    /\b(?:develop|design|architect|build|create|explain|compare)\b[\s\S]{0,90}\b(?:digital[- ]twin|platform|architecture|pipeline|framework|system)\b/i.test(
+      q,
+    ) && !hasEquipmentTelemetryOrFailureSymptom;
+
   if (
+    !isArchitecturalPlatformDesignAsk &&
     /\b(pump-cent-204b|predict(?:ive)?\s+maintenance|equipment\s+failure|remaining\s+useful\s+life|\brul\b|bearing\s+(?:failure|spall|wear|temp|vibration)|(?:pump|motor|compressor|generator|turbine|inverter|gearbox)\s+(?:is\s+)?(?:vibrating|overheating|failing|failure|maintenance)|(?:\d+(?:\.\d+)?)\s*mm\/s)\b/i.test(
       q
     )
@@ -2520,13 +2530,18 @@ export function handleNaturalPredictiveIntelligenceQuery(query: string): string 
     const probPct = Math.round((pdm.probability ?? 0) * 100);
     const ciLow = Math.round((pdm.prediction_interval?.[0] ?? 0) * 100);
     const ciHigh = Math.round((pdm.prediction_interval?.[1] ?? 0) * 100);
+    const rulRange = (pdm as { estimatedRulOperatingHoursRange?: [number, number] }).estimatedRulOperatingHoursRange;
+    const rulWindowShort = rulRange ? `${rulRange[0]}–${rulRange[1]}h` : `${pdm.forecast_horizon_days}d Risk Window`;
+    const rulWindowLong = rulRange
+      ? `${rulRange[0]} to ${rulRange[1]} hours`
+      : `${pdm.forecast_horizon_days}-day failure risk horizon (exact hour-of-fracture RUL blocked pending asset-class validation)`;
     const pdmDash = {
       title: "Equipment Health & Predictive Maintenance Dashboard",
-      subtitle: `30-Day Failure Risk & Vibration Trend · Operating Window: ${pdm.estimatedRulOperatingHoursRange[0]}–${pdm.estimatedRulOperatingHoursRange[1]} hrs`,
+      subtitle: `30-Day Failure Risk & Vibration Trend · Horizon: ${rulWindowShort}`,
       riskLevel: pdm.risk_level,
       kpis: [
         { label: "30-Day Failure Risk", value: `${probPct}%`, sub: `Confidence: ${ciLow}%–${ciHigh}%` },
-        { label: "Safe Operating Window", value: `${pdm.estimatedRulOperatingHoursRange[0]}–${pdm.estimatedRulOperatingHoursRange[1]}h`, sub: "Remaining useful life range" },
+        { label: "Safe Operating Window", value: rulWindowShort, sub: rulRange ? "Remaining useful life range" : "Exact RUL gated per calibration policy" },
         { label: "Vibration Reading", value: `${vib} mm/s`, sub: "ISO alert threshold: 4.5 mm/s" },
         { label: "Bearing Temperature", value: `${temp}°C`, sub: `${hours.toLocaleString("en-US")} hrs since overhaul` },
       ],
@@ -2555,7 +2570,7 @@ export function handleNaturalPredictiveIntelligenceQuery(query: string): string 
     const sections = [
       `## Equipment Maintenance & Failure Forecast`,
       `\`\`\`noctis-dashboard\n${JSON.stringify(pdmDash)}\n\`\`\``,
-      `### Summary\n- **Failure Risk (Next 30 Days):** **${probPct}%** (${pdm.risk_level.toUpperCase()} risk)\n- **Estimated Operating Window:** **${pdm.estimatedRulOperatingHoursRange[0]} to ${pdm.estimatedRulOperatingHoursRange[1]} hours** (95% confidence range: ${ciLow}%–${ciHigh}%)\n- **Recommended Action:** ${pdm.recommended_action}`,
+      `### Summary\n- **Failure Risk (Next 30 Days):** **${probPct}%** (${pdm.risk_level.toUpperCase()} risk)\n- **Estimated Operating Window:** **${rulWindowLong}** (95% confidence range: ${ciLow}%–${ciHigh}%)\n- **Recommended Action:** ${pdm.recommended_action}`,
       `### Why This Is Happening\n- **Key Indicators:** ${pdm.explanation?.why_drivers_summary}\n- **Important Note:** ${pdm.explanation?.uncertainty_and_calibration_statement}\n- **What Could Change the Forecast:**\n${pdm.explanation?.what_could_change_result.map((c) => `  - ${c}`).join("\n")}`,
       `### Likely Physical Causes\n${pdm.failureModes.map((f) => `${f.likelihoodRank}. **${f.mode.replace(/_/g, " ")}** — ${f.physicalMechanism}`).join("\n")}`,
     ];

@@ -248,7 +248,7 @@ export const SOVEREIGN_TOOLS: SovereignToolDefinition[] = [
     domainName: "HYDRO_TURBINE_HYDRAULICS",
     title: "Hydroelectric Turbine Selection & Joukowsky Water Hammer Engine",
     description: "Calculates Allievi elastic acoustic wave speed, Joukowsky dynamic head surge, total dynamic head, and recommended turbine runner type.",
-    keywords: ["water hammer", "hydroelectric", "joukowsky", "penstock", "allievi", "francis", "pelton", "kaplan", "turbine sizing"],
+    keywords: ["water hammer", "hydroelectric", "joukowsky", "penstock", "allievi", "francis turbine", "pelton turbine", "kaplan turbine", "turbine sizing"],
     parameters: [
       { name: "netHeadMeters", type: "number", description: "Net head H in meters", required: true, unit: "m", patterns: [/head\s*[:=]?\s*([\d,.]+)\s*m/i, /H\s*[:=]?\s*([\d,.]+)\s*m/i] },
       { name: "flowRateM3S", type: "number", description: "Flow rate Q in m^3/s", required: true, unit: "m^3/s", patterns: [/flow\s*(?:rate)?\s*[:=]?\s*([\d,.]+)\s*m\^?3\/s/i, /Q\s*[:=]?\s*([\d,.]+)\s*m\^?3\/s/i] },
