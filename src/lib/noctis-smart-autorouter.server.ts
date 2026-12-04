@@ -237,7 +237,7 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
 
   // 4. Symbolic Mathematics (Deterministic + SymPy) & Engineering Dimensional / Power-Energy Sizing
   const hasSymbolicMath =
-    /\b(?:integrate|differentiate|(?:compute|evaluate|find|calculate)\s+(?:the\s+)?(?:derivative|integral|limit|lim(?:\b|_)|eigenvalues?|determinant|inverse\s+matrix|sum(?:\b|_)|series\b)|find\s+(?:the\s+)?(?:derivative|integral|limit|roots?|eigenvalues?)\s+of|eigenvalues?\s+of\b|solve\s+(?:the\s+)?(?:ode|differential\s+equation|system\s+of\s+equations)|solve\s+[^\n]{0,30}y''|solve\s+[\d\w\s+\-*/^()=]{4,50}\s+(?:for\s+[a-z]\b|symbolically)|simplify\s+the\s+expression|taylor\s+series\s+of|what\s+is\s+(?:the\s+)?(?:limit\s+as|integral\s+of|derivative\s+of|sum\s+of\s+1\/n))\b/i.test(
+    /\b(?:integrate|differentiate|(?:compute|evaluate|find|calculate|show)\s+(?:the\s+)?(?:exact\s+)?(?:derivative|integral|limit|lim(?:\b|_)|eigenvalues?|determinant|inverse\s+matrix|sum(?:\b|_)|series\b)|find\s+(?:the\s+)?(?:exact\s+)?(?:derivative|integral|limit|roots?|eigenvalues?)\s+of|eigenvalues?\s+of\b|solve\s+(?:the\s+)?(?:ode|differential\s+equation|system\s+of\s+equations)|solve\s+[^\n]{0,30}y''|solve\s+[\d\w\s+\-*/^()=]{4,50}\s+(?:for\s+[a-z]\b|symbolically)|simplify\s+the\s+expression|taylor\s+series\s+of|what\s+is\s+(?:the\s+)?(?:limit\s+as|integral\s+of|derivative\s+of|sum\s+of\s+1\/n))\b/i.test(
       q,
     ) ||
     /(?:\\lim\b|\blim_\{?x|\\int\b|∫|\\sum_?\{?n|\bsum_\{?n|∑|\by''\s*[+-])/.test(q);

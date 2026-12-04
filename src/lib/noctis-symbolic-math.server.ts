@@ -275,9 +275,12 @@ function toReadableMath(raw: string): string {
     .replace(/\$\$([^$]+)\$\$/g, "$1")
     .replace(/\$([^$]+)\$/g, "$1");
   for (let pass = 0; pass < 3; pass++) {
-    s = s.replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)");
+    s = s
+      .replace(/\\sqrt\s*\{([^{}]+)\}/g, "√($1)")
+      .replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)")
+      .replace(/\\(?:d|t)?frac\s*([0-9a-zA-Z])\s*([0-9a-zA-Z])/g, "($1)/($2)");
   }
-  s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, "√($1)");
+  s = s.replace(/\\boxed\s*\{([^{}]+)\}/g, "$1");
   s = s.replace(/\\begin\{pmatrix\}([\s\S]*?)\\end\{pmatrix\}/g, (_, body: string) => {
     const rows = body.trim().split(/\\\\/).map((r) => `[${r.replace(/&/g, ", ").replace(/\s+/g, " ").trim()}]`);
     return `[${rows.join(", ")}]`;

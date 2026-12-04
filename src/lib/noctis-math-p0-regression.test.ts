@@ -239,10 +239,11 @@ describe("NOCTIS P0 MATHEMATICAL COMPUTATION & FALLBACK REGRESSION SUITE", () =>
     assert.equal(goodAudit.ok, true, `Valid dimensionless probability must pass; issue=${goodAudit.issue}`);
 
     const rawMd =
-      "The ground state is \\(\\psi_1(x) = \\sqrt{\\frac{2}{L}} \\sin\\left(\\frac{\\pi x}{L}\\right)\\) and \\[P = \\frac{32}{9\\pi^2} \\approx 0.360253\\]";
+      "The ground state is \\(\\psi_1(x) = \\sqrt{\\frac{2}{L}} \\sin\\left(\\frac{\\pi x}{L}\\right)\\), amplitude \\(c_1 = \\frac{4\\sqrt{2}}{3\\pi}\\), and \\[\\boxed{P = \\frac{32}{9\\pi^2} \\approx 0.360253}\\]";
     const cleanMd = sanitizeMathMarkdown(rawMd);
-    assert.doesNotMatch(cleanMd, /\\left|\\right|\\\(|\\\)|\\\[|\\\]|\\frac|\\psi/);
+    assert.doesNotMatch(cleanMd, /\\left|\\right|\\\(|\\\)|\\\[|\\\]|\\frac|\\psi|\\boxed/);
     assert.match(cleanMd, /ψ₁\(x\)/);
+    assert.match(cleanMd, /\(4√\(2\)\)\/\(3π\)/);
     assert.match(cleanMd, /0\.360253/);
   });
 });
