@@ -4,6 +4,8 @@ import { runDeterministicMathSolver } from "./noctis-deterministic-math-engine.t
 import {
   executeSymbolicMathCommand,
   formatSymbolicMathReport,
+  auditSympyOutputSanity,
+  sanitizeMathMarkdown,
 } from "./noctis-symbolic-math.server.ts";
 import {
   sanitizeNoctisOutDirUsage,
@@ -215,5 +217,32 @@ describe("NOCTIS P0 MATHEMATICAL COMPUTATION & FALLBACK REGRESSION SUITE", () =>
       res.verificationState === "UNVERIFIED" || res.verificationState === "FAILED",
       `Expected UNVERIFIED or FAILED, got ${res.verificationState}`,
     );
+  });
+
+  it("rejects dimensionally invalid quantum probability outputs (e.g. 16*Abs(L)**2/(9*pi**2)) and cleans raw LaTeX", () => {
+    const q =
+      "A quantum particle of mass m is in the ground state of a 1D infinite square well of width L. Suddenly the right wall expands instantaneously to 2L. What is the exact probability of measuring the particle in the new ground state (n=1) of the 2L well?";
+    const badStdout = JSON.stringify({
+      integral: "4*L/(3*pi)",
+      probability_expression: "16*Abs(L)**2/(9*pi**2)",
+      probability_numeric: "0.1801265486974894*Abs(L)**2",
+    });
+    const badAudit = auditSympyOutputSanity(q, badStdout);
+    assert.equal(badAudit.ok, false, "Must reject uncancelled Abs(L)**2 inside a dimensionless probability");
+
+    const goodStdout = JSON.stringify({
+      overlap_amplitude: "4*sqrt(2)/(3*pi)",
+      probability_expression: "32/(9*pi**2)",
+      probability_numeric: "0.3602530973949788",
+    });
+    const goodAudit = auditSympyOutputSanity(q, goodStdout);
+    assert.equal(goodAudit.ok, true, `Valid dimensionless probability must pass; issue=${goodAudit.issue}`);
+
+    const rawMd =
+      "The ground state is \\(\\psi_1(x) = \\sqrt{\\frac{2}{L}} \\sin\\left(\\frac{\\pi x}{L}\\right)\\) and \\[P = \\frac{32}{9\\pi^2} \\approx 0.360253\\]";
+    const cleanMd = sanitizeMathMarkdown(rawMd);
+    assert.doesNotMatch(cleanMd, /\\left|\\right|\\\(|\\\)|\\\[|\\\]|\\frac|\\psi/);
+    assert.match(cleanMd, /ψ₁\(x\)/);
+    assert.match(cleanMd, /0\.360253/);
   });
 });

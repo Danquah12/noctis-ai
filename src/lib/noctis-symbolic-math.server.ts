@@ -269,9 +269,14 @@ export function runEngineeringDimensionalAudit(prompt: string): EngineeringDimen
  */
 function toReadableMath(raw: string): string {
   let s = String(raw || "");
-  s = s.replace(/\$\$([^$]+)\$\$/g, "$1").replace(/\$([^$]+)\$/g, "$1");
-  s = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)");
-  s = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)");
+  s = s
+    .replace(/\\\[([\s\S]*?)\\\]/g, "$1")
+    .replace(/\\\(([\s\S]*?)\\\)/g, "$1")
+    .replace(/\$\$([^$]+)\$\$/g, "$1")
+    .replace(/\$([^$]+)\$/g, "$1");
+  for (let pass = 0; pass < 3; pass++) {
+    s = s.replace(/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "($1)/($2)");
+  }
   s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, "√($1)");
   s = s.replace(/\\begin\{pmatrix\}([\s\S]*?)\\end\{pmatrix\}/g, (_, body: string) => {
     const rows = body.trim().split(/\\\\/).map((r) => `[${r.replace(/&/g, ", ").replace(/\s+/g, " ").trim()}]`);
@@ -289,18 +294,28 @@ function toReadableMath(raw: string): string {
     .replace(/\\to\b/g, "→")
     .replace(/\\implies\b/g, "⇒")
     .replace(/\\cdot\b/g, "·")
+    .replace(/\\times\b/g, "×")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\leq?\b/g, "≤")
+    .replace(/\\geq?\b/g, "≥")
     .replace(/\\pm\b/g, "±")
     .replace(/\\neq\b/g, "≠")
     .replace(/\\in\b/g, "∈")
     .replace(/\\cdots\b/g, "⋯")
-    .replace(/\\pi\b/g, "π")
-    .replace(/\\alpha\b/g, "α")
-    .replace(/\\beta\b/g, "β")
-    .replace(/\\varepsilon\b/g, "ε")
-    .replace(/\\delta\b/g, "δ")
-    .replace(/\\Delta\b/g, "Δ")
-    .replace(/\\lambda\b/g, "λ")
-    .replace(/\\theta\b/g, "θ")
+    .replace(/\\pi(?![a-zA-Z])/g, "π")
+    .replace(/\\psi(?![a-zA-Z])/g, "ψ")
+    .replace(/\\phi(?![a-zA-Z])/g, "φ")
+    .replace(/\\hbar(?![a-zA-Z])/g, "ℏ")
+    .replace(/\\omega(?![a-zA-Z])/g, "ω")
+    .replace(/\\sigma(?![a-zA-Z])/g, "σ")
+    .replace(/\\mu(?![a-zA-Z])/g, "μ")
+    .replace(/\\alpha(?![a-zA-Z])/g, "α")
+    .replace(/\\beta(?![a-zA-Z])/g, "β")
+    .replace(/\\varepsilon(?![a-zA-Z])/g, "ε")
+    .replace(/\\delta(?![a-zA-Z])/g, "δ")
+    .replace(/\\Delta(?![a-zA-Z])/g, "Δ")
+    .replace(/\\lambda(?![a-zA-Z])/g, "λ")
+    .replace(/\\theta(?![a-zA-Z])/g, "θ")
     .replace(/\\mathbb\{R\}/g, "ℝ")
     .replace(/\\operatorname\{([^}]+)\}/g, "$1")
     .replace(/\\text\{([^}]+)\}/g, "$1")
@@ -318,10 +333,94 @@ function toReadableMath(raw: string): string {
     .replace(/λ_2/g, "λ₂")
     .replace(/v_1/g, "v₁")
     .replace(/v_2/g, "v₂")
+    .replace(/ψ_1/g, "ψ₁")
+    .replace(/ψ_2/g, "ψ₂")
     .replace(/\{([^{}]+)\}/g, "$1")
     .replace(/\s{2,}/g, " ")
     .trim();
   return s;
+}
+
+/**
+ * Cleans raw LaTeX delimiters (`\(...\)`, `\[...\]`, `$$...$$`, `\sin\left(...)`)
+ * in LLM prose outside fenced code blocks so Noctis's Markdown renderer displays
+ * crisp Unicode math rather than raw backslash commands.
+ */
+export function sanitizeMathMarkdown(md: string): string {
+  return String(md || "")
+    .split("```")
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part; // preserve code blocks verbatim
+      return part
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner: string) => `\n**\`${toReadableMath(inner)}\`**\n`)
+        .replace(/\$\$([\s\S]*?)\$\$/g, (_, inner: string) => `\n**\`${toReadableMath(inner)}\`**\n`)
+        .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner: string) => `\`${toReadableMath(inner)}\``)
+        .replace(/(?<!\$)\$([^$\n]+?)\$(?!\$)/g, (_, inner: string) => `\`${toReadableMath(inner)}\``)
+        .replace(/\\(?:int|psi|phi|pi|frac|sqrt|sin|cos|tan|left|right|cdot|times|approx)\b[^\n]*/g, (line) =>
+          toReadableMath(line),
+        );
+    })
+    .join("```");
+}
+
+/**
+ * Fail-closed physical & mathematical sanity gate on SymPy stdout.
+ * Prevents false `VERIFIED_SYMBOLIC_AND_NUMERIC` stamps when SymPy produces
+ * dimensional nonsense (e.g. a probability like `16*Abs(L)**2/(9*pi**2)` or `P > 1`).
+ */
+export function auditSympyOutputSanity(
+  question: string,
+  stdoutText: string,
+): { ok: boolean; issue?: string } {
+  const out = String(stdoutText || "").trim();
+  if (!out) return { ok: false, issue: "SymPy stdout was empty." };
+  if (/\b(?:nan|zoo|Traceback \(most recent call last\))\b/i.test(out)) {
+    return { ok: false, issue: "SymPy stdout contained NaN, complex infinity (zoo), or an unhandled traceback." };
+  }
+
+  const asksProbability = /\bprobability\b/i.test(question);
+  if (asksProbability) {
+    // Check JSON or key-value probability fields for uncancelled symbolic variables or out-of-range values
+    const probFieldMatches = [
+      ...out.matchAll(/"([^"]*prob[^"]*)"\s*:\s*(?:"([^"]+)"|(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?))/gi),
+    ];
+    for (const m of probFieldMatches) {
+      const key = (m[1] || "").toLowerCase();
+      const strVal = (m[2] || "").trim();
+      const numVal = m[3] ? Number(m[3]) : null;
+      if (numVal !== null && Number.isFinite(numVal) && (numVal < -1e-9 || numVal > 1 + 1e-9)) {
+        return {
+          ok: false,
+          issue: `Probability field "${m[1]}" evaluated to ${numVal}, outside [0, 1].`,
+        };
+      }
+      if (strVal) {
+        if (key.includes("numeric") && /[a-zA-Z]/.test(strVal.replace(/e[+-]?\d+/gi, ""))) {
+          return {
+            ok: false,
+            issue: `Numeric probability "${m[1]}" still contains uncancelled symbolic variables (${strVal}); probabilities must be dimensionless numbers in [0, 1]. Check wavefunction normalization and |amplitude|^2.`,
+          };
+        }
+        if (/(?:Abs\([A-Za-z]+\)|\*[A-Za-z]\b|\b[A-Za-z]\*\*\d)/.test(strVal) && !/\b(?:pi|E|sqrt)\b/.test(strVal.replace(/(?:Abs\([A-Za-z]+\)|[A-Za-z]\*\*\d)/g, ""))) {
+          return {
+            ok: false,
+            issue: `Probability expression "${m[1]}" = "${strVal}" contains uncancelled physical dimension symbols (e.g. L); a dimensionless probability must cancel L via wavefunction normalization and |overlap|^2.`,
+          };
+        }
+        if (/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(strVal)) {
+          const parsed = Number(strVal);
+          if (Number.isFinite(parsed) && (parsed < -1e-9 || parsed > 1 + 1e-9)) {
+            return {
+              ok: false,
+              issue: `Probability field "${m[1]}" evaluated to ${parsed}, outside [0, 1].`,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: true };
 }
 
 function escapeTableCell(raw: string): string {
@@ -437,57 +536,83 @@ export async function executeSymbolicMathCommand(
   let sympyExecution: CodeInterpreterResult | null = null;
   let sympySucceeded = false;
   let serializationWarning: string | undefined;
+  let sanityFailureNote: string | undefined;
 
   if (!sympyDisabled) {
     const isEngineering = dimensionalAudit.isEnergyPowerProblem;
     const authorPrompt = [
-      "Write a concise, self-contained Python 3 script using `sympy` (declare `PACKAGES: sympy` on line 1 before the ```python block) to solve and verify the user's mathematical problem.",
+      "Write a concise, self-contained Python 3 script using `sympy` (declare `PACKAGES: sympy` on line 1 before the ```python block) to solve and verify the user's mathematical or theoretical physics problem.",
       "STRICT REQUIREMENTS:",
-      "1. Formulate exact symbolic equations first using `sympy` (`symbols`, `Eq`, `solve`, `diff`, `integrate`, `limit`, `Matrix`, `simplify`, `dsolve`, `summation`).",
-      "2. Independently cross-check the symbolic result: differentiate antiderivatives (`sp.simplify(sp.diff(F, x) - f) == 0`), numerically evaluate definite integrals to 16 digits (`sp.N(result, 16)`), or verify ODE/eigenvalue residuals.",
+      "1. Always declare physical/geometric length, mass, or positive parameters with explicit SymPy assumptions: e.g. `L = sp.symbols('L', positive=True, real=True)` so `Abs(L)` simplifies cleanly to `L`.",
+      "2. Formulate exact symbolic equations using `sympy` (`symbols`, `Eq`, `solve`, `diff`, `integrate`, `limit`, `Matrix`, `simplify`, `dsolve`, `summation`).",
+      "3. QUANTUM MECHANICS / PROBABILITY RULE: If computing a transition or measurement probability between wavefunctions, include the EXACT normalization factors in BOTH wavefunctions (`psi_old`, `psi_new`), assert `sp.simplify(sp.integrate(sp.Abs(psi_old)**2, ...) - 1) == 0` and `sp.simplify(sp.integrate(sp.Abs(psi_new)**2, ...) - 1) == 0`, compute the overlap amplitude `c = sp.integrate(sp.conjugate(psi_new) * psi_old, ...)`, and compute the probability as `P = sp.simplify(sp.Abs(c)**2)` (NEVER forget to square the amplitude and NEVER omit normalization!). Assert `P.free_symbols == set()` (dimensionless) and `0 <= float(sp.N(P, 16)) <= 1` when the problem asks for a dimensionless probability.",
+      "4. Independently cross-check the symbolic result: differentiate antiderivatives (`sp.simplify(sp.diff(F, x) - f) == 0`), numerically evaluate definite integrals to 16 digits (`sp.N(result, 16)`), or verify ODE/eigenvalue residuals.",
       isEngineering
-        ? "3. Check dimensional consistency & units explicitly in stdout. If any engineering parameter is missing (efficiency, DoD, reserve), compute the exact unadjusted baseline first and report parameterized symbolic formulas."
-        : "3. This is a PURE MATHEMATICAL problem. Do NOT add engineering design disclaimers or unit sizing templates.",
-      "4. CRITICAL OUTPUT & JSON RULE: `NOCTIS_OUT_DIR` is a DIRECTORY path, NEVER a file path. NEVER call `open(os.environ['NOCTIS_OUT_DIR'], 'w')`. ALWAYS pass `default=str` in `json.dumps(output, default=str)` and `json.dump(output, f, indent=2, default=str)` so SymPy `Matrix`/`Expr`/`Rational` objects NEVER raise `TypeError: not JSON serializable`. Print your JSON result to `stdout` FIRST, then optionally serialize to `Path(os.environ['NOCTIS_OUT_DIR']) / 'result.json'` inside an isolated `try/except Exception as e:` block.",
-      "5. Output ONLY `PACKAGES: sympy` and one ```python ... ``` block.",
+        ? "5. Check dimensional consistency & units explicitly in stdout. If any engineering parameter is missing (efficiency, DoD, reserve), compute the exact unadjusted baseline first and report parameterized symbolic formulas."
+        : "5. This is a PURE MATHEMATICAL / PHYSICS problem. Do NOT add engineering design disclaimers or unit sizing templates.",
+      "6. CRITICAL OUTPUT & JSON RULE: `NOCTIS_OUT_DIR` is a DIRECTORY path, NEVER a file path. NEVER call `open(os.environ['NOCTIS_OUT_DIR'], 'w')`. ALWAYS pass `default=str` in `json.dumps(output, default=str)` and `json.dump(output, f, indent=2, default=str)` so SymPy `Matrix`/`Expr`/`Rational` objects NEVER raise `TypeError: not JSON serializable`. Print your JSON result to `stdout` FIRST, then optionally serialize to `Path(os.environ['NOCTIS_OUT_DIR']) / 'result.json'` inside an isolated `try/except Exception as e:` block.",
+      "7. Output ONLY `PACKAGES: sympy` and one ```python ... ``` block.",
     ].join("\n");
 
-    const llmScript = await callNoctisActiveLlm(authorPrompt, question, {
-      temperature: 0.05,
-      maxTokens: 1100,
-      timeoutMs: 12_000,
-    });
+    let repairFeedback = "";
+    for (let sympyAttempt = 1; sympyAttempt <= 2; sympyAttempt++) {
+      const llmPrompt = repairFeedback
+        ? `${question}\n\nPREVIOUS ATTEMPT FAILED PHYSICAL/MATHEMATICAL SANITY CHECK:\n${repairFeedback}\nFix the normalization, formula, and assertions completely and output a corrected script.`
+        : question;
 
-    if (llmScript?.content) {
-      const codeMatch = llmScript.content.match(/```(?:python3?|py)\s*\n([\s\S]+?)```/i);
-      const pyCode = codeMatch?.[1]?.trim();
-      if (pyCode) {
-        const wrappedPrompt = `PACKAGES: sympy\n\`\`\`python\n${pyCode}\n\`\`\``;
-        sympyExecution = await runAutonomousCodeInterpreterLoop(wrappedPrompt, {
-          threadKey: threadKey ? `sympy-${threadKey}` : undefined,
-          maxAttempts: 2,
-        }).catch(() => null);
+      const llmScript = await callNoctisActiveLlm(authorPrompt, llmPrompt, {
+        temperature: 0.05,
+        maxTokens: 2000,
+        timeoutMs: 25_000,
+        tier: "reasoning",
+      });
+
+      if (llmScript?.content) {
+        const codeMatch = llmScript.content.match(/```(?:python3?|py)\s*\n([\s\S]+?)```/i);
+        const pyCode = codeMatch?.[1]?.trim();
+        if (pyCode) {
+          const wrappedPrompt = `PACKAGES: sympy\n\`\`\`python\n${pyCode}\n\`\`\``;
+          sympyExecution = await runAutonomousCodeInterpreterLoop(wrappedPrompt, {
+            threadKey: threadKey ? `sympy-${threadKey}-${sympyAttempt}` : undefined,
+            maxAttempts: 2,
+          }).catch(() => null);
+        }
+      }
+
+      // Separate computational success from artifact serialization failure:
+      // If stdout already produced structured computational output before a write error, preserve it!
+      const stdoutText = sympyExecution?.finalStdout?.trim() || "";
+      const stderrText = sympyExecution?.finalStderr?.trim() || "";
+      const isOnlyIoFailure =
+        Boolean(sympyExecution) &&
+        sympyExecution!.finalExitCode !== 0 &&
+        stdoutText.length > 0 &&
+        /(?:IsADirectoryError|PermissionError|FileNotFoundError|ARTIFACT_WARNING)/i.test(stderrText);
+
+      if (isOnlyIoFailure) {
+        serializationWarning = `Artifact serialization raised an I/O warning (${stderrText.split(/\r?\n/).pop() || "I/O error"}), but computed SymPy stdout was preserved cleanly.`;
+      }
+
+      const execOk = Boolean(
+        sympyExecution &&
+          ((sympyExecution.finalExitCode === 0 && stdoutText.length > 0) || isOnlyIoFailure),
+      );
+
+      if (execOk) {
+        const sanity = auditSympyOutputSanity(question, stdoutText);
+        if (sanity.ok) {
+          sympySucceeded = true;
+          sanityFailureNote = undefined;
+          break;
+        }
+        sanityFailureNote = sanity.issue;
+        repairFeedback = `Sanity check rejected stdout:\n${sanity.issue}\nPrevious stdout:\n${stdoutText.slice(0, 800)}`;
+        sympySucceeded = false;
+      } else {
+        repairFeedback = `Previous SymPy script exited with code ${sympyExecution?.finalExitCode ?? "unavailable"}: ${(stderrText || "empty stdout").slice(0, 500)}`;
+        sympySucceeded = false;
       }
     }
-
-    // Separate computational success from artifact serialization failure:
-    // If stdout already produced structured computational output before a write error, preserve it!
-    const stdoutText = sympyExecution?.finalStdout?.trim() || "";
-    const stderrText = sympyExecution?.finalStderr?.trim() || "";
-    const isOnlyIoFailure =
-      Boolean(sympyExecution) &&
-      sympyExecution!.finalExitCode !== 0 &&
-      stdoutText.length > 0 &&
-      /(?:IsADirectoryError|PermissionError|FileNotFoundError|ARTIFACT_WARNING)/i.test(stderrText);
-
-    if (isOnlyIoFailure) {
-      serializationWarning = `Artifact serialization raised an I/O warning (${stderrText.split(/\r?\n/).pop() || "I/O error"}), but computed SymPy stdout was preserved cleanly.`;
-    }
-
-    sympySucceeded = Boolean(
-      sympyExecution &&
-        ((sympyExecution.finalExitCode === 0 && stdoutText.length > 0) || isOnlyIoFailure),
-    );
   }
 
   // -------------------------------------------------------------------------
@@ -495,13 +620,13 @@ export async function executeSymbolicMathCommand(
   // -------------------------------------------------------------------------
   if (sympySucceeded && sympyExecution) {
     const systemPrompt = dimensionalAudit.isEnergyPowerProblem
-      ? "You are Noctis's Quantitative & Engineering Verification Specialist. Present a rigorous solution grounded strictly in the Dimensional Audit and SymPy stdout. Clearly separate: (1) Exact calculated baseline, (2) Units & dimensional verification, (3) Limit-behavior sanity check, and (4) Missing assumptions / why a baseline estimate is not yet a validated engineering design."
-      : "You are Noctis's Pure Mathematics Verification Specialist. Present a clean, rigorous mathematical solution grounded strictly in the verified SymPy execution stdout. Include: (1) Step-by-step derivation, (2) Exact answer (in clean LaTeX), (3) Numerical value (when applicable), and (4) Verification check (differentiation / residual / convergence). Do NOT include irrelevant engineering-design disclaimers.";
+      ? "You are Noctis's Quantitative & Engineering Verification Specialist. Present a complete, rigorous solution grounded strictly in the Dimensional Audit and SymPy stdout. Clearly separate: (1) Exact calculated baseline, (2) Units & dimensional verification, (3) Limit-behavior sanity check, and (4) Missing assumptions / why a baseline estimate is not yet a validated engineering design. Use crisp readable Unicode math (π, √, ∫, ·, ≈) rather than raw LaTeX delimiters."
+      : "You are Noctis's Pure Mathematics & Theoretical Physics Verification Specialist. Present a COMPLETE, concise, rigorous derivation grounded strictly in the verified SymPy execution stdout. Include: (1) Problem setup & normalization/assumptions, (2) Step-by-step exact integral/algebraic derivation, (3) Exact closed-form answer, (4) High-precision numerical value, and (5) Independent verification check (normalization / differentiation / residual / bounds). Keep the derivation complete from start to finish (never cut off mid-step) and format equations in clean readable Unicode math (e.g., ψ₁(x) = √(2/L) sin(πx/L), P = 32 / (9π²) ≈ 0.360253) rather than raw \\left( or \\( delimiters. Do NOT include irrelevant engineering-design disclaimers.";
 
     const synthInput = [
       `USER PROBLEM: ${question}`,
       dimensionalAudit.isEnergyPowerProblem ? `DIMENSIONAL AUDIT: ${JSON.stringify(dimensionalAudit)}` : "",
-      `SYMPY EXECUTION (${sympyExecution.runtimeTier}, exitCode=${sympyExecution.finalExitCode}):\nSTDOUT:\n${sympyExecution.finalStdout.slice(0, 2200)}`,
+      `SYMPY EXECUTION (${sympyExecution.runtimeTier}, exitCode=${sympyExecution.finalExitCode}):\nSTDOUT:\n${sympyExecution.finalStdout.slice(0, 2600)}`,
       serializationWarning ? `SERIALIZATION NOTE: ${serializationWarning}` : "",
     ]
       .filter(Boolean)
@@ -509,8 +634,9 @@ export async function executeSymbolicMathCommand(
 
     const interpLlm = await callNoctisActiveLlm(systemPrompt, synthInput, {
       temperature: 0.08,
-      maxTokens: 900,
-      timeoutMs: 12_000,
+      maxTokens: 2400,
+      timeoutMs: 25_000,
+      tier: "reasoning",
     });
 
     return {
@@ -525,7 +651,7 @@ export async function executeSymbolicMathCommand(
       serializationWarning,
       verificationState: "VERIFIED_SYMBOLIC_AND_NUMERIC",
       interpretation:
-        interpLlm?.content?.trim() ||
+        (interpLlm?.content?.trim() ? sanitizeMathMarkdown(interpLlm.content.trim()) : "") ||
         `SymPy symbolic & numerical calculation succeeded (\`${sympyExecution.runtimeTier}\`). See verified output below.`,
       durationMs: Math.round((performance.now() - t0) * 100) / 100,
     };
@@ -558,23 +684,25 @@ export async function executeSymbolicMathCommand(
   // honestly marked UNVERIFIED (never falsely claiming VERIFIED_SYMBOLIC_AND_NUMERIC!).
   const fallbackReason = sympyDisabled
     ? "SymPy execution was disabled (NOCTIS_DISABLE_SYMPY=1); switched to native mathematical reasoning fallback."
-    : sympyExecution
-      ? `SymPy sandbox exited with code ${sympyExecution.finalExitCode} (${(sympyExecution.finalStderr.split(/\r?\n/).filter(Boolean).pop() || "runtime error").slice(0, 140)}); switched to native mathematical reasoning fallback.`
-      : "SymPy runtime was unavailable; switched to native mathematical reasoning fallback.";
+    : sanityFailureNote
+      ? `SymPy output failed mathematical/physical sanity gate (${sanityFailureNote}); switched to native mathematical reasoning fallback (marked UNVERIFIED).`
+      : sympyExecution
+        ? `SymPy sandbox exited with code ${sympyExecution.finalExitCode} (${(sympyExecution.finalStderr.split(/\r?\n/).filter(Boolean).pop() || "runtime error").slice(0, 140)}); switched to native mathematical reasoning fallback.`
+        : "SymPy runtime was unavailable; switched to native mathematical reasoning fallback.";
 
   const fallbackPrompt = dimensionalAudit.isEnergyPowerProblem
     ? "You are Noctis's Quantitative & Engineering Specialist operating in Mathematical Fallback Mode (SymPy unavailable). Solve the problem step-by-step with complete mathematical rigor, clearly separating ideal delivered energy from missing engineering assumptions (efficiency, DoD, reserve margin). Clearly note that independent SymPy verification was unavailable."
-    : "You are Noctis's Pure Mathematics Specialist operating in Mathematical Fallback Mode (SymPy unavailable). Solve the user's mathematical problem completely and accurately step-by-step. Provide: (1) Method selection, (2) Complete analytical derivation, (3) Exact answer in clean LaTeX, (4) Numerical evaluation (12+ digits where applicable), and (5) Manual verification check (e.g. differentiating the antiderivative or checking limits). Do NOT include irrelevant engineering design disclaimers.";
+    : "You are Noctis's Pure Mathematics & Physics Specialist operating in Mathematical Fallback Mode (SymPy unavailable). Solve the user's mathematical problem completely and accurately step-by-step. Provide: (1) Setup & normalization/assumptions, (2) Complete analytical derivation, (3) Exact closed-form answer, (4) Numerical evaluation (10+ digits where applicable), and (5) Manual verification check. Format equations cleanly in readable Unicode math (π, √, ∫, ·, ≈) with no raw \\left( or \\( delimiters. Do NOT include irrelevant engineering design disclaimers.";
 
   const fallbackLlm = await callNoctisActiveLlm(
     fallbackPrompt,
     dimensionalAudit.isEnergyPowerProblem
       ? `USER PROBLEM: ${question}\nDIMENSIONAL AUDIT: ${JSON.stringify(dimensionalAudit)}`
       : question,
-    { temperature: 0.08, maxTokens: 1000, timeoutMs: 18_000 },
+    { temperature: 0.08, maxTokens: 2400, timeoutMs: 25_000, tier: "reasoning" },
   );
 
-  const fallbackText = fallbackLlm?.content?.trim();
+  const fallbackText = fallbackLlm?.content?.trim() ? sanitizeMathMarkdown(fallbackLlm.content.trim()) : "";
   const verificationState: MathVerificationState = fallbackText ? "UNVERIFIED" : "FAILED";
 
   return {
