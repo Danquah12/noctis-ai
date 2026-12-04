@@ -1668,11 +1668,11 @@ export function verifyExecutionContractCompleteness(
         /(?:mpmath\s+not\s+available|arbitrary[- ]precision\s+library\s+(?:is\s+)?unavailable|not\s+\d+\s+digits|LOWER_PRECISION_FALLBACK|falling\s+back\s+to\s+(?:scipy|float64))/i.test(
           stdout,
         );
-      // STRICTLY detect unauthorized float() downgrades of arbitrary-precision mpmath values/metrics
-      // (while permitting mp.mpf(float(x_f)) which promotes a float64 result UP into mpmath for comparison).
+      // Strip Python comments before scanning for unauthorized float() downgrades on mpmath values/metrics
+      const codeNoComments = executedCode.replace(/#[^\n]*/g, "");
       const unauthorizedMpFloatCast =
         /(?<!mp\.mpf\s*\(\s*)\bfloat\s*\(\s*(?:mp\.|mpmath\.|cond_m\w*|fwd_err_m\w*|err_m\w*|res_m\w*|ref(?:erence)?(?:_val|_mp)?\b|x_m\w*|b_m\w*|H_m\w*)/i.test(
-          executedCode,
+          codeNoComments,
         );
       const deliberateCopyDowngrade = Boolean(contract.hasDeliberatePrecisionDowngradeTest);
       const ok = execPassed && !fallbackMentioned && !unauthorizedMpFloatCast && !deliberateCopyDowngrade;
@@ -2288,7 +2288,7 @@ MANDATORY ENGINEERING RULES:
              \`to_mp = lambda v: mp.mpf(v.numerator) / mp.mpf(v.denominator)\`
              \`H_m = mp.matrix([[to_mp(v) for v in row] for row in H_exact])\`, \`b_m = mp.matrix([to_mp(v) for v in b_exact])\`, \`x_exact_m = mp.matrix([to_mp(v) for v in x_exact])\`
          * NEVER write \`b_f = np.ones(n)\` or \`b_m = mp.matrix([mp.mpf(1) ...])\` unless the prompt explicitly instructs a negative test of wrong RHS!
-         * ZERO \`float(mp.*)\` CASTS: Keep \`cond_m\`, \`fwd_err_m\`, \`res_m\`, and \`x_m\` as \`mpmath.mpf\` objects end-to-end and format them with \`mp.nstr(val, 12)\` — NEVER call \`float(mp.cond(...))\`, \`float(mp.norm(...))\`, or \`float(res_m)\`!
+         * ZERO \`float(mp.*)\` CASTS: Keep \`cond_m\`, \`fwd_err_m\`, \`res_m\`, and \`x_m\` as \`mpmath.mpf\` objects end-to-end and format them with \`mp.nstr(val, 12)\` — NEVER call \`float(mp.cond(...))\`, \`float(mp.norm(...))\`, or \`float(res_m)\`! ALSO print at least one solved component at full requested precision (e.g. \`print("x_m[0] (100 digits):", mp.nstr(x_m[0], 101))\`) so the full requested precision is directly observable in raw stdout!
          * CONSISTENT METRICS ACROSS SOLVERS:
            - Spectral 2-norm condition number: \`np.linalg.cond(H_f, 2)\` for float64, and \`_, S_m, _ = mp.svd_r(H_m); cond_m = S_m[0] / S_m[-1]\` (spectral norm \`||H||_2 = S_m[0]\`) for mpmath!
            - Scale-aware normalized residual (NEVER RMS \`/ sqrt(n)\`): \`||H*x - b||_2 / (||H||_2 * ||x||_2 + ||b||_2)\`!
