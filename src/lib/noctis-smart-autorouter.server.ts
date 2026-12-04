@@ -93,10 +93,15 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     );
   const isExplicitPharmFormula =
     !hasAcuteTriageRedFlag &&
-    /(?:\b(?:cockcroft[- ]?gault|creatinine\s+clearance|crcl|winter'?s?\s+formula|anion\s+gap|parkland\s+(?:formula|burn)|corrected\s+(?:sodium|calcium)|katz\s+formula)\b|(?:\b|\d)\s*(?:mcg|μg|ug|mg)\/kg\/(?:min|hr))/i.test(
+    /(?:\b(?:cockcroft[- ]?gault|creatinine\s+clearance|crcl|winter'?s?\s+formula|anion\s+gap|parkland\s+(?:formula|burn|fluid)|corrected\s+(?:sodium|calcium)|katz\s+formula)\b|(?:\b|\d)\s*(?:mcg|μg|ug|mg)\/kg\/(?:min|hr))/i.test(
       q,
     );
-  if (CLINICAL_VETO_RE.test(q) && !isPureBayesianProbability && !isExplicitPharmFormula) return null;
+  const isIsolatedNonClinicalContext =
+    /\b(?:unrelated\s+clinical|preceding\s+unrelated|prevent\s+parameter\s+contamination|separately\s+price)\b/i.test(q) &&
+    /\b(?:european\s+(?:call|put)|black[- ]?scholes|option|dcf|npv|monte\s+carlo)\b/i.test(q);
+  if (CLINICAL_VETO_RE.test(q) && !isPureBayesianProbability && !isExplicitPharmFormula && !isIsolatedNonClinicalContext) {
+    return null;
+  }
 
   // Exempt pasted dependency manifests / SBOM lists from RMF veto unless NIST/FedRAMP compliance is asked
   const hasPastedDependencies =

@@ -2087,9 +2087,13 @@ export function handleNaturalProfessionalQuery(question: string): string | null 
     ].join("\n\n");
   }
 
-  // 3. Specific Multi-Domain Engineering Calculators (Shaft Torque/Shear, Structural Beam, 3-Phase Voltage Drop, Manufacturing SPC Cp/Cpk, Digital Thread)
+  // 3. Specific Multi-Domain Engineering Calculators (Shaft Torque/Shear, 3-Phase Voltage Drop, Manufacturing SPC Cp/Cpk, Digital Thread)
+  // Guardrail: NEVER hijack analytical statics / beam derivations ("simply supported steel beam with a distributed load")!
+  const isAnalyticalBeamDerivation =
+    /\b(?:simply\s+supported|cantilever|distributed\s+load|derive\s+shear\s+force|maximum\s+deflection)\b/i.test(q);
   if (
-    /\b(shaft\s+torque|shear\s+stress|beam\s+bending|bending\s+moment|(?:3-phase|three-phase)\s+(?:feeder\s+)?voltage\s+drop|process\s+capability|cp\s+and\s+cpk|shared\s+engineering\s+digital\s+thread)\b/i.test(
+    !isAnalyticalBeamDerivation &&
+    /\b(shaft\s+torque|solid\s+shaft\s+torsion|(?:3-phase|three-phase)\s+(?:feeder\s+)?voltage\s+drop|process\s+capability|cp\s+and\s+cpk|shared\s+engineering\s+digital\s+thread)\b/i.test(
       q
     ) &&
     !/\b(42\s+categories|professional\s+intelligence\s+engine|automate\s+the\s+process)\b/i.test(q)

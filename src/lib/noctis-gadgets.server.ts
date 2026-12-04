@@ -504,7 +504,7 @@ export function isExplicitWebsiteBuildIntent(question: string): boolean {
   if (isDirective) return true;
 
   const hasExplicitSiteNoun =
-    /\b(?:build|create|make|design|generate|code|develop|draft|scaffold|architect|prepare)\b[\s\S]{0,180}\b(?:web\s*site|website|web\s*page|webpage|landing\s*page|html\s*page|homepage|home\s*page|storefront|web\s*app|web\s+application|portal|marketplace|portfolio|booking\s+page|site)\b/i.test(
+    /\b(?:build|create|make|design|generate|code|develop|draft|scaffold|architect|prepare)\b[\s\S]{0,180}\b(?:web\s*site|website|web\s*page|webpage|landing\s*page|html\s*page|interactive\s+html(?:\/svg)?|html\/svg|homepage|home\s*page|storefront|web\s*app|web\s+application|portal|marketplace|portfolio|booking\s+page|site)\b/i.test(
       question,
     ) ||
     /^\s*(?:web\s*site|website|web\s*page|webpage|landing\s*page)\s+(?:for|of|on|about|covering)\b/i.test(
@@ -526,7 +526,7 @@ export function isExplicitWebsiteBuildIntent(question: string): boolean {
 
   if (
     /\b(?:sql\s+schema|postgis\s+schema|database\s+schema)\b/i.test(question) &&
-    !/\b(?:build|design|create|generate|develop)\b[\s\S]{0,90}\b(?:website|web\s*app|web\s+application|portal|marketplace|platform)\b/i.test(
+    !/\b(?:build|design|create|generate|develop)\b[\s\S]{0,90}\b(?:website|web\s*app|web\s+application|interactive\s+html(?:\/svg)?|html\/svg|portal|marketplace|platform)\b/i.test(
       question,
     )
   ) {

@@ -1970,7 +1970,12 @@ async function executeVibeReply(
     };
   }
 
-  if (!intent.override && intent.routeId === "space_universe") {
+  const isAnalyticalOrbitalPhysicsDerivation =
+    /\b(?:derive|calculate|compute)\b[\s\S]{0,80}\b(?:orbital\s+velocity|orbital\s+period|escape\s+velocity)\b/i.test(
+      effectiveLatest,
+    ) && !/\b(?:noaa|swpc|geomagnetic|kp\s*index|solar\s+flare|iss\s+(?:position|location|telemetry)|neo\s+close|asteroid)\b/i.test(effectiveLatest);
+
+  if (!intent.override && intent.routeId === "space_universe" && !isAnalyticalOrbitalPhysicsDerivation) {
     const { executeSpaceUniverseQuery } = await import("./noctis-space-universe.server.ts");
     const spaceOut = await executeSpaceUniverseQuery(effectiveLatest);
     return {

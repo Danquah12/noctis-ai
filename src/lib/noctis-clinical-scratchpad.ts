@@ -740,8 +740,9 @@ export function buildClinicalScratchpad(
     norm.match(/\b(\d{1,2})\s*(?:\/min|breaths\s*per\s*min(?:ute)?)\b/i);
   const respiratoryRate = rrMatch ? parseInt(rrMatch[1], 10) : null;
 
-  const spo2Match = norm.match(/\b(?:spo2|o2\s*sat(?:uration)?)\s*[:=]?\s*(\d{2,3})%?(?:\s*on\s*([^,.\n(]+))?\b/i) ||
-    norm.match(/\b(\d{2,3})%\s*(?:on\s*[^,.\n(]+)?\b/i);
+  const spo2Match =
+    norm.match(/\b(?:spo2|o2\s*sat(?:uration)?|oxygen\s+sat(?:uration)?)\s*[:=]?\s*(\d{2,3})%?(?:\s*on\s*([^,.\n(]+))?\b/i) ||
+    norm.match(/\b(\d{2,3})%\s+on\s+(?:room\s+air|ra\b|\d+\s*l(?:\/min)?|nc\b|nasal\s+cannula|nrb\b|non-?rebreather|mask|bipap|cpap|hfnc|ventilator|o2|oxygen)[^,.\n(]*/i);
   const oxygenSaturationPct = spo2Match ? parseInt(spo2Match[1], 10) : null;
   const rawSpo2Clean = spo2Match
     ? spo2Match[0].replace(/^(?:spo2|o2\s*sat(?:uration)?)\s*[:=]?\s*/i, "").trim()

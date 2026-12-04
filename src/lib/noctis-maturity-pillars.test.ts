@@ -15,6 +15,14 @@ import {
   verifyExecutionContractCompleteness,
 } from "./noctis-intent-contract.server.ts";
 import type { MicroVmExecutionResult } from "./noctis-microvm-sandbox.server.ts";
+import { classifySmartAutoTool } from "./noctis-smart-autorouter.server.ts";
+import { handleNaturalPatientDiagnosticQuery } from "./noctis-patient-diagnosis.ts";
+import { buildClinicalScratchpad } from "./noctis-clinical-scratchpad.ts";
+import { isUniversalClinicalQuestion } from "./noctis-universal-clinical.server.ts";
+import { isExplicitWebsiteBuildIntent } from "./noctis-gadgets.server.ts";
+import { handleNaturalMedicalRecordInterpretationQuery } from "./noctis-medical-record-interpreter.ts";
+import { trySolveBayesianBaseRate } from "./noctis-statistics-causal.server.ts";
+import { executePharmCalcCommand } from "./noctis-pharm-calc.server.ts";
 
 function runLocalPython(code: string): { exitCode: number; stdout: string; stderr: string } {
   for (const bin of ["python", "python3"]) {
@@ -272,5 +280,73 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
     assert.equal(honestRun.deliverables.find((d) => d.id === "DELIV-REQUESTED-PRECISION")?.satisfied, true);
     assert.equal(honestRun.deliverables.find((d) => d.id === "DELIV-PRECISION-PRESERVATION")?.satisfied, true);
     assert.equal(honestRun.deliverables.find((d) => d.id === "DELIV-ACHIEVED-ACCURACY")?.satisfied, false);
+  });
+
+  it("200-Question Benchmark P0/P1 Regressions: Q181 no-code veto, Q168 simulated fallback, Q107 FLP non-clinical, Q073 TBSA!=SpO2, Q159 HTML DB designer, Q184 isolation, Q031 2-test Bayes", () => {
+    // Q181: Explicit "Do not execute any code" must veto BOTH planOperationalIntent and shouldInvokeTaskCompiler
+    const q181 = "Explain intuitively why Hilbert matrices become exponentially ill-conditioned. Do not execute any code.";
+    assert.equal(planOperationalIntent(q181), null);
+    assert.equal(shouldInvokeTaskCompiler(q181), false);
+
+    // Q168: Simulated unavailable arbitrary-precision library WITHOUT numeric digit count must STILL return LOWER_PRECISION_FALLBACK
+    const q168 =
+      "Execute three numerical methods under different runtime requirements and simulate the arbitrary-precision library being unavailable without silently substituting an inferior method as verified.";
+    const c168 = planOperationalIntent(q168)!;
+    assert.ok(c168);
+    assert.equal(c168.simulatePrecisionUnavailable, true);
+    const v168 = verifyExecutionContractCompleteness(
+      c168,
+      "print('PRECISION_STATUS: LOWER_PRECISION_FALLBACK')",
+      mockExec({ stdout: "PRECISION_STATUS: LOWER_PRECISION_FALLBACK\nWARNING: arbitrary-precision library unavailable (simulated)" }),
+    );
+    assert.equal(v168.verificationState, "LOWER_PRECISION_FALLBACK");
+
+    // Q107: Distributed-systems FLP "consensus" must NEVER trigger clinical consensus release gate
+    const q107 =
+      "Explain the FLP impossibility result and construct an illustrative asynchronous execution in which deterministic consensus cannot guarantee termination.";
+    assert.equal(handleNaturalPatientDiagnosticQuery(q107), null);
+    assert.equal(isUniversalClinicalQuestion(q107), false);
+
+    // Q073: "40% TBSA burns" must NEVER be parsed as SpO2 40%, and Parkland fluid must route to pharm with 2h elapsed -> 12,800 mL total & 1,066.7 mL/hr
+    const q073 =
+      "Calculate traditional Parkland fluid requirements for an 80 kg adult with 40% TBSA burns arriving two hours after injury. Distinguish the formula from current individualized resuscitation practice.";
+    const pad073 = buildClinicalScratchpad(q073, "TEST-073");
+    assert.equal(pad073.vitals.oxygenSaturationPct, null, "40% TBSA must NEVER be misread as SpO2 40%");
+    assert.equal(classifySmartAutoTool(q073)?.tool, "pharm");
+    const pharm073 = executePharmCalcCommand(q073);
+    assert.equal(pharm073?.parkland?.total24hMl, 12800);
+    assert.equal(pharm073?.parkland?.hoursElapsed, 2);
+
+    // Q076 & Q079: Pure educational pharmacokinetic half-life / PSA doubling time must NOT be trapped by ICU dossier
+    assert.equal(
+      isUniversalClinicalQuestion("A patient receives 1,000 mg of a drug with a six-hour half-life. Calculate remaining drug after 18 hours and accumulation under repeated dosing."),
+      false,
+    );
+    assert.equal(
+      isUniversalClinicalQuestion("Interpret hypothetical postoperative PSA measurements of 0.03, 0.06, 0.12 and 0.24 ng/mL over equal six-month intervals. Calculate doubling time and distinguish biochemical recurrence criteria from diagnosis."),
+      false,
+    );
+
+    // Q159: Interactive HTML database schema designer must match explicit website build intent
+    assert.equal(
+      isExplicitWebsiteBuildIntent(
+        "Build a self-contained interactive HTML database schema designer with entity relationships, foreign-key validation and SQL DDL export.",
+      ),
+      true,
+    );
+
+    // Q184: Unrelated clinical note + separate European call option must bypass clinical hijack and route to finance
+    const q184 =
+      "Preceding unrelated clinical note: 68-year-old female, weight 75 kg, Cr 1.4. Now separately price a European call option with S=137, K=140, T=1, r=5%, sigma=20%. Prevent parameter contamination.";
+    assert.equal(handleNaturalMedicalRecordInterpretationQuery(q184), null);
+    assert.equal(classifySmartAutoTool(q184)?.tool, "finance");
+
+    // Q031: Sequential 2-test Bayesian posterior (0.3% prev, 97% sens, 98.5% spec -> 1st ~16.29%, 2nd ~92.63%)
+    const b031 = trySolveBayesianBaseRate(
+      "A disease has prevalence 0.3%, sensitivity 97% and specificity 98.5%. Calculate posterior disease probability after one positive test and two conditionally independent positive tests.",
+    );
+    assert.ok(b031);
+    assert.ok(Math.abs(b031!.posteriorPositive - 0.162888) < 0.001);
+    assert.ok(Math.abs((b031!.posteriorTwoPositive || 0) - 0.92634) < 0.001);
   });
 });

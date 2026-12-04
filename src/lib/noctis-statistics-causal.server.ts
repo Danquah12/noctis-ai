@@ -34,6 +34,7 @@ export interface BayesianSolution {
   specificity: number;
   falsePositiveRate: number;
   posteriorPositive: number;
+  posteriorTwoPositive?: number;
   posteriorNegative: number;
   lrPositive: number;
   lrNegative: number;
@@ -231,6 +232,11 @@ export function trySolveBayesianBaseRate(q: string): BayesianSolution | null {
   const pPos = pPosGivenD * prevalence + falsePositiveRate * (1 - prevalence);
   const posteriorPositive = pPos > 0 ? (pPosGivenD * prevalence) / pPos : 0;
 
+  // Sequential update for two conditionally independent positive tests: P(D | +, +)
+  const pTwoPosNum = sensitivity * sensitivity * prevalence;
+  const pTwoPosDen = pTwoPosNum + falsePositiveRate * falsePositiveRate * (1 - prevalence);
+  const posteriorTwoPositive = pTwoPosDen > 0 ? pTwoPosNum / pTwoPosDen : 0;
+
   const pNegGivenD = 1 - sensitivity;
   const pNeg = pNegGivenD * prevalence + specificity * (1 - prevalence);
   const posteriorNegative = pNeg > 0 ? (pNegGivenD * prevalence) / pNeg : 0;
@@ -248,6 +254,7 @@ export function trySolveBayesianBaseRate(q: string): BayesianSolution | null {
     specificity,
     falsePositiveRate,
     posteriorPositive,
+    posteriorTwoPositive,
     posteriorNegative,
     lrPositive,
     lrNegative,
@@ -545,6 +552,7 @@ export async function executeStatsCausalCommand(rawPrompt: string): Promise<Stat
   const bayes = trySolveBayesianBaseRate(question);
   if (bayes) {
     const ppvPct = (bayes.posteriorPositive * 100).toFixed(2);
+    const ppv2Pct = bayes.posteriorTwoPositive !== undefined ? (bayes.posteriorTwoPositive * 100).toFixed(2) : null;
     const npvPct = ((1 - bayes.posteriorNegative) * 100).toFixed(2);
     const totalPos10k = bayes.expectedPer10k.truePos + bayes.expectedPer10k.falsePos;
     const freqCheck = totalPos10k > 0 ? (bayes.expectedPer10k.truePos / totalPos10k) * 100 : 0;
@@ -555,7 +563,12 @@ export async function executeStatsCausalCommand(rawPrompt: string): Promise<Stat
       `- **Sensitivity P(+ | D):** \`${(bayes.sensitivity * 100).toFixed(2)}%\` · **Specificity P(− | ¬D):** \`${(bayes.specificity * 100).toFixed(2)}%\` (False Positive Rate = \`${(bayes.falsePositiveRate * 100).toFixed(2)}%\`)`,
       "",
       `### Final Verified Answer`,
-      `- **Posterior Probability Given Positive Test — P(D | +) (PPV):** **\`${ppvPct}%\`** (\`${bayes.posteriorPositive.toFixed(6)}\`)`,
+      `- **Posterior Probability Given One Positive Test — P(D | +) (PPV):** **\`${ppvPct}%\`** (\`${bayes.posteriorPositive.toFixed(6)}\`)`,
+      ...(ppv2Pct !== null
+        ? [
+            `- **Posterior Probability Given Two Conditionally Independent Positive Tests — P(D | +, +):** **\`${ppv2Pct}%\`** (\`${bayes.posteriorTwoPositive!.toFixed(6)}\`) *(requires conditional independence of test errors given disease status)*`,
+          ]
+        : []),
       `- **Probability Healthy Given Negative Test (NPV):** **\`${npvPct}%\`** (P(D | −) = \`${(bayes.posteriorNegative * 100).toFixed(4)}%\`)`,
       `- **Likelihood Ratios:** \`LR+ = ${Number.isFinite(bayes.lrPositive) ? bayes.lrPositive.toFixed(3) : "∞"}\` · \`LR− = ${bayes.lrNegative.toFixed(5)}\``,
       "",

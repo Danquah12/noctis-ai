@@ -218,7 +218,7 @@ function parseElectrolyteCorrection(q: string): ElectrolyteCorrectionResult | un
 }
 
 function parseParkland(q: string): ParklandResult | undefined {
-  const anchorM = q.match(/\b(?:parkland\s+formula|parkland\s+burn|burn\s+resuscitation|%\s*tbsa|\btbsa\b)\b/i);
+  const anchorM = q.match(/\b(?:parkland\s+(?:formula|burn|fluid)|burn\s+resuscitation|%\s*tbsa|\btbsa\b)\b/i);
   if (!anchorM) {
     return undefined;
   }
@@ -230,8 +230,13 @@ function parseParkland(q: string): ParklandResult | undefined {
   const tbsaPercent = parseFloat(tbsaM[1]);
   if (tbsaPercent <= 0 || tbsaPercent > 100) return undefined;
 
-  const elapsedM = q.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s*(?:since\s+burn|post[- ]?burn|ago|elapsed)/i);
-  const hoursElapsed = elapsedM?.[1] ? Math.min(7.5, Math.max(0, parseFloat(elapsedM[1]))) : 0;
+  const wordNumMap: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 };
+  const elapsedM = q.match(
+    /(\d+(?:\.\d+)?|one|two|three|four|five|six|seven)\s*(?:hours?|hrs?)\s*(?:since\s+burn|post[- ]?burn|after\s+(?:injury|burn)|ago|elapsed)/i,
+  );
+  const rawElapsed = elapsedM?.[1]?.toLowerCase();
+  const parsedElapsed = rawElapsed ? (wordNumMap[rawElapsed] ?? parseFloat(rawElapsed)) : 0;
+  const hoursElapsed = Number.isFinite(parsedElapsed) ? Math.min(7.5, Math.max(0, parsedElapsed)) : 0;
 
   const total24hMl = 4 * weightKg * tbsaPercent;
   const first8hMl = total24hMl / 2;

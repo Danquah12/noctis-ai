@@ -729,6 +729,16 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const q = String(rawPrompt || "").trim();
   if (q.length < 24 || q.length > 6000) return null;
 
+  // Guardrail 0: NEVER execute code when the user explicitly forbids code execution (e.g., "Do not execute any code")
+  if (
+    /\b(?:do\s+not|don'?t|never|without|no)\s+(?:execute|run|running|executing)\s+(?:any\s+)?(?:code|python|scripts?|sandbox|computations?)\b/i.test(
+      q,
+    ) ||
+    /\bwithout\s+running\s+(?:any\s+)?code\b/i.test(q)
+  ) {
+    return null;
+  }
+
   // Guardrail 1: Never hijack fenced function-stub-only coding benchmarks (e.g. HumanEval) that don't ask for execution/stdout
   const hasFencedPyStubOnly =
     /```(?:python|py)?\s*\n(?:from\s+\w+\s+import|import\s+\w+|def\s+\w+\s*\()/i.test(q) &&
@@ -1886,10 +1896,12 @@ export function verifyExecutionContractCompleteness(
     : "NONE";
 
   const precisionFallbackDetected =
-    Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20) &&
-    /(?:mpmath\s+not\s+available|arbitrary[- ]precision\s+library\s+(?:is\s+)?unavailable|not\s+\d+\s+digits|LOWER_PRECISION_FALLBACK|falling\s+back\s+to\s+(?:scipy|float64)|No\s+module\s+named\s+['"]mpmath['"])/i.test(
-      stdout,
-    );
+    (Boolean(contract.simulatePrecisionUnavailable) ||
+      Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20)) &&
+    (Boolean(contract.simulatePrecisionUnavailable) ||
+      /(?:mpmath\s+not\s+available|arbitrary[- ]precision\s+library\s+(?:is\s+)?unavailable|not\s+\d+\s+digits|LOWER_PRECISION_FALLBACK|falling\s+back\s+to\s+(?:scipy|float64)|No\s+module\s+named\s+['"]mpmath['"])/i.test(
+        stdout,
+      ));
   const precisionDeliverableFailed = missingDeliverables.some((id) =>
     [
       "DELIV-REQUESTED-PRECISION",
@@ -2474,6 +2486,7 @@ export async function executeIntentContractPipeline(
   const useReasoningFirst =
     contract.primaryOperation === "GENERAL_COMPUTATIONAL_EXECUTION" ||
     contract.primaryOperation === "COMPARATIVE_MULTI_METHOD_EXECUTION" ||
+    contract.primaryOperation === "MONTE_CARLO_SIMULATION" ||
     Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20) ||
     Boolean(contract.methodContracts && contract.methodContracts.length >= 2);
 
@@ -2500,7 +2513,12 @@ export async function executeIntentContractPipeline(
       });
       code = llm?.content ? extractPythonCode(llm.content) : null;
     }
-    if (!code) break;
+    if (!code) {
+      repairFeedback =
+        "Previous attempt did not emit a valid fenced ```python ... ``` script. Output ONLY one executable fenced ```python ... ``` block with zero prose outside the block.";
+      if (attempt < 2) continue;
+      break;
+    }
 
     executedCode = code;
     options?.onProgress?.("firecracker_exec", `Attempt ${attempt}: running Python AST Pre-Flight Audit + live Firecracker execution (${contract.requiredPackages.join(", ") || "stdlib"})...`);

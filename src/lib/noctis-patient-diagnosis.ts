@@ -2813,7 +2813,18 @@ export function handleNaturalPatientDiagnosticQuery(question: string, explicitEn
   const encMatch = q.match(/\b(NPDE-[A-Z0-9-]+)\b/i);
   const encounterId = explicitEncounterId || (encMatch ? encMatch[1] : `NPDE-INTAKE-${Date.now().toString(36).toUpperCase()}`);
 
-  if (/\b(?:consensus|tri-specialist|specialist\s+swarm|multi-specialist)\b/i.test(q)) {
+  const isNonClinicalDistributedConsensus =
+    /\b(?:flp|pbft|raft|paxos|byzantine|asynchronous\s+execution|distributed\s+system|quorum|blockchain|bivalent|fault\s+toleran\w*)\b/i.test(
+      q,
+    );
+  const hasClinicalConsensusCue =
+    /\b(?:clinical\s+consensus|medical\s+consensus|tri-specialist|specialist\s+swarm|multi-specialist)\b/i.test(q) ||
+    (/\bconsensus\b/i.test(q) &&
+      !isNonClinicalDistributedConsensus &&
+      /\b(?:patient|clinical|diagnosis|triage|icu|ed\b|physician|cardiolog|nephrolog|sepsis|bp\s+\d{2,3}\/\d{2,3}|creatinine|potassium|hyperkalemia|troponin)\b/i.test(
+        q,
+      ));
+  if (hasClinicalConsensusCue) {
     return arbitrateClinicalConsensus(q, encounterId).synthesizedClinicalReport;
   }
   const rawResponse = executeNaturalPatientDiagnosticQuery(q, encounterId);

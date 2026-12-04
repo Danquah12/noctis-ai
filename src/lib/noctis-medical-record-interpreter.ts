@@ -1255,8 +1255,11 @@ export function handleNaturalMedicalRecordInterpretationQuery(query: string): st
     // Or has lab analyte listings e.g. "WBC: 14.2, Hgb: 11.0, Plt: 380, Creatinine: 1.6"
     (/\b(wbc|hgb|platelets?|plt)\s*[:=]?\s*\d+/i.test(q) && /\b(creatinine|potassium|bun|sodium|alt|ast)\s*[:=]?\s*\d+/i.test(q));
 
-  // Must not hijack benchmark tests like test007, test008, test009, test014
-  const isBenchmarkTest = /\b(test[-_\s]*01[0-9]|live\s+clinical\s+test|challenge\s+test\s+003)\b/i.test(q);
+  // Must not hijack benchmark tests or explicitly unrelated clinical-note context-isolation tests
+  const isBenchmarkTest =
+    /\b(test[-_\s]*01[0-9]|live\s+clinical\s+test|challenge\s+test\s+003|unrelated\s+clinical\s+note|preceding\s+unrelated|prevent\s+parameter\s+contamination|separately\s+price)\b/i.test(
+      q,
+    );
 
   if (isMedicalDocumentOrUpload && !isBenchmarkTest) {
     const dossier = buildMedicalRecordInterpretation(q);

@@ -115,6 +115,16 @@ export function shouldInvokeTaskCompiler(rawPrompt: string): boolean {
   }
   if (detectEvidenceGuardSignals(q).length > 0) return false;
 
+  // Guardrail 0: NEVER compile or execute code when the user explicitly forbids code execution
+  if (
+    /\b(?:do\s+not|don'?t|never|without|no)\s+(?:execute|run|running|executing)\s+(?:any\s+)?(?:code|python|scripts?|sandbox|computations?)\b/i.test(
+      q,
+    ) ||
+    /\bwithout\s+running\s+(?:any\s+)?code\b/i.test(q)
+  ) {
+    return false;
+  }
+
   // Never hijack multiple-choice benchmark questions (ARC / GPQA / MMLU)
   if (/(?:^|\n)\s*[A-D][).]\s+\S+[\s\S]{0,300}\n\s*[B-D][).]\s+\S+/m.test(q)) {
     return false;
