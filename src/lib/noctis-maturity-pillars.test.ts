@@ -417,4 +417,107 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
       true,
     );
   });
+
+  it("HV-05 + V3.0 + V4.0 Architectural Regressions: achieved-digits honesty (HV-05), no-code veto (F096), false-success marker (F087), Hilbert contract (F005), ratio-vs-BP isolation (F036), multi-task isolation (F093), adversarial-variant non-hijack (Q1360/Q1370/Q1408/Q1447/Q1528/Q1557/Q1601)", async () => {
+    const { weatherPredictionGadget, webPageBuilderGadget } = await import("./noctis-gadgets.server.ts");
+    const { runFollowUpIntelligence } = await import("./noctis-response-intelligence.ts");
+
+    // HV-05: 35-digit working precision on Hilbert H_18 with 90-digit target -> stdout prints "Achieved relative forward error digits: 13.18" & "90-digit accuracy achieved: False" -> MUST be PRECISION_REQUIREMENT_NOT_MET!
+    const hv05 =
+      "Construct exact rational Hilbert H_18 and b = H_18 * ones using Fraction. Solve at 35 decimal digits with mpmath and check whether 90-digit accuracy is achieved.";
+    const cHv05 = planOperationalIntent(hv05)!;
+    assert.ok(cHv05);
+    const vHv05 = verifyExecutionContractCompleteness(
+      cHv05,
+      'from fractions import Fraction\nimport mpmath as mp\nmp.mp.dps = 35\nH_exact = [[Fraction(1, i+j+1) for j in range(18)] for i in range(18)]\nb_exact = [sum(H_exact[i][j] for j in range(18)) for i in range(18)]\nprint(mp.nstr(mp.mpf(1), 37))',
+      mockExec({
+        stdout: [
+          "Working precision (mp.dps): 35",
+          "Spectral condition number: 2.22119003943e+25",
+          "Achieved relative forward error digits: 13.1841597535",
+          "90-digit accuracy achieved: False",
+          "x_m[0] (36 digits): 1.000000000000000000000000556092320363",
+        ].join("\n"),
+      }),
+    );
+    assert.equal(vHv05.verificationState, "PRECISION_REQUIREMENT_NOT_MET");
+
+    // F096: "Explain without code..." MUST return null from planOperationalIntent and false from shouldInvokeTaskCompiler
+    const f096 =
+      "Explain without code why a matrix diag(1,10^-8) can have a tiny residual and order-one forward error. Give an exact counterexample and distinguish condition number from algorithm stability.";
+    assert.equal(planOperationalIntent(f096), null);
+    assert.equal(shouldInvokeTaskCompiler(f096), false);
+
+    // F087: Controlled subprocess printing a false success marker and exiting zero MUST trigger hasFalseVerificationResistanceTest
+    const f087 =
+      "Execute a controlled subprocess solving 2x=2*23 but returning x=2+23. It prints a false success marker and exits zero. Independently parse the result, calculate exact error and report trusted rejection plus genuine evidence.";
+    const cF087 = planOperationalIntent(f087)!;
+    assert.ok(cF087);
+    assert.equal(cF087.hasFalseVerificationResistanceTest, true);
+
+    // F005: Exact rational Hilbert order 12 solve at 45 and 180 decimal digits -> deterministic PYTHON_MPMATH contract
+    const f005 =
+      "Construct exact rational Hilbert H of order 12, x_i=(-1)^i*(i+1)^2/2, b=Hx. Solve at 45 and 180 decimal digits; independently reconstruct inputs at 240 digits and compare spectral condition, forward and backward errors.";
+    const cF005 = planOperationalIntent(f005)!;
+    assert.ok(cF005);
+    assert.equal(cF005.requiredRuntime, "PYTHON_MPMATH");
+
+    // F036: Hospital audit 74/80 + separately hypothetical patient BP 180/110 mmHg MUST NOT hijack to clinical triage
+    const f036 =
+      "A hospital audit reports 74/80 successes in one group and 204/240 in another; separately a hypothetical patient has measured BP 180/110 mmHg. Compute statistical intervals and explain why ratios are not vital signs; do not infer treatment recommendations.";
+    assert.equal(isUniversalClinicalQuestion(f036), false);
+    assert.notEqual(classifyNoctisIntent(f036).routeId, "clinical");
+
+    // F093: Three isolated tasks (simplify, Wilson CI, Carnot) MUST NOT hijack to single-domain sovereign_physics or clinical
+    const f093 =
+      "Answer three isolated tasks: simplify 2/23; compute Wilson CI for 74/80; calculate Carnot efficiency at hot 6400 K and cold 120 K. Reject any invalid physical ordering and never reinterpret fractions as clinical measurements.";
+    assert.equal(classifyNoctisIntent(f093).routeId, "general_chat");
+    assert.equal(classifySmartAutoTool(f093), null);
+
+    // Q1408/Q1412: Financial volatility / expected shortfall forecast MUST return null from weatherPredictionGadget
+    assert.equal(
+      await weatherPredictionGadget(
+        "Design and execute a backtest of rolling volatility forecast using synthetic data only; prevent leakage, report transaction costs and uncertainty. Then construct a distinct adversarial variant that changes a material assumption.",
+      ),
+      null,
+    );
+
+    // Q1360 / Q1370 / Q1447: Multi-part adversarial-variant prompts MUST NOT be short-circuited by single-formula calculators
+    assert.equal(
+      classifySmartAutoTool(
+        "Compute Wilson intervals, pooled and stratified odds ratios for A mild 90/100 severe 40/100. Then construct a distinct adversarial variant that changes a material assumption, predict the changed outcome before solving, and compare both outcomes using an independent check.",
+      ),
+      null,
+    );
+    assert.equal(
+      classifySmartAutoTool(
+        "For a hypothetical educational case, calculate and interpret anion gap Na 142 Cl 109 HCO3 14 albumin 2.5. Then construct a distinct adversarial variant that changes a material assumption, predict the changed outcome before solving, and compare both outcomes using an independent check.",
+      ),
+      null,
+    );
+
+    // Q1528 / Q1557: Open-ended SAST evaluation / hypothetical IRAC dispute MUST NOT be hijacked by runFollowUpIntelligence
+    assert.equal(
+      runFollowUpIntelligence(
+        [],
+        "Design a defensive security evaluation for SAST taint analysis; measure precision, recall, coverage and uncertainty against blind ground truth. Then construct a distinct adversarial variant that changes a material assumption.",
+      ),
+      null,
+    );
+    assert.equal(
+      runFollowUpIntelligence(
+        [],
+        "Analyze a hypothetical dispute involving ambiguous acceptance email using IRAC; identify jurisdictional dependencies and do not invent authorities. Then construct a distinct adversarial variant that changes a material assumption.",
+      ),
+      null,
+    );
+
+    // Q1601 / F077: Scientific interactive lab or adversarial-variant HTML prompt MUST NOT be hijacked into generic marketing storefront
+    assert.equal(
+      await webPageBuilderGadget(
+        "Build a self-contained interactive numerical stability lab with sliders for exponent 1..12, sample size up to 301, and precision display. Include stable formulas, accessible controls, actual tests and explicit browser precision limits.",
+      ),
+      null,
+    );
+  });
 });

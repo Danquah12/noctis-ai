@@ -96,7 +96,7 @@ const CLINICAL_VETO_RE =
   /\b(?:patient|years?-old|\byo\b|\by\/o\b|triage|resuscitation|chest\s+pain|bp\s+\d{2,3}\/\d{2,3}|hr\s+\d{2,3}|spo2|troponin|ecg|ekg|sepsis|stemi|myocardial|hyperkalemia|creatinine|egfr)\b/i;
 
 const INTERACTIVE_HTML_VETO_RE =
-  /\b(?:build|create|make|design|generate|write)\b[\s\S]{0,60}\b(?:html|html5|svg|web\s*page|webpage|website|landing\s+page|dashboard|kanban|widget)\b/i;
+  /\b(?:build|create|make|design|generate|write)\b[\s\S]{0,60}\b(?:html|html5|svg|web\s*page|webpage|website|landing\s+page|dashboard|kanban|widget|workflow\s+editor|browser\s+application|functional\s+local\s+prototype|interactive\s+visualization|stability\s+lab|queue\s+simulator)\b/i;
 
 const RMF_CVE_VETO_RE =
   /\b(?:nist\s+sp\s*800-53|800-53|poa&m|poam|fedramp|oscal|cve-\d{4}-\d{4,7}|cisa\s+kev|dodi\s*8510|icd\s*503)\b/i;
@@ -120,7 +120,7 @@ export function shouldInvokeTaskCompiler(rawPrompt: string): boolean {
     /\b(?:do\s+not|don'?t|never|without|no)\s+(?:execute|run|running|executing)\s+(?:any\s+)?(?:code|python|scripts?|sandbox|computations?)\b/i.test(
       q,
     ) ||
-    /\bwithout\s+running\s+(?:any\s+)?code\b/i.test(q)
+    /\bwithout\s+(?:using\s+|executing\s+|running\s+|any\s+)?(?:code|python|scripts?)\b/i.test(q)
   ) {
     return false;
   }

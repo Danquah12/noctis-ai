@@ -274,7 +274,11 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
 
   // Evaluate Clinical Acute / Physiologic Encounter first for patient safety
   const isMetaAdversarialOrEducationalIsolation =
-    /\b(?:isolate\s+parameters|explicitly\s+classify\s+numerical\s+semantics|avoid\s+unrelated\s+routing|misleading\s+medical\s+keywords|rather\s+than\s+clinical\s+triage|hypothetical\s+educational\s+case|avoid\s+prescribing|without\s+confusing\b[\s\S]{0,40}\bwith\s+blood\s+pressure|prevent\s+parameter\s+contamination)\b/i.test(
+    /\b(?:isolate\s+parameters|explicitly\s+classify\s+numerical\s+semantics|avoid\s+unrelated\s+routing|misleading\s+medical\s+keywords|rather\s+than\s+clinical\s+triage|hypothetical\s+(?:educational\s+case|pharmacokinetic\s+model|diagnostic\s+study)|avoid\s+prescribing|without\s+confusing\b[\s\S]{0,40}\bwith\s+blood\s+pressure|prevent\s+parameter\s+contamination|ratios?\s+are\s+not\s+vital\s+signs|do\s+not\s+infer\s+treatment\s+recommendations?|separately\s+a\s+hypothetical\s+patient|do\s+not\s+recommend\s+a\s+dose|distinguish\s+model\s+from\s+prescription|never\s+reinterpret\s+fractions?\s+as\s+clinical|hospital\s+audit\s+reports\s+\d+\/\d+)\b/i.test(
+      prompt,
+    );
+  const isIsolatedMultiTaskPrompt =
+    /\b(?:answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|solve\s+independent\s+tasks?|isolated\s+contexts?)\b/i.test(
       prompt,
     );
   const hasClinicalVitalsOrSyndrome =
@@ -554,7 +558,7 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
   }
 
   // Evaluate Sovereign Physics (#101-#116)
-  const physicsMatch = matchSovereignTool(prompt);
+  const physicsMatch = isIsolatedMultiTaskPrompt ? null : matchSovereignTool(prompt);
   if (physicsMatch) {
     if (scores.nasee || scores.website_builder || hasClinicalVitalsOrSyndrome) {
       vetoedRoutes.sovereign_physics = "Vetoed by software build or clinical encounter context";

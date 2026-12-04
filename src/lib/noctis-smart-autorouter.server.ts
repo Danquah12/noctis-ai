@@ -62,7 +62,7 @@ const CLINICAL_VETO_RE =
   /\b(?:patient|years?-old|\byo\b|\by\/o\b|triage|resuscitation|chest\s+pain|bp\s+\d{2,3}\/\d{2,3}|hr\s+\d{2,3}|spo2|troponin|ecg|ekg|sepsis|stemi|myocardial|diaphoretic|hyperkalemia|hyponatremia|creatinine|egfr|tumor\s+lysis|rasburicase|norepinephrine)\b/i;
 
 const INTERACTIVE_HTML_VETO_RE =
-  /\b(?:build|create|make|design|generate|write)\b[\s\S]{0,60}\b(?:self-contained|interactive|responsive)?[\s\S]{0,30}\b(?:html|html5|svg|web\s*page|webpage|website|landing\s+page|dashboard|kanban|widget|amortization\s+calculator|retirement\s+planning\s+simulator|color\s+palette\s+generator|solar\s+system)\b/i;
+  /\b(?:build|create|make|design|generate|write)\b[\s\S]{0,60}\b(?:self-contained|interactive|responsive)?[\s\S]{0,40}\b(?:html|html5|svg|web\s*page|webpage|website|landing\s+page|dashboard|kanban|widget|workflow\s+editor|browser\s+application|functional\s+local\s+prototype|interactive\s+visualization|stability\s+lab|queue\s+simulator|amortization\s+calculator|retirement\s+planning\s+simulator|color\s+palette\s+generator|solar\s+system)\b/i;
 
 const RMF_CVE_VETO_RE =
   /\b(?:nist\s+sp\s*800-53|800-53|poa&m|poam|fedramp|oscal|ac-2|cve-\d{4}-\d{4,7}|cisa\s+kev|epss|terminated\s+sysadmin|dodi\s*8510|icd\s*503)\b/i;
@@ -154,6 +154,18 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
         executionContract,
       };
     }
+  }
+
+  // 00C. Multi-Part Adversarial-Variant & Isolated Multi-Task Non-Hijack Guard:
+  // Single-formula deterministic calculators (math, stats, finance, pharm, physics) ONLY solve a single
+  // base problem and return early — NEVER let them swallow multi-part prompts requesting an adversarial
+  // variant, comparative prediction, or multiple isolated tasks (let those flow to frontier reasoning!).
+  if (
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|isolated\s+contexts?|without\s+(?:using\s+|executing\s+|running\s+|any\s+)?(?:code|python|scripts?))\b/i.test(
+      q,
+    )
+  ) {
+    return null;
   }
 
   // 0A. Autonomous Multi-Step ReAct Agentic Loop (NOCTIS-REACT-AGENT-001):

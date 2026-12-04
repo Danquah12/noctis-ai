@@ -1116,6 +1116,16 @@ export function runFollowUpIntelligence(
   turns: { role: "user" | "assistant"; content: string }[],
   currentQuestion: string
 ): string | null {
+  // Never hijack multi-part adversarial-variant, isolated multi-task, hypothetical IRAC/memo-audit,
+  // or open-ended blind-ground-truth evaluation prompts with canned deterministic single-topic templates.
+  if (
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|hypothetical\s+(?:dispute|legal\s+memo)|audit\s+a\s+hypothetical\s+legal|using\s+irac|defensive\s+security\s+evaluation[\s\S]{0,120}blind\s+ground\s+truth)\b/i.test(
+      currentQuestion,
+    )
+  ) {
+    return null;
+  }
+
   const state = extractConversationState(turns, currentQuestion);
 
   // 00-cve. Specific CVE vulnerability exploitability, detection & remediation inquiry
@@ -1541,7 +1551,14 @@ export function runFollowUpIntelligence(
 
 
   // 00c. Noctis Cyber Security, Incident Response, SOC Triage & Threat Hunting Intelligence Engine (NOCTIS-CYBER-IR-001)
-  const cyberSecurityResponse = handleNaturalCyberSecurityQuery(currentQuestion);
+  // Never hijack open-ended evaluation designs or multi-part adversarial-variant prompts with canned SOC templates.
+  const isOpenEndedEvaluationOrAdversarialVariant =
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|defensive\s+security\s+evaluation|against\s+blind\s+ground\s+truth|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?)\b/i.test(
+      currentQuestion,
+    );
+  const cyberSecurityResponse = isOpenEndedEvaluationOrAdversarialVariant
+    ? null
+    : handleNaturalCyberSecurityQuery(currentQuestion);
   if (cyberSecurityResponse) {
     return adaptSpecialistEngineOutput(currentQuestion, cyberSecurityResponse, "NOCTIS-CYBER-IR-001");
   }

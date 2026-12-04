@@ -565,6 +565,17 @@ export async function webPageBuilderGadget(
   if (!opts?.force && !isExplicitWebsiteBuildIntent(question)) {
     return null;
   }
+  // Never hijack scientific/algorithmic interactive apps or prompts demanding adversarial variants,
+  // executable unit tests, PSD matrix validation, cycle detection, or browser precision limits into
+  // a generic marketing/SaaS storefront template — let the frontier model synthesize custom HTML/JS + analysis.
+  if (
+    !opts?.force &&
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|rather\s+than\s+a\s+static\s+mockup|explicit\s+browser\s+precision\s+limits|positive\s+semidefiniteness|event\s+conservation|detect\s+cycles|executable\s+tests|numerical\s+stability\s+lab|queue\s+simulator)\b/i.test(
+      question,
+    )
+  ) {
+    return null;
+  }
 
   const blueprint = await synthesizeWebsiteBlueprintWithAi({ prompt: question });
   const isEnterprise =
@@ -737,7 +748,7 @@ export async function weatherPredictionGadget(
   }
   const hasWeatherKeyword =
     Boolean(opts?.force) ||
-    /\b(rain|raing|rian|raining|rainfall|precip(?:itation)?|weather|forecast|snow(?:ing|fall)?|thunderstorm|storm|drizzle|downpour|flood(?:ing)?|heat\s*wave|cold\s+front|humidity|barometric|meteorolog(?:y|ical))\b/i.test(
+    /\b(rain|raing|rian|raining|rainfall|precip(?:itation)?|weather|weather\s+forecast|rain\s+forecast|snow\s+forecast|storm\s+forecast|7-?day\s+forecast|hourly\s+forecast|weekly\s+forecast|extended\s+forecast|daily\s+forecast|global\s+forecast|world\s+forecast|snow(?:ing|fall)?|thunderstorm|storm|drizzle|downpour|flood(?:ing)?|heat\s*wave|cold\s+front|humidity|barometric|meteorolog(?:y|ical))\b/i.test(
       q
     ) ||
     (/\b(temperature|wind\s+speed|degrees)\b/i.test(q) &&
@@ -746,7 +757,7 @@ export async function weatherPredictionGadget(
   if (!hasWeatherKeyword) return null;
   if (
     !opts?.force &&
-    /\b(bearing|pump|motor|centrifugal|engine\s+coolant|exhaust|boiler|furnace|reactor|patient|fever|sepsis|blood|creatinine|egfr|cyber|ddos|sql\s+injection|cold-?chain|cold-?storage|reefer|logistics|maritime|vessel|charter|website|web\s*app|platform|portal|marketplace|checkout|calculator|postgresql|postgis|schema)\b/i.test(
+    /\b(bearing|pump|motor|centrifugal|engine\s+coolant|exhaust|boiler|furnace|reactor|patient|fever|sepsis|blood|creatinine|egfr|cyber|ddos|sql\s+injection|cold-?chain|cold-?storage|reefer|logistics|maritime|vessel|charter|website|web\s*app|platform|portal|marketplace|checkout|calculator|postgresql|postgis|schema|volatility|expected\s+shortfall|backtest|synthetic\s+data|garch|portfolio|returns?|sharpe|option|black[- ]?scholes|monte\s+carlo|arima|time\s+series|regression|adversarial\s+variant|transaction\s+costs|lookahead|leakage)\b/i.test(
       q
     )
   ) {

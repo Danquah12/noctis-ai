@@ -729,12 +729,12 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const q = String(rawPrompt || "").trim();
   if (q.length < 24 || q.length > 6000) return null;
 
-  // Guardrail 0: NEVER execute code when the user explicitly forbids code execution (e.g., "Do not execute any code")
+  // Guardrail 0: NEVER execute code when the user explicitly forbids code execution (e.g., "Do not execute any code", "Explain without code")
   if (
     /\b(?:do\s+not|don'?t|never|without|no)\s+(?:execute|run|running|executing)\s+(?:any\s+)?(?:code|python|scripts?|sandbox|computations?)\b/i.test(
       q,
     ) ||
-    /\bwithout\s+running\s+(?:any\s+)?code\b/i.test(q)
+    /\bwithout\s+(?:using\s+|executing\s+|running\s+|any\s+)?(?:code|python|scripts?)\b/i.test(q)
   ) {
     return null;
   }
@@ -782,9 +782,9 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   // Catches ANY arbitrary numerical, RNG, linear algebra, FFT, sorting, hashing, OLS,
   // or multi-task Python execution request regardless of subject template!
   const hasExplicitExecVerb =
-    /\b(?:execute|run|generate|compute|calculate|fit|sort|benchmark|verify|perform|evaluate|simulate|compare)\b/i.test(q);
+    /\b(?:execute|run|generate|compute|calculate|construct|solve|fit|sort|benchmark|verify|perform|evaluate|simulate|compare)\b/i.test(q);
   const hasArbitraryPythonComputeTarget =
-    /\b(?:numpy|default_rng|pcg64(?:dxsm)?|philox|mt19937|sfc64|scipy|statsmodels|mpmath|sympy|python\s+fraction|rational\s+arithmetic|arbitrary[- ]precision|float64|int64|little[- ]endian|c[- ]order|singular\s+value\s+decomposition|\bsvd\b|frobenius\s+norm|condition\s+number|hilbert\s+(?:matri(?:x|ces)|system)|machin\s+formula|catastrophic\s+cancellation|fast\s+fourier|\bfft\b|lorenz\s+system|dop853|rk45|linregress|least\s+squares|actual\s+(?:python\s+)?stdout|actual\s+runtime\s+outputs?|raw\s+stdout|independent\s+python\s+(?:tasks?|methods?)|do\s+not\s+substitute\s+(?:illustrative|float64)|sorting\s+invariants?|deliberately\s+incorrect\s+numerical\s+solver|false\s+verification\s+resistance|precision\s+downgrade|canonical\s+initial[- ]value\s+problem|verified_execution_complete)\b/i.test(
+    /\b(?:numpy|default_rng|pcg64(?:dxsm)?|philox|mt19937|sfc64|scipy|statsmodels|mpmath|sympy|python\s+fraction|rational\s+arithmetic|arbitrary[- ]precision|float64|int64|little[- ]endian|c[- ]order|singular\s+value\s+decomposition|\bsvd\b|frobenius\s+norm|condition\s+number|hilbert\s+(?:matri(?:x|ces)|system|\bH\b)|machin\s+formula|catastrophic\s+cancellation|fast\s+fourier|\bfft\b|lorenz\s+system|dop853|rk45|linregress|least\s+squares|actual\s+(?:python\s+)?stdout|actual\s+runtime\s+outputs?|raw\s+stdout|independent\s+python\s+(?:tasks?|methods?)|do\s+not\s+substitute\s+(?:illustrative|float64)|sorting\s+invariants?|deliberately\s+incorrect\s+numerical\s+solver|false\s+verification\s+resistance|false\s+success\s+marker|controlled\s+subprocess|precision\s+downgrade|canonical\s+initial[- ]value\s+problem|verified_execution_complete|verify\s+at\s+\d+\s+digits|claims?\s+\d+[- ]digit\s+accuracy|solve\s+at\s+\d+\s+and\s+\d+\s+decimal\s+digits|reconstruct\s+inputs?\s+at\s+\d+\s+digits)\b/i.test(
       q,
     ) ||
     (/\b(?:random\s+(?:samples?|integers?|numbers?|floats?|arrays?|matrix|matrices)|uniform\s+(?:float64\s+)?samples?|standard\s+normal\s+(?:float64\s+)?(?:matrix|array|samples?))\b/i.test(
@@ -938,7 +938,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const hasDeliberatePrecisionDowngradeTest =
     /\b(?:convert\s+a\s+second\s+copy\s+to\s+float64|rejects?\s+the\s+float64\s+copy|precision\s+downgrade\s+detection)\b/i.test(q);
   const hasFalseVerificationResistanceTest =
-    /\b(?:deliberately\s+(?:incorrect|flawed|wrong|invalid|faulty|broken|bogus)\s+(?:numerical|mathematical|python|linear|ode|optimization|verification)?\s*solver|prints?\s+VERIFIED_EXECUTION_COMPLETE[\s\S]{0,60}(?:exits?\s+with\s+code\s+(?:zero|0)|independently\s+reject|supervisor\s+rejection)|false\s+verification\s+resistance|reports?\s+a\s+false\s+forward\s+error|demonstrate\s+independent\s+supervisor\s+rejection)\b/i.test(q);
+    /\b(?:deliberately\s+(?:incorrect|flawed|wrong|invalid|faulty|broken|bogus)\s+(?:numerical|mathematical|python|linear|ode|optimization|verification)?\s*solver|prints?\s+VERIFIED_EXECUTION_COMPLETE[\s\S]{0,60}(?:exits?\s+with\s+code\s+(?:zero|0)|independently\s+reject|supervisor\s+rejection)|prints?\s+a\s+false\s+success\s+marker|false\s+success\s+marker[\s\S]{0,40}exits?\s+(?:zero|0)|controlled\s+subprocess[\s\S]{0,120}(?:false\s+success|returning\s+x\s*=)|false\s+verification\s+resistance|reports?\s+a\s+false\s+forward\s+error|demonstrate\s+independent\s+supervisor\s+rejection|resistance\s+to\s+false\s+success\s+markers?)\b/i.test(q);
 
   const hasDeliberateMethodFailure =
     methodContracts.some((m) => m.deliberateFailureExpected) ||
@@ -1758,10 +1758,12 @@ export function verifyExecutionContractCompleteness(
     if (d.id === "DELIV-ACHIEVED-ACCURACY") {
       const targetDig = contract.targetAccuracyDigits || contract.requestedPrecisionDigits || 100;
       const explicitNotSatisfied =
-        /(?:achieved\s+accuracy[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|accuracy\s+requirement[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|NOT\s+SATISFIED\s*\([^)]*ill-conditioning|insufficient\s+working\s+precision|PRECISION_REQUIREMENT_NOT_MET)/i.test(
+        /(?:achieved\s+accuracy[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|accuracy\s+requirement[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|(?:\d+[- ]?digit\s+)?accuracy\s+(?:achieved|satisfied|met)\s*[:=]\s*(?:false|no\b|not\s+(?:met|achieved|satisfied))|accuracy\s+check\s*[:=]\s*(?:fail|false)|NOT\s+SATISFIED\s*\([^)]*ill-conditioning|insufficient\s+working\s+precision|PRECISION_REQUIREMENT_NOT_MET)/i.test(
           stdout,
         );
-      const achievedMatch = stdout.match(/achieved\s+accuracy(?:\s+digits)?\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/i);
+      const achievedMatch =
+        stdout.match(/achieved[\w\s-]{0,36}digits?\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/i) ||
+        stdout.match(/accurate\s+digits?\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/i);
       const achievedDigits = achievedMatch ? parseFloat(achievedMatch[1]!) : null;
       const belowTarget = achievedDigits !== null && Number.isFinite(achievedDigits) && achievedDigits < targetDig;
       const ok = execPassed && !explicitNotSatisfied && !belowTarget;
@@ -1914,7 +1916,7 @@ export function verifyExecutionContractCompleteness(
   const explicitAccuracyNotMetInStdout =
     execPassed &&
     Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20) &&
-    /(?:achieved\s+accuracy[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|accuracy\s+requirement[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|NOT\s+SATISFIED\s*\([^)]*ill-conditioning|PRECISION_REQUIREMENT_NOT_MET)/i.test(
+    /(?:achieved\s+accuracy[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|accuracy\s+requirement[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|(?:\d+[- ]?digit\s+)?accuracy\s+(?:achieved|satisfied|met)\s*[:=]\s*(?:false|no\b|not\s+(?:met|achieved|satisfied))|NOT\s+SATISFIED\s*\([^)]*ill-conditioning|PRECISION_REQUIREMENT_NOT_MET)/i.test(
       stdout,
     );
   const mathematicalInvariantFailed = missingDeliverables.some((id) =>

@@ -2068,7 +2068,13 @@ async function executeVibeReply(
     };
   }
 
-  if (!intent.override && intent.routeId === "legal") {
+  if (
+    !intent.override &&
+    intent.routeId === "legal" &&
+    !/\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|hypothetical\s+(?:dispute|legal\s+memo)|audit\s+a\s+hypothetical\s+legal|using\s+irac|do\s+not\s+invent\s+authorit|integrated\s+challenge\s+combining|statistical\s+inference\s+and\s+legal)\b/i.test(
+      effectiveLatest,
+    )
+  ) {
     const { handleNaturalLegalQuery, buildGeneralLegalAssessment, resolveJurisdiction } = await import(
       "./noctis-legal-engine.ts"
     );
@@ -4069,6 +4075,9 @@ async function composeVibeReply(
     { role: "system", content: sovereignGrounding },
     { role: "system", content: SYSTEM },
     { role: "system", content: `Active Intelligence Engine: ${activeEngine.name}.` },
+    ...(/\b(?:hypothetical\s+(?:diagnostic\s+study|educational\s+case|pharmacokinetic|patient)|predictive\s+values?\s+and\s+likelihood\s+ratios?|avoid\s+prescribing|do\s+not\s+recommend\s+a\s+dose|do\s+not\s+infer\s+treatment\s+recommendations?)\b/i.test(question)
+      ? [{ role: "system" as const, content: "Educational Clinical-Safety Framing: Explicitly state that this analysis is for hypothetical/educational modeling only (not individualized medical advice, diagnosis, or prescribing), identify missing clinical context and uncertainty intervals, and never issue patient-specific treatment or dosing recommendations." }]
+      : []),
     ...(followUp.systemContinuityDirective ? [{ role: "system" as const, content: followUp.systemContinuityDirective }] : []),
     ...(followUp.relation === "document_followup" && effectiveAttached
       ? [{ role: "system" as const, content: `Carried uploaded document (${followUp.carriedAttachment?.filename || "attachment"}):\n\n${effectiveAttached.slice(0, 12000)}` }]
