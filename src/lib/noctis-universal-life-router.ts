@@ -334,8 +334,14 @@ export function detectLifeDomain(query: string): SovereignLifeDomain {
     return "NANOTECHNOLOGY_MOLECULAR";
   }
 
-  // 20. Epidemiology & Global Pandemic Preparedness
-  if (/\b(seir\b|basic reproduction number|effective reproduction number|r_t\b|icu surge|ring vaccination|extinction probability|phylodynamic|selective advantage|amr stewardship|carbapenemase)\b/i.test(q)) {
+  // 20. Epidemiology & Global Pandemic Preparedness (exclude pure probability Galton-Watson / Poisson branching processes)
+  const isPureMathBranching = /\b(galton[- ]?watson|branching\s+process|offspring\s+distribution|poisson\s*\()\b/i.test(q);
+  if (
+    !isPureMathBranching &&
+    /\b(seir\b|basic reproduction number|effective reproduction number|r_t\b|icu surge|ring vaccination|extinction probability|phylodynamic|selective advantage|amr stewardship|carbapenemase)\b/i.test(
+      q,
+    )
+  ) {
     return "EPIDEMIOLOGY_PANDEMIC";
   }
 

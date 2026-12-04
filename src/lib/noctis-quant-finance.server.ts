@@ -19,6 +19,7 @@ export interface BlackScholesResult {
   K: number;
   T: number;
   r: number;
+  q: number;
   sigma: number;
   d1: number;
   d2: number;
@@ -98,34 +99,36 @@ export function isQuantFinanceCommand(prompt: string): boolean {
   return /^\/(?:finance|bsm|dcf|quant)\s+\S+/i.test(q);
 }
 
-export function computeBlackScholes(S: number, K: number, T: number, r: number, sigma: number): BlackScholesResult {
+export function computeBlackScholes(S: number, K: number, T: number, r: number, sigma: number, q = 0): BlackScholesResult {
   const sqrtT = Math.sqrt(T);
-  const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
+  const d1 = (Math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
   const d2 = d1 - sigma * sqrtT;
   const nd1 = normCdf(d1);
   const nd2 = normCdf(d2);
   const nNegD1 = normCdf(-d1);
   const nNegD2 = normCdf(-d2);
   const pdfD1 = normPdf(d1);
+  const discDiv = Math.exp(-q * T);
+  const discS = S * discDiv;
   const discK = K * Math.exp(-r * T);
 
-  const callPrice = S * nd1 - discK * nd2;
-  const putPrice = discK * nNegD2 - S * nNegD1;
+  const callPrice = discS * nd1 - discK * nd2;
+  const putPrice = discK * nNegD2 - discS * nNegD1;
 
-  const callDelta = nd1;
-  const putDelta = nd1 - 1;
-  const gamma = pdfD1 / (S * sigma * sqrtT);
-  const vegaPerPct = (S * pdfD1 * sqrtT) / 100;
-  const callThetaPerDay = (-(S * pdfD1 * sigma) / (2 * sqrtT) - r * discK * nd2) / 365;
-  const putThetaPerDay = (-(S * pdfD1 * sigma) / (2 * sqrtT) + r * discK * nNegD2) / 365;
+  const callDelta = discDiv * nd1;
+  const putDelta = discDiv * (nd1 - 1);
+  const gamma = (discDiv * pdfD1) / (S * sigma * sqrtT);
+  const vegaPerPct = (discS * pdfD1 * sqrtT) / 100;
+  const callThetaPerDay = (-(discS * pdfD1 * sigma) / (2 * sqrtT) + q * discS * nd1 - r * discK * nd2) / 365;
+  const putThetaPerDay = (-(discS * pdfD1 * sigma) / (2 * sqrtT) - q * discS * nNegD1 + r * discK * nNegD2) / 365;
   const callRhoPerPct = (K * T * Math.exp(-r * T) * nd2) / 100;
   const putRhoPerPct = (-K * T * Math.exp(-r * T) * nNegD2) / 100;
 
-  // Put-Call Parity invariant: C - P == S - K*e^(-rT)
-  const parityResidual = Math.abs(callPrice - putPrice - (S - discK));
+  // Put-Call Parity invariant: C - P == S*e^(-qT) - K*e^(-rT)
+  const parityResidual = Math.abs(callPrice - putPrice - (discS - discK));
 
   return {
-    S, K, T, r, sigma, d1, d2,
+    S, K, T, r, q, sigma, d1, d2,
     callPrice, putPrice, callDelta, putDelta, gamma,
     vegaPerPct, callThetaPerDay, putThetaPerDay,
     callRhoPerPct, putRhoPerPct, parityResidual,
@@ -151,6 +154,9 @@ export function tryParseBlackScholes(q: string): BlackScholesResult | null {
   const rM =
     q.match(/\b(?:risk[- ]?free(?:\s+rate)?|interest\s+rate)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(%?)/i) ||
     q.match(/\br\s*(?:=|:|\bis\b|\bof\b)\s*(\d+(?:\.\d+)?)\s*(%?)/i);
+  const qM =
+    q.match(/\b(?:continuous\s+)?dividend(?:\s+yield)?\s*(?:q\s*)?(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(%?)/i) ||
+    q.match(/\bq\s*(?:=|:|\bis\b|\bof\b)\s*(\d+(?:\.\d+)?)\s*(%?)/i);
   const volM =
     q.match(/\b(?:volatility|vol|sigma)\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(%?)/i) ||
     q.match(/(?<![A-Za-z0-9_])σ\s*(?:=|:|\bis\b|\bof\b)?\s*(\d+(?:\.\d+)?)\s*(%?)/i);
@@ -166,10 +172,11 @@ export function tryParseBlackScholes(q: string): BlackScholesResult | null {
     return val > 1 ? val / 100 : val;
   };
   const r = parseRate(rM);
+  const divYield = parseRate(qM) ?? 0;
   const sigma = parseRate(volM);
 
   if (!S || !K || !T || r === null || !sigma || S <= 0 || K <= 0 || T <= 0 || sigma <= 0) return null;
-  return computeBlackScholes(S, K, T, r, sigma);
+  return computeBlackScholes(S, K, T, r, sigma, divYield);
 }
 
 export function tryParseDcf(q: string): DcfResult | null {
@@ -227,7 +234,7 @@ export function executeQuantFinanceCommand(rawPrompt: string): QuantFinanceResul
   if (bs) {
     const narrative = [
       `### Black-Scholes-Merton European Option Valuation & Greeks`,
-      `- **Inputs:** Spot \`S = ${bs.S}\` · Strike \`K = ${bs.K}\` · Maturity \`T = ${bs.T.toFixed(4)} yr\` · Risk-Free Rate \`r = ${(bs.r * 100).toFixed(2)}%\` · Volatility \`σ = ${(bs.sigma * 100).toFixed(2)}%\``,
+      `- **Inputs:** Spot \`S = ${bs.S}\` · Strike \`K = ${bs.K}\` · Maturity \`T = ${bs.T.toFixed(4)} yr\` · Risk-Free Rate \`r = ${(bs.r * 100).toFixed(2)}%\`${bs.q !== 0 ? ` · Dividend Yield \`q = ${(bs.q * 100).toFixed(2)}%\`` : ""} · Volatility \`σ = ${(bs.sigma * 100).toFixed(2)}%\``,
       `- **Intermediate Factors:** \`d₁ = ${bs.d1.toFixed(6)}\` · \`d₂ = ${bs.d2.toFixed(6)}\``,
       "",
       `| Instrument / Greek | European Call | European Put | Interpretation |`,
@@ -239,7 +246,7 @@ export function executeQuantFinanceCommand(rawPrompt: string): QuantFinanceResul
       `| **Theta (per calendar day)** | \`${fmtUsd(bs.callThetaPerDay)}/day\` | \`${fmtUsd(bs.putThetaPerDay)}/day\` | Daily time decay |`,
       `| **Rho (per +1% r)** | \`${fmtUsd(bs.callRhoPerPct)}\` | \`${fmtUsd(bs.putRhoPerPct)}\` | Rate sensitivity per +100 bps |`,
       "",
-      `> **Put-Call Parity Verification:** \`|C − P − (S − K·e^(−rT))| = ${bs.parityResidual.toExponential(2)}\` (**\`PASS\`** — exact no-arbitrage parity verified to machine precision).`,
+      `> **Put-Call Parity Verification:** \`|C − P − (${bs.q !== 0 ? "S·e^(−qT)" : "S"} − K·e^(−rT))| = ${bs.parityResidual.toExponential(2)}\` (**\`PASS\`** — exact no-arbitrage parity verified to machine precision).`,
     ].join("\n");
 
     return {

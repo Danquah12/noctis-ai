@@ -175,6 +175,22 @@ export function isStatsCausalCommand(prompt: string): boolean {
 
 function parsePctOrProb(raw: string): number | null {
   const clean = raw.trim();
+  const fracM = clean.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:,\d{3})*(?:\.\d+)?)$/);
+  if (fracM) {
+    const num = parseFloat(fracM[1]!);
+    const den = parseFloat(fracM[2]!.replace(/,/g, ""));
+    if (!Number.isFinite(num) || !Number.isFinite(den) || den <= 0 || num < 0) return null;
+    const ratio = num / den;
+    return ratio <= 1 ? ratio : null;
+  }
+  const perM = clean.match(/^(\d+(?:\.\d+)?)\s*(?:in|per|out\s+of)\s*(\d+(?:,\d{3})*(?:\.\d+)?)$/i);
+  if (perM) {
+    const num = parseFloat(perM[1]!);
+    const den = parseFloat(perM[2]!.replace(/,/g, ""));
+    if (!Number.isFinite(num) || !Number.isFinite(den) || den <= 0 || num < 0) return null;
+    const ratio = num / den;
+    return ratio <= 1 ? ratio : null;
+  }
   const isPct = clean.endsWith("%");
   const v = parseFloat(clean.replace(/%/g, ""));
   if (!Number.isFinite(v) || v < 0) return null;
@@ -192,17 +208,18 @@ export function trySolveBayesianBaseRate(q: string): BayesianSolution | null {
     );
   if (!hasBayesCue) return null;
 
+  const numToken = String.raw`(\d+(?:\.\d+)?\s*\/\s*\d+(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:in|per|out\s+of)\s*\d+(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?%?)`;
   const sensM =
-    q.match(/(?:sensitivity|true\s+positive\s+rate|tpr)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?%?)/i) ||
+    q.match(new RegExp(`(?:sensitivity|true\\s+positive\\s+rate|tpr)\\s*(?:of|is|=|:)?\\s*${numToken}`, "i")) ||
     q.match(/(\d+(?:\.\d+)?%)\s*(?:sensitivity|true\s+positive\s+rate)/i);
   const specM =
-    q.match(/(?:specificity|true\s+negative\s+rate|tnr)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?%?)/i) ||
+    q.match(new RegExp(`(?:specificity|true\\s+negative\\s+rate|tnr)\\s*(?:of|is|=|:)?\\s*${numToken}`, "i")) ||
     q.match(/(\d+(?:\.\d+)?%)\s*(?:specificity|true\s+negative\s+rate)/i);
   const fprM =
-    q.match(/(?:false\s+positive\s+rate|fpr)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?%?)/i) ||
+    q.match(new RegExp(`(?:false\\s+positive\\s+rate|fpr)\\s*(?:of|is|=|:)?\\s*${numToken}`, "i")) ||
     q.match(/(\d+(?:\.\d+)?%)\s*(?:false\s+positive\s+rate|false\s+positives?)/i);
   const prevM =
-    q.match(/(?:prevalence|base\s+rate|prior(?:\s+probability)?|incidence|affects?)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?%?)/i) ||
+    q.match(new RegExp(`(?:prevalence|base\\s+rate|prior(?:\\s+probability)?|incidence|affects?)\\s*(?:of|is|=|:)?\\s*${numToken}`, "i")) ||
     q.match(/(\d+(?:\.\d+)?%)\s*(?:prevalence|base\s+rate|of\s+(?:the\s+)?population|incidence)/i);
 
   const sensitivity = sensM?.[1] ? parsePctOrProb(sensM[1]) : null;

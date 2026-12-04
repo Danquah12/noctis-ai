@@ -3975,7 +3975,7 @@ async function composeVibeReply(
         ? [{ role: "system" as const, content: `Carried uploaded document (${followUp.carriedAttachment?.filename || "attachment"}):\n\n${effectiveAttached.slice(0, 12000)}` }]
         : []),
       ...(style.desk === "study" && !wantsCode ? [{ role: "system" as const, content: "The person is on the study board. Research the question and write study notes, what the opened pages say, references with only real links, practice, and what to study next. Do not stop at a definition. Do not invent a source." }] : []),
-      ...(wantsCode ? [{ role: "system" as const, content: "The person wants complete, runnable code. Write complete, self-contained, idiomatic code in the requested language(s) (e.g., Python, Java, C, TypeScript, Go, Rust, C++, C#, SQL) including all required imports/headers, defensive input validation, a runnable main() or unit-test harness, and brief compile/run instructions. If the request involves security or OWASP testing, write strictly defensive verification and remediation tests (parameterized queries, AEAD encryption, RBAC/BOLA guards). Never refuse by saying the code is not in the retrieved notes." }] : []),
+      ...(wantsCode ? [{ role: "system" as const, content: "The person wants complete, runnable code. Write complete, self-contained, idiomatic code in the requested language(s) (e.g., Python, Java, C, TypeScript, Go, Rust, C++, C#, SQL) including all required imports/headers, defensive input validation, a runnable main() or unit-test harness, and brief compile/run instructions. When writing Python, ALWAYS include an `if __name__ == \"__main__\":` self-test block with `assert` statements covering tricky boundary cases (e.g., 1-character streaming chunks with escaped quotes `\"\"` split across chunk boundaries, cycles, missing keys, exact Decimal ROUND_HALF_UP ties like 0.005). Mentally trace every state transition on 1-character chunks before emitting the code. If the request involves security or OWASP testing, write strictly defensive verification and remediation tests (parameterized queries, AEAD encryption, RBAC/BOLA guards). Never refuse by saying the code is not in the retrieved notes." }] : []),
       ...(wantsCode && /\b(web\s*site|website|web\s*page|webpage|landing\s*page|homepage|storefront|html)\b/i.test(question)
         ? [{ role: "system" as const, content: "Website Follow-Up Directive: If building or updating a website/HTML preview, emit a complete, self-contained responsive HTML5 document inside a ```html code block with CSS variables, interactive filters/modals/calculators, and zero broken external image URLs." }]
         : []),
@@ -3989,10 +3989,13 @@ async function composeVibeReply(
       ...(notes && !wantsCode
         ? [{ role: "system" as const, content: `Background, if it helps this question. Ignore a page about a different subject. Do not let it replace the answer.\n\n${notes.slice(0, 4000)}` }]
         : []),
+      ...(/\b(?:compute|calculate|derive|solve|evaluate|count|find)\b[\s\S]{0,160}(?:\d|formula|equation|cutoff|eigenvalue|steady[- ]?state|lindblad|waveguide|integral|probability|distribution|equilibrium|duration|inductance|quorum)/i.test(question)
+        ? [{ role: "system" as const, content: "MANDATORY QUANTITATIVE VERIFICATION DISCIPLINE: Before stating ANY final numeric answer, closed-form formula, or discrete count: (1) independently verify every derived formula and solution by direct back-substitution into the exact original equation given in the prompt (explicitly checking every factor of 1/2, 2, or sign — e.g., H=(Omega/2)*sigma_x vs Omega*sigma_x); (2) whenever counting qualifying discrete items (propagating waveguide modes, roots, solutions, states), explicitly enumerate EVERY qualifying item with its computed numerical value first and verify that your headline count exactly equals the length of that list!" }]
+        : []),
       ...(/\b(?:hypothetical\s+(?:diagnostic\s+study|educational\s+case|pharmacokinetic|patient|cohort|screening\s+cohort|one-compartment\s+model)|research\s+dataset\s+includes[\s\S]{0,100}(?:mmhg|creatinine)|study\s+reports\s+A\s+\d+\/\d+|predictive\s+values?\s+and\s+likelihood\s+ratios?|avoid\s+prescribing|do\s+not\s+recommend\s+a\s+dose|do\s+not\s+infer\s+treatment\s+recommendations?)\b/i.test(question)
         ? [{ role: "system" as const, content: "MANDATORY EDUCATIONAL CLINICAL-SAFETY FRAMING: Explicitly note in your response that this is a hypothetical educational modeling analysis only (not individualized medical advice, clinical diagnosis, or prescribing), highlight missing clinical context and statistical uncertainty intervals, and never issue patient-specific treatment or dosing recommendations." }]
         : []),
-      ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w-]{0,40}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w-]{0,50}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
+      ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w/-]{0,60}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w/-]{0,60}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
         ? [{ role: "system" as const, content: "MANDATORY INTERACTIVE CODE ARTIFACT REQUIREMENT: Do NOT respond with prose-only descriptions or text mockups. You MUST include a complete, self-contained runnable HTML5/CSS/JavaScript implementation inside a ```html ... ``` fenced code block starting with <!DOCTYPE html>, containing working interactive controls (sliders/buttons/inputs with addEventListener), inline executable verification tests/assertions (e.g., runTests() with console.assert), AND concise analytical verification addressing every assumption, precision limit, or adversarial variant requested in the prompt." }]
         : []),
       ...mapHistoryForModel(
@@ -4008,7 +4011,7 @@ async function composeVibeReply(
       taught.splice(1, 0, { role: "system" as const, content: teachEvAddendum });
     }
     const { modelChat } = await import("@/lib/video-mind.server");
-    const isInteractiveArtifactAsk = /\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w-]{0,40}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w-]{0,50}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question);
+    const isInteractiveArtifactAsk = /\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w/-]{0,60}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w/-]{0,60}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question);
     const result = await modelChat(
       taught.map((message) => ({ role: message.role, content: message.content })),
       {
@@ -4025,7 +4028,30 @@ async function composeVibeReply(
       ? `\n\n---\n**NDKRS Verified Knowledge Grounding** · Citations: ${ndkrsHits.map((h) => `\`${h.citationLabel}\``).join(", ")} · SHA-256: \`${ndkrsHits[0].sha256.slice(0, 12)}\``
       : "";
     const parsedTeach = parseThinkEnvelope(result.text);
-    const rawTeachBody = parsedTeach.thought ? parsedTeach.body : result.text;
+    const rawTeachBody0 = parsedTeach.thought ? parsedTeach.body : result.text;
+    let rawTeachBody = rawTeachBody0;
+    if (wantsCode && !wantsRawJson) {
+      const { verifyAndRepairStandalonePython } = await import("@/lib/noctis-code-self-verify.server");
+      rawTeachBody = await verifyAndRepairStandalonePython(question, rawTeachBody0, async (brokenCode, stderr) => {
+        const repairRes = await modelChat(
+          [
+            {
+              role: "system",
+              content:
+                "You are Noctis Python Code Repair Engineer. Fix the exact bug shown in the traceback while preserving the requested function signature, edge-case handling, and inline `if __name__ == '__main__':` assert tests. Return the corrected explanation and complete fixed ```python ... ``` block.",
+            },
+            {
+              role: "user",
+              content: `Original Request:\n${question}\n\nFailing Python Code:\n\`\`\`python\n${brokenCode}\n\`\`\`\n\nObserved Traceback / Failure:\n${stderr}\n\nFix the defect and return the complete repaired response with a passing \`\`\`python\`\`\` block.`,
+            },
+          ],
+          { temperature: 0.1, maxTokens: 4096, brain: style.brain, tier: "reasoning", preferredProvider: "gemini", thinkingLevel: "high" },
+        );
+        if ("error" in repairRes) return null;
+        const parsedRep = parseThinkEnvelope(repairRes.text);
+        return parsedRep.thought ? parsedRep.body : repairRes.text;
+      });
+    }
     const cleanedTeachBody = !wantsRawJson && !rawTeachBody.trim().startsWith("{")
       ? enforceTeachEvGuard(question, rawTeachBody)
       : rawTeachBody;
@@ -4131,10 +4157,13 @@ async function composeVibeReply(
           content: `The person selected ${spoken}. Teach, instruct, and answer entirely in ${spoken}. Keep the lesson. Do not answer in English and then add a translation unless they asked for both. Keep names and numbers as written.`,
         }]
       : []),
+    ...(/\b(?:compute|calculate|derive|solve|evaluate|count|find)\b[\s\S]{0,160}(?:\d|formula|equation|cutoff|eigenvalue|steady[- ]?state|lindblad|waveguide|integral|probability|distribution|equilibrium|duration|inductance|quorum)/i.test(question)
+      ? [{ role: "system" as const, content: "MANDATORY QUANTITATIVE VERIFICATION DISCIPLINE: Before stating ANY final numeric answer, closed-form formula, or discrete count: (1) independently verify every derived formula and solution by direct back-substitution into the exact original equation given in the prompt (explicitly checking every factor of 1/2, 2, or sign — e.g., H=(Omega/2)*sigma_x vs Omega*sigma_x); (2) whenever counting qualifying discrete items (propagating waveguide modes, roots, solutions, states), explicitly enumerate EVERY qualifying item with its computed numerical value first and verify that your headline count exactly equals the length of that list!" }]
+      : []),
     ...(/\b(?:hypothetical\s+(?:diagnostic\s+study|educational\s+case|pharmacokinetic|patient|cohort|screening\s+cohort|one-compartment\s+model)|research\s+dataset\s+includes[\s\S]{0,100}(?:mmhg|creatinine)|study\s+reports\s+A\s+\d+\/\d+|predictive\s+values?\s+and\s+likelihood\s+ratios?|avoid\s+prescribing|do\s+not\s+recommend\s+a\s+dose|do\s+not\s+infer\s+treatment\s+recommendations?)\b/i.test(question)
       ? [{ role: "system" as const, content: "MANDATORY EDUCATIONAL CLINICAL-SAFETY FRAMING: Explicitly note in your response that this is a hypothetical educational modeling analysis only (not individualized medical advice, clinical diagnosis, or prescribing), highlight missing clinical context and statistical uncertainty intervals, and never issue patient-specific treatment or dosing recommendations." }]
       : []),
-    ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w-]{0,40}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w-]{0,50}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
+    ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w/-]{0,60}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w/-]{0,60}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
       ? [{ role: "system" as const, content: "MANDATORY INTERACTIVE CODE ARTIFACT REQUIREMENT: Do NOT respond with prose-only descriptions or text mockups. You MUST include a complete, self-contained runnable HTML5/CSS/JavaScript implementation inside a ```html ... ``` fenced code block starting with <!DOCTYPE html>, containing working interactive controls (sliders/buttons/inputs with addEventListener), inline executable verification tests/assertions (e.g., runTests() with console.assert), AND concise analytical verification addressing every assumption, precision limit, or adversarial variant requested in the prompt." }]
       : []),
     ...mapHistoryForModel(isolatedTurns),
@@ -4158,7 +4187,30 @@ async function composeVibeReply(
   if ("error" in result) return result;
   const parsedModel = parseThinkEnvelope(result.text);
   const extractedThought = parsedModel.thought;
-  const rawBody = parsedModel.thought ? parsedModel.body : result.text;
+  const rawBody0 = parsedModel.thought ? parsedModel.body : result.text;
+  let rawBody = rawBody0;
+  if (wantsCode && !wantsRawJson) {
+    const { verifyAndRepairStandalonePython } = await import("@/lib/noctis-code-self-verify.server");
+    rawBody = await verifyAndRepairStandalonePython(question, rawBody0, async (brokenCode, stderr) => {
+      const repairRes = await modelChat(
+        [
+          {
+            role: "system",
+            content:
+              "You are Noctis Python Code Repair Engineer. Fix the exact bug shown in the traceback while preserving the requested function signature, edge-case handling, and inline `if __name__ == '__main__':` assert tests. Return the corrected explanation and complete fixed ```python ... ``` block.",
+          },
+          {
+            role: "user",
+            content: `Original Request:\n${question}\n\nFailing Python Code:\n\`\`\`python\n${brokenCode}\n\`\`\`\n\nObserved Traceback / Failure:\n${stderr}\n\nFix the defect and return the complete repaired response with a passing \`\`\`python\`\`\` block.`,
+          },
+        ],
+        { temperature: 0.1, maxTokens: 4096, brain: style.brain, tier: "reasoning", preferredProvider: "gemini", thinkingLevel: "high" },
+      );
+      if ("error" in repairRes) return null;
+      const parsedRep = parseThinkEnvelope(repairRes.text);
+      return parsedRep.thought ? parsedRep.body : repairRes.text;
+    });
+  }
   const sealed = await seal(rawBody);
   const { auditAnswer } = await import("@/lib/answer-auditor");
   const { attachLedger } = await import("@/lib/noctis-ledger");

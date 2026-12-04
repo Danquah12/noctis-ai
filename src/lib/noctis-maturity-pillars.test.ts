@@ -629,4 +629,52 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
       null,
     );
   });
+
+  it("Ground-Truth Accuracy Audit Regressions (GT-08, GT-10, GT-15, GT-18, GT-25): Bayes fraction parsing, BSM dividend yield q, branching non-epidemiology, scattering non-science-formula, Python self-verifier", async () => {
+    const { tryParseBlackScholes } = await import("./noctis-quant-finance.server.ts");
+    const { detectLifeDomain } = await import("./noctis-universal-life-router.ts");
+    const { shouldSelfVerifyPythonResponse, isStdlibOnlyPython } = await import("./noctis-code-self-verify.server.ts");
+
+    // GT-10: prevalence 3/1000 (0.3%) MUST parse as 0.003 (NOT 3.0%!) -> PPV ~8.5321%, NPV ~99.9783%
+    const b10 = trySolveBayesianBaseRate(
+      "In a hypothetical diagnostic screening cohort of 2,000 individuals with disease prevalence 3/1000 (0.3%), test sensitivity 0.93, and test specificity 0.97, compute the exact PPV and NPV.",
+    );
+    assert.ok(b10);
+    assert.ok(Math.abs(b10!.prevalence - 0.003) < 1e-9, `expected 0.003, got ${b10!.prevalence}`);
+    assert.ok(Math.abs(b10!.posteriorPositive - 0.0853211) < 1e-4, `expected PPV 0.08532, got ${b10!.posteriorPositive}`);
+    assert.ok(Math.abs(1 - b10!.posteriorNegative - 0.9997829) < 1e-4);
+
+    // GT-18: Black-Scholes with continuous dividend yield q = 0.01 MUST compute exact BSM Put ~5.0751, Delta ~-0.3737
+    const bs18 = tryParseBlackScholes(
+      "Compute the exact Black-Scholes price, Delta, and Gamma of a European put option with S = 100, K = 97, T = 0.5 years, risk-free rate r = 0.03, continuous dividend yield q = 0.01, and volatility sigma = 0.25.",
+    );
+    assert.ok(bs18);
+    assert.ok(Math.abs(bs18!.q - 0.01) < 1e-9);
+    assert.ok(Math.abs(bs18!.putPrice - 5.075067) < 1e-3, `expected Put 5.0751, got ${bs18!.putPrice}`);
+    assert.ok(Math.abs(bs18!.putDelta - -0.37365) < 1e-3, `expected Delta -0.3737, got ${bs18!.putDelta}`);
+    assert.ok(bs18!.parityResidual < 1e-10);
+
+    // GT-08: Galton-Watson / Poisson(1.5) branching extinction MUST NOT route to EPIDEMIOLOGY_PANDEMIC
+    assert.notEqual(
+      detectLifeDomain(
+        "For a Galton-Watson branching process starting with 1 individual and offspring distribution Poisson(1.5), compute the exact extinction probability q.",
+      ),
+      "EPIDEMIOLOGY_PANDEMIC",
+    );
+
+    // GT-15: Relativistic elastic scattering invariant CM energy MUST NOT be hijacked by 1-formula Lorentz science widget
+    assert.notEqual(
+      classifyNoctisIntent(
+        "A particle of rest mass m and total lab energy E_1 = 3*m*c^2 collides elastically with a stationary target particle of rest mass 2*m. Derive (a) the exact invariant center-of-mass energy sqrt(s) and (b) the Lorentz factor gamma_CM.",
+      ).routeId,
+      "science",
+    );
+
+    // GT-25: Standalone Python self-verifier eligibility & stdlib safety gate
+    const samplePy = "```python\ndef f(x):\n    return x + 1\nif __name__ == '__main__':\n    assert f(2) == 3\n```";
+    assert.equal(shouldSelfVerifyPythonResponse("Write a Python function f(x) to add 1.", samplePy), true);
+    assert.equal(shouldSelfVerifyPythonResponse("Write a Python function without running code.", samplePy), false);
+    assert.equal(isStdlibOnlyPython("import decimal\nfrom collections import deque\n"), true);
+    assert.equal(isStdlibOnlyPython("import pandas as pd\n"), false);
+  });
 });
