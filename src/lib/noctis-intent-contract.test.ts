@@ -350,4 +350,32 @@ describe("NOCTIS OPERATION-AWARE INTENT CONTRACT & COMPLETENESS GATE (P0 REMEDIA
       "code",
     );
   });
+
+  it("accepts compact table headers StdDev, StdErr, 95% CI, and |z| in completeness verification", () => {
+    const prompt =
+      "Show how Monte Carlo estimates converge across 100, 1,000, 10,000, 50,000, and 500,000 paths for this option using NumPy default_rng seed 42. Report estimate, sample standard deviation, standard error, and 95% confidence interval.";
+    const contract = planOperationalIntent(prompt)!;
+    assert.ok(contract);
+    const result = verifyExecutionContractCompleteness(
+      contract,
+      "sample_sizes = [100, 1000, 10000, 50000, 500000]; seed = 42; rng = np.random.default_rng(seed)",
+      mockExec({
+        stdout: [
+          "NumPy version: 2.5.5",
+          "Seed: 42",
+          "Analytical Black-Scholes Call Price: 10.45058357",
+          "   N_paths      Estimate        StdDev        StdErr                       95% CI   |z|<=1.96",
+          "       100    7.82576845   10.11962424    1.01196242  [5.84232209, 9.80921480]       False",
+          "      1000    9.91197961   14.17792268    0.44834528  [9.03322286, 10.79073636]        True",
+          "     10000   10.34518204   14.76626574    0.14766266  [10.05576323, 10.63460085]        True",
+          "     50000   10.45769154   14.79012234    0.06614344  [10.32805040, 10.58733268]        True",
+          "    500000   10.45004974   14.74728137    0.02085581  [10.40917236, 10.49092712]        True",
+        ].join("\n"),
+      }),
+    );
+    assert.equal(result.verificationState, "VERIFIED_EXECUTION_COMPLETE");
+    assert.equal(result.missingDeliverables.length, 0);
+    assert.equal(result.deliverables.find((d) => d.id === "DELIV-STD-ERR")?.satisfied, true);
+    assert.equal(result.deliverables.find((d) => d.id === "DELIV-STD-DEV")?.satisfied, true);
+  });
 });

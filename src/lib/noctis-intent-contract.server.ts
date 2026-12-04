@@ -589,13 +589,13 @@ export function verifyExecutionContractCompleteness(
     }
 
     if (d.id === "DELIV-STD-DEV") {
-      const ok = execPassed && /(?:std(?:\s*dev)?|standard\s+deviation|sample_std)/i.test(stdout);
+      const ok = execPassed && /(?:std(?:\s*dev)?|stddev|standard\s+deviation|sample_std)/i.test(stdout);
       if (!ok) missingStat = true;
       return { ...d, satisfied: ok, evidence: ok ? "Sample std printed in stdout" : "Missing sample std" };
     }
 
     if (d.id === "DELIV-STD-ERR") {
-      const ok = execPassed && /(?:standard\s+error|\bse\b|std_err)/i.test(stdout);
+      const ok = execPassed && /(?:standard\s+error|\bse\b|std[_\s.]?err)/i.test(stdout);
       if (!ok) missingStat = true;
       return { ...d, satisfied: ok, evidence: ok ? "Standard error printed in stdout" : "Missing standard error" };
     }
@@ -607,7 +607,7 @@ export function verifyExecutionContractCompleteness(
     }
 
     if (d.id === "DELIV-Z-SCORE") {
-      const ok = execPassed && /(?:standardized\s+diff|z[- _]?score|z\s*=|std_diff)/i.test(stdout);
+      const ok = execPassed && /(?:standardized\s+diff|z[- _]?score|z\s*=|\|z\||std_diff)/i.test(stdout);
       if (!ok) missingStat = true;
       return { ...d, satisfied: ok, evidence: ok ? "Standardized difference printed in stdout" : "Missing Z-score" };
     }

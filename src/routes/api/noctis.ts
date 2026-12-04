@@ -1777,10 +1777,9 @@ export const Route = createFileRoute("/api/noctis")({
                     elapsedMs: Date.now() - tStreamStart,
                   });
 
-                  // Stream progressive token-sized chunks for smooth live rendering
-                  const chunks = visibleText.match(/[\s\S]{1,48}(?:\s+|$)/g) || [visibleText];
-                  for (const chunk of chunks) {
-                    sendEvent("delta", { text: chunk });
+                  // Stream progressive lossless chunks (never drops long space-free lines, tables, or code!)
+                  for (let i = 0; i < visibleText.length; i += 64) {
+                    sendEvent("delta", { text: visibleText.slice(i, i + 64) });
                   }
 
                   const responseId = parsedRoute.stamp?.responseId || null;
