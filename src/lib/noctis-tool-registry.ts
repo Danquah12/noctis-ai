@@ -520,7 +520,7 @@ export const SOVEREIGN_TOOLS: SovereignToolDefinition[] = [
     domainName: "OTEC_OCEAN_THERMAL",
     title: "Ocean Thermal Energy Conversion (OTEC) Thermodynamic Plant Engine",
     description: "Evaluates closed-cycle ammonia Rankine efficiency, cold water pipe hydraulic friction, parasitic pump load, and net electrical efficiency.",
-    keywords: ["otec", "ocean thermal", "rankine", "cold water pipe", "ammonia power", "carnot", "parasitic pumping"],
+    keywords: ["otec", "ocean thermal", "cold water pipe", "ammonia power", "ammonia rankine", "warm seawater", "deep seawater", "parasitic pumping"],
     parameters: [
       { name: "surfaceWarmSeawaterTempC", type: "number", description: "Surface warm seawater temp in °C", required: true, unit: "°C", default: 28.0, patterns: [/surface\s+temp(?:erature)?\s*[:=]?\s*([\d,.]+)\s*°?C/i] },
       { name: "deepColdSeawaterTempC", type: "number", description: "Deep cold seawater temp in °C", required: true, unit: "°C", default: 5.0, patterns: [/cold\s+temp(?:erature)?\s*[:=]?\s*([\d,.]+)\s*°?C/i] },

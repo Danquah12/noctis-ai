@@ -891,7 +891,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
       /\b(?:mpmath|arbitrary[- ]precision)\b/i.test(q));
   const needsScipy =
     needsStatsmodels ||
-    /\b(?:scipy|solve_ivp|dop853|rk45|radau|\bbdf\b|lsoda|odeint|robertson|stiff\s+(?:ode|system|chemical|kinetics)|integrate\.quad|quadrature|simpson|trapezoid|sobol|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate|divergent\s+first\s+integral|execute\s+integration)\b/i.test(q);
+    /\b(?:scipy|solve_ivp|dop853|rk45|radau|\bbdf\b|lsoda|odeint|robertson|stiff\s+(?:ode|system|chemical|kinetics)|pivoted\s+qr|qr\s+with\s+pivoting|sparse\s+eigensolv\w*|eigsh|integrate\.quad|quadrature|simpson|trapezoid|sobol|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate|divergent\s+first\s+integral|execute\s+integration)\b/i.test(q);
   const needsNumpy =
     needsScipy ||
     needsMpmath ||

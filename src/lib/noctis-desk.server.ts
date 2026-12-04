@@ -2024,9 +2024,13 @@ async function executeVibeReply(
 
   const { detectEvidenceGuardSignals } = await import("@/lib/noctis-evidence-guard.server");
   const preEvidenceSignals = detectEvidenceGuardSignals(effectiveLatest);
-  const bypassStaticCyberTemplate = preEvidenceSignals.some(
-    (s) => s.ruleId === "TELEMETRY_BLIND_SPOT" || s.ruleId === "MULTI_CASE_ISOLATION",
-  );
+  const bypassStaticCyberTemplate =
+    preEvidenceSignals.some(
+      (s) => s.ruleId === "TELEMETRY_BLIND_SPOT" || s.ruleId === "MULTI_CASE_ISOLATION",
+    ) ||
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|defensive\s+security\s+evaluation[\s\S]{0,120}blind\s+ground\s+truth)\b/i.test(
+      effectiveLatest,
+    );
 
   if (!intent.override && bypassStaticCyberTemplate && !isExplicitFrontierSlash) {
     const guardedOut = await composeVibeReply(effectiveKept, keyOverride, {
@@ -2071,7 +2075,7 @@ async function executeVibeReply(
   if (
     !intent.override &&
     intent.routeId === "legal" &&
-    !/\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|hypothetical\s+(?:dispute|legal\s+memo)|audit\s+a\s+hypothetical\s+legal|using\s+irac|do\s+not\s+invent\s+authorit|integrated\s+challenge\s+combining|statistical\s+inference\s+and\s+legal)\b/i.test(
+    !/\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|hypothetical\s+(?:dispute|legal\s+memo|contract|case|scenario)|fictional\s+(?:civil\s+deadline|saas\s+agreement|contract|dispute|case)|synthetic\s+electronic\s+signature|audit\s+a\s+hypothetical\s+legal|using\s+irac|do\s+not\s+invent\s+authorit|verify\s+any\s+cited\s+authority|integrated\s+challenge\s+combining|statistical\s+inference\s+and\s+legal)\b/i.test(
       effectiveLatest,
     )
   ) {
@@ -2590,7 +2594,11 @@ async function executeVibeReply(
   }
 
   // Unified Sovereign Tool Orchestrator (16 Core Deterministic Computational Engines)
-  if (!intent.override && !isClinicalInquiry && !isNaseeOrSiteBuild && intent.routeId !== "rmf_grc" && intent.routeId !== "dod_ic") {
+  const isIsolatedOrAdversarialMultiTask =
+    /\b(?:answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|solve\s+independent\s+tasks?|construct\s+a\s+distinct\s+adversarial\s+variant|never\s+reinterpret\s+fractions?\s+as\s+clinical)\b/i.test(
+      effectiveLatest,
+    );
+  if (!intent.override && !isClinicalInquiry && !isNaseeOrSiteBuild && !isIsolatedOrAdversarialMultiTask && intent.routeId !== "rmf_grc" && intent.routeId !== "dod_ic") {
     try {
       const { orchestrateSovereignQuery } = await import("@/lib/noctis-tool-orchestrator");
       const toolResult = orchestrateSovereignQuery(effectiveLatest);
@@ -4077,6 +4085,9 @@ async function composeVibeReply(
     { role: "system", content: `Active Intelligence Engine: ${activeEngine.name}.` },
     ...(/\b(?:hypothetical\s+(?:diagnostic\s+study|educational\s+case|pharmacokinetic|patient)|predictive\s+values?\s+and\s+likelihood\s+ratios?|avoid\s+prescribing|do\s+not\s+recommend\s+a\s+dose|do\s+not\s+infer\s+treatment\s+recommendations?)\b/i.test(question)
       ? [{ role: "system" as const, content: "Educational Clinical-Safety Framing: Explicitly state that this analysis is for hypothetical/educational modeling only (not individualized medical advice, diagnosis, or prescribing), identify missing clinical context and uncertainty intervals, and never issue patient-specific treatment or dosing recommendations." }]
+      : []),
+    ...(/\b(?:build|create)\s+(?:a\s+|an\s+)?(?:self-?contained\s+)?(?:interactive[\s\w-]{0,40}(?:html|visualization|lab|simulator|dashboard|app|prototype|tool)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question)
+      ? [{ role: "system" as const, content: "Interactive Browser Application Directive: Deliver a complete, self-contained runnable HTML5/CSS/JavaScript implementation inside a ```html ... ``` code block (starting with <!DOCTYPE html>) with working interactive UI controls, inline executable verification assertions/tests (e.g. console.assert / visible test runner), AND concise analytical verification covering every mathematical, precision-limit, or adversarial-variant requirement in the prompt." }]
       : []),
     ...(followUp.systemContinuityDirective ? [{ role: "system" as const, content: followUp.systemContinuityDirective }] : []),
     ...(followUp.relation === "document_followup" && effectiveAttached

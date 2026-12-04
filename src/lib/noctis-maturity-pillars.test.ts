@@ -519,5 +519,34 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
       ),
       null,
     );
+
+    // F006: Pivoted QR + SVD least squares MUST provision PYTHON_SCIPY
+    const cF006 = planOperationalIntent(
+      "Generate an 64 by 12 Gaussian matrix with seed 515168004; replace its last column by its first plus 1e-8 times the original last column. Compare pivoted QR, SVD and normal equations for least squares with known x_i=i+1; report rank thresholds and errors.",
+    )!;
+    assert.ok(cF006);
+    assert.equal(cF006.requiredRuntime, "PYTHON_SCIPY");
+    assert.ok(cF006.requiredPackages.includes("scipy"));
+
+    // F036 / F065 / F068: Clinical ratio-vs-BP isolation & hypothetical/synthetic legal MUST NOT be hijacked in runFollowUpIntelligence
+    assert.equal(runFollowUpIntelligence([], f036), null);
+    assert.equal(
+      runFollowUpIntelligence(
+        [],
+        "Hypothetical contract: price $301, deposit 2 percent, substitute performance costs $6400, mitigation saves $200. Analyze alternative damages theories, avoid double recovery and state jurisdictional assumptions.",
+      ),
+      null,
+    );
+    assert.equal(
+      runFollowUpIntelligence(
+        [],
+        "Design a synthetic electronic signature evidence workflow with 12 recipients, 2 required approvals and a document revision after signature 2.",
+      ),
+      null,
+    );
+
+    // F093: Bare "Carnot efficiency" at 6400K/120K MUST NOT hijack to OTEC Ocean Thermal Energy Conversion engine
+    const { orchestrateSovereignQuery } = await import("./noctis-tool-orchestrator.ts");
+    assert.equal(orchestrateSovereignQuery(f093).handled, false);
   });
 });

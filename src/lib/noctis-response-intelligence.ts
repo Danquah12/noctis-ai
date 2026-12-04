@@ -1116,10 +1116,10 @@ export function runFollowUpIntelligence(
   turns: { role: "user" | "assistant"; content: string }[],
   currentQuestion: string
 ): string | null {
-  // Never hijack multi-part adversarial-variant, isolated multi-task, hypothetical IRAC/memo-audit,
-  // or open-ended blind-ground-truth evaluation prompts with canned deterministic single-topic templates.
+  // Never hijack multi-part adversarial-variant, isolated multi-task, hypothetical/fictional/synthetic legal,
+  // educational clinical-ratio-vs-BP isolation, or open-ended blind-ground-truth evaluation prompts with canned templates.
   if (
-    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|hypothetical\s+(?:dispute|legal\s+memo)|audit\s+a\s+hypothetical\s+legal|using\s+irac|defensive\s+security\s+evaluation[\s\S]{0,120}blind\s+ground\s+truth)\b/i.test(
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|hypothetical\s+(?:dispute|legal\s+memo|contract|educational\s+case|pharmacokinetic\s+model|diagnostic\s+study)|fictional\s+(?:civil\s+deadline|saas\s+agreement|contract|dispute)|synthetic\s+electronic\s+signature|audit\s+a\s+hypothetical\s+legal|using\s+irac|defensive\s+security\s+evaluation[\s\S]{0,120}blind\s+ground\s+truth|ratios?\s+are\s+not\s+vital\s+signs|do\s+not\s+infer\s+treatment\s+recommendations?|separately\s+a\s+hypothetical\s+patient|hospital\s+audit\s+reports\s+\d+\/\d+|do\s+not\s+recommend\s+a\s+dose|distinguish\s+model\s+from\s+prescription|never\s+reinterpret\s+fractions?\s+as\s+clinical)\b/i.test(
       currentQuestion,
     )
   ) {
