@@ -4015,7 +4015,8 @@ async function composeVibeReply(
         temperature: 0.4,
         maxTokens: isInteractiveArtifactAsk || wantsCode ? 8192 : 4096,
         brain: style.brain,
-        preferredProvider: activeEngine.preferredProviderHint,
+        tier: shouldThink ? "reasoning" : "fast",
+        preferredProvider: shouldThink ? "gemini" : activeEngine.preferredProviderHint,
         thinkingLevel: shouldThink ? "high" : "medium",
       },
     );
