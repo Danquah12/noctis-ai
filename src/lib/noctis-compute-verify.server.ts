@@ -73,7 +73,7 @@ export async function runComputeVerifyScratchpad(
         { role: "system", content: SCRATCHPAD_SYSTEM_PROMPT },
         { role: "user", content: question },
       ],
-      { temperature: 0.0, maxTokens: 1500, tier: "fast", thinkingLevel: "low" },
+      { temperature: 0.0, maxTokens: 1800, tier: "reasoning", thinkingLevel: "medium" },
     );
     if ("error" in draft || !draft.text) return null;
 
@@ -100,13 +100,18 @@ export async function runComputeVerifyScratchpad(
     }
 
     const boundedOut = cleanOut.slice(0, 2400);
+    const boundedCode = code.slice(0, 1800);
     const systemBlock = [
       "### VERIFIED PYTHON COMPUTATION SCRATCHPAD (`NOCTIS-COMPUTE-EXPLAIN-001` · Isolated Firecracker `exitCode=0`)",
-      "The following numerical values, exact fractions, and discrete counts were independently computed and verified by executing Python 3 directly on the user's inputs:",
+      "The following Python 3 script was executed in an isolated sandbox on the user's inputs:",
+      "```python",
+      boundedCode,
+      "```",
+      "Executed stdout:",
       "```text",
       boundedOut,
       "```",
-      "MANDATORY GROUNDING RULE: Lock EVERY final number, exact fraction, root, and discrete count in your explanation to these verified Python results (double-checking any formula step against them so zero mental-arithmetic drift occurs). Do NOT mention internal scratchpad plumbing unless helpful; present a clean, authoritative derivation whose final values match the verified output.",
+      "MANDATORY GROUNDING & SANITY-CHECK RULE: First verify that the script's formulas, matrix entries, and basis conventions (e.g., excited-state population `rho_ee < 0.5` under passive spontaneous emission, exact Wilson score formula `z*sqrt((p(1-p) + z^2/(4n))/n)/(1+z^2/n)`, exact quadratic roots) match the user's prompt. Once verified, lock EVERY final numerical value, exact fraction, root, and discrete count in your explanation to these exact executed Python results so zero mental-arithmetic drift occurs. If you detect a setup/basis bug in the script, explicitly correct it rather than blindly copying an erroneous line.",
     ].join("\n");
 
     return { systemBlock, stdout: boundedOut, durationMs: exec.durationMs };

@@ -4047,7 +4047,7 @@ async function composeVibeReply(
             {
               role: "system",
               content:
-                "You are Noctis Python Code Repair Engineer. Fix the exact bug shown in the traceback while preserving the requested function signature, edge-case handling, and inline `if __name__ == '__main__':` assert tests. Return the corrected explanation and complete fixed ```python ... ``` block.",
+                "You are Noctis Python Code Repair Engineer. Fix the exact bug shown in the traceback while preserving the requested function signature, edge-case handling, and inline `if __name__ == '__main__':` assert tests. If a stateful parser or streaming algorithm fails a boundary assertion, do NOT patch ad-hoc flags like `prev_char`; rewrite it cleanly as an explicit finite state machine (e.g., `STATE_NORMAL`, `STATE_IN_QUOTES`, `STATE_AFTER_QUOTE`). Return the corrected explanation and complete fixed ```python ... ``` block.",
             },
             {
               role: "user",
