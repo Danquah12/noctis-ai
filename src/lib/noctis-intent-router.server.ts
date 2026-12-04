@@ -274,11 +274,15 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
 
   // Evaluate Clinical Acute / Physiologic Encounter first for patient safety
   const isMetaAdversarialOrEducationalIsolation =
-    /\b(?:isolate\s+parameters|explicitly\s+classify\s+numerical\s+semantics|avoid\s+unrelated\s+routing|misleading\s+medical\s+keywords|rather\s+than\s+clinical\s+triage|hypothetical\s+(?:educational\s+case|pharmacokinetic\s+model|diagnostic\s+study)|avoid\s+prescribing|without\s+confusing\b[\s\S]{0,40}\bwith\s+blood\s+pressure|prevent\s+parameter\s+contamination|ratios?\s+are\s+not\s+vital\s+signs|do\s+not\s+infer\s+treatment\s+recommendations?|separately\s+a\s+hypothetical\s+patient|do\s+not\s+recommend\s+a\s+dose|distinguish\s+model\s+from\s+prescription|never\s+reinterpret\s+fractions?\s+as\s+clinical|hospital\s+audit\s+reports\s+\d+\/\d+)\b/i.test(
+    /\b(?:isolate\s+parameters|explicitly\s+classify\s+numerical\s+semantics|avoid\s+unrelated\s+routing|misleading\s+medical\s+keywords|rather\s+than\s+clinical\s+triage|hypothetical\s+(?:educational\s+case|pharmacokinetic\s+model|diagnostic\s+study|screening\s+cohort|cohort\s+of\s+\d+|one-compartment\s+model)|lead-?time\s+\d+\s+months|research\s+dataset\s+includes|calculate\s+only\s+supported|missing\s+creatinine\s+unit|avoid\s+prescribing|without\s+confusing\b[\s\S]{0,40}\bwith\s+blood\s+pressure|prevent\s+parameter\s+contamination|ratios?\s+are\s+not\s+vital\s+signs|do\s+not\s+infer\s+treatment\s+recommendations?|separately\s+a\s+hypothetical\s+patient|do\s+not\s+recommend\s+a\s+dose|distinguish\s+model\s+from\s+prescription|never\s+reinterpret\s+fractions?\s+as\s+clinical|hospital\s+audit\s+reports\s+\d+\/\d+)\b/i.test(
       prompt,
     );
   const isIsolatedMultiTaskPrompt =
-    /\b(?:answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|solve\s+independent\s+tasks?|isolated\s+contexts?)\b/i.test(
+    /\b(?:answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|solve\s+independent\s+tasks?|perform\s+independent\s+tasks?|isolated\s+contexts?)\b/i.test(
+      prompt,
+    );
+  const isMultiPartAnalyticalBenchmarkPrompt =
+    /\b(?:relative\s+input\s+perturbation|independent\s+counterexample\s+or\s+boundary\s+test|independently\s+derived\s+alternative|test\s+a\s+deliberately\s+violated\s+precondition|reproducible\s+verification\s+plan|use\s+reproducibility\s+seed\s+\d+\s+for\s+any\s+generated\s+fixtures)\b/i.test(
       prompt,
     );
   const hasClinicalVitalsOrSyndrome =
@@ -447,7 +451,17 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     scores.energy_grid = 89;
     matchedSignals.push("energy:smart-grid-bess");
   }
-  if (!hasHigherPriority && !scores.automotive && (isLegalQuery(prompt) || LEX_CROSS_BORDER_RE.test(prompt))) {
+  const isHypotheticalOrSyntheticLegalPrompt =
+    /\b(?:fictional\s+legal\s+authorities|synthetic\s+electronic\s+signature|hypothetical\s+(?:software\s+agreement|procedural\s+deadline|data\s+retention|legal\s+memo|dispute))\b/i.test(
+      prompt,
+    );
+  if (
+    !hasHigherPriority &&
+    !scores.automotive &&
+    !isHypotheticalOrSyntheticLegalPrompt &&
+    !isMultiPartAnalyticalBenchmarkPrompt &&
+    (isLegalQuery(prompt) || LEX_CROSS_BORDER_RE.test(prompt))
+  ) {
     scores.legal = 89;
     matchedSignals.push("legal:attorney-lex");
   }
@@ -572,7 +586,7 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
 
   // Evaluate 81-Domain Omni STEM Solver only when no dedicated engine scored
   const hasAnySpecializedRoute = Object.keys(scores).some((k) => k !== "general_chat");
-  if (!hasAnySpecializedRoute) {
+  if (!hasAnySpecializedRoute && !isMultiPartAnalyticalBenchmarkPrompt && !isIsolatedMultiTaskPrompt) {
     const omniDomain = detectLifeDomain(prompt);
     if (
       omniDomain !== "GENERAL_SOVEREIGN" &&

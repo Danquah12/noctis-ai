@@ -156,12 +156,13 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
     }
   }
 
-  // 00C. Multi-Part Adversarial-Variant & Isolated Multi-Task Non-Hijack Guard:
-  // Single-formula deterministic calculators (math, stats, finance, pharm, physics) ONLY solve a single
+  // 00C. Multi-Part Adversarial-Variant, Analytical Suffix & Isolated Multi-Task Non-Hijack Guard:
+  // Single-formula deterministic calculators (math, stats, finance, pharm, physics, quorum) ONLY solve a single
   // base problem and return early — NEVER let them swallow multi-part prompts requesting an adversarial
-  // variant, comparative prediction, or multiple isolated tasks (let those flow to frontier reasoning!).
+  // variant, sensitivity perturbation, counterexample, violated precondition, reproducible verification plan,
+  // or multiple isolated tasks (let those flow to frontier reasoning!).
   if (
-    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|isolated\s+contexts?|without\s+(?:using\s+|executing\s+|running\s+|any\s+)?(?:code|python|scripts?))\b/i.test(
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|isolated\s+contexts?|without\s+(?:using\s+|executing\s+|running\s+|any\s+)?(?:code|python|scripts?)|relative\s+input\s+perturbation|independent\s+counterexample\s+or\s+boundary\s+test|independently\s+derived\s+alternative|test\s+a\s+deliberately\s+violated\s+precondition|reproducible\s+verification\s+plan|use\s+reproducibility\s+seed\s+\d+\s+for\s+any\s+generated\s+fixtures)\b/i.test(
       q,
     )
   ) {

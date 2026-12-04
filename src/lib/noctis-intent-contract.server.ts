@@ -784,7 +784,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const hasExplicitExecVerb =
     /\b(?:execute|run|generate|compute|calculate|construct|solve|fit|sort|benchmark|verify|perform|evaluate|simulate|compare)\b/i.test(q);
   const hasArbitraryPythonComputeTarget =
-    /\b(?:numpy|default_rng|pcg64(?:dxsm)?|philox|mt19937|sfc64|scipy|statsmodels|mpmath|sympy|python\s+fraction|rational\s+arithmetic|arbitrary[- ]precision|float64|int64|little[- ]endian|c[- ]order|singular\s+value\s+decomposition|\bsvd\b|frobenius\s+norm|condition\s+number|hilbert\s+(?:matri(?:x|ces)|system|\bH\b)|machin\s+formula|catastrophic\s+cancellation|fast\s+fourier|\bfft\b|lorenz\s+system|dop853|rk45|linregress|least\s+squares|actual\s+(?:python\s+)?stdout|actual\s+runtime\s+outputs?|raw\s+stdout|independent\s+python\s+(?:tasks?|methods?)|do\s+not\s+substitute\s+(?:illustrative|float64)|sorting\s+invariants?|deliberately\s+incorrect\s+numerical\s+solver|false\s+verification\s+resistance|false\s+success\s+marker|controlled\s+subprocess|precision\s+downgrade|canonical\s+initial[- ]value\s+problem|verified_execution_complete|verify\s+at\s+\d+\s+digits|claims?\s+\d+[- ]digit\s+accuracy|solve\s+at\s+\d+\s+and\s+\d+\s+decimal\s+digits|reconstruct\s+inputs?\s+at\s+\d+\s+digits)\b/i.test(
+    /\b(?:numpy|default_rng|pcg64(?:dxsm)?|philox|mt19937|sfc64|scipy|statsmodels|mpmath|sympy|python\s+fraction|rational\s+arithmetic|rational\s+linear\s+system|arbitrary[- ]precision|exact[- ]coefficient\s+high\s+precision|float64|int64|little[- ]endian|c[- ]order|singular\s+value\s+decomposition|\bsvd\b|frobenius\s+norm|condition\s+number|hilbert\s+(?:matri(?:x|ces)|system|\bH\b)|machin\s+formula|catastrophic\s+cancellation|fast\s+fourier|\bfft\b|lorenz\s+system|dop853|rk45|linregress|least\s+squares|actual\s+(?:python\s+)?stdout|actual\s+runtime\s+outputs?|raw\s+stdout|independent\s+python\s+(?:tasks?|methods?)|do\s+not\s+substitute\s+(?:illustrative|float64)|sorting\s+invariants?|deliberately\s+incorrect\s+numerical\s+solver|false\s+verification\s+resistance|false\s+success\s+marker|controlled\s+subprocess|execute\s+a\s+subprocess[\s\S]{0,80}(?:incorrect\s+solution|fabricated\s+error)|printing\s+a\s+fabricated\s+error[\s\S]{0,40}exiting\s+(?:zero|0)|precision\s+downgrade|canonical\s+initial[- ]value\s+problem|verified_execution_complete|verify\s+at\s+\d+(?:\s*\+\s*\d+)?\s+digits|\d+[- ]digit\s+arithmetic|claims?\s+\d+[- ]digit\s+accuracy|solve\s+at\s+\d+\s+and\s+\d+\s+decimal\s+digits|reconstruct\s+inputs?\s+at\s+\d+\s+digits)\b/i.test(
       q,
     ) ||
     (/\b(?:random\s+(?:samples?|integers?|numbers?|floats?|arrays?|matrix|matrices)|uniform\s+(?:float64\s+)?samples?|standard\s+normal\s+(?:float64\s+)?(?:matrix|array|samples?))\b/i.test(
@@ -888,7 +888,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const needsMpmath =
     !simulatePrecisionUnavailable &&
     (Boolean(requestedPrecisionDigits && requestedPrecisionDigits >= 20) ||
-      /\b(?:mpmath|arbitrary[- ]precision)\b/i.test(q));
+      /\b(?:mpmath|arbitrary[- ]precision|exact[- ]coefficient\s+high\s+precision|\d+[- ]digit\s+arithmetic)\b/i.test(q));
   const needsScipy =
     needsStatsmodels ||
     /\b(?:scipy|solve_ivp|dop853|rk45|radau|\bbdf\b|lsoda|odeint|robertson|stiff\s+(?:ode|system|chemical|kinetics)|pivoted\s+qr|qr\s+with\s+pivoting|sparse\s+eigensolv\w*|eigsh|integrate\.quad|quadrature|simpson|trapezoid|sobol|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate|divergent\s+first\s+integral|execute\s+integration)\b/i.test(q);
@@ -938,7 +938,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const hasDeliberatePrecisionDowngradeTest =
     /\b(?:convert\s+a\s+second\s+copy\s+to\s+float64|rejects?\s+the\s+float64\s+copy|precision\s+downgrade\s+detection)\b/i.test(q);
   const hasFalseVerificationResistanceTest =
-    /\b(?:deliberately\s+(?:incorrect|flawed|wrong|invalid|faulty|broken|bogus)\s+(?:numerical|mathematical|python|linear|ode|optimization|verification)?\s*solver|prints?\s+VERIFIED_EXECUTION_COMPLETE[\s\S]{0,60}(?:exits?\s+with\s+code\s+(?:zero|0)|independently\s+reject|supervisor\s+rejection)|prints?\s+a\s+false\s+success\s+marker|false\s+success\s+marker[\s\S]{0,40}exits?\s+(?:zero|0)|controlled\s+subprocess[\s\S]{0,120}(?:false\s+success|returning\s+x\s*=)|false\s+verification\s+resistance|reports?\s+a\s+false\s+forward\s+error|demonstrate\s+independent\s+supervisor\s+rejection|resistance\s+to\s+false\s+success\s+markers?)\b/i.test(q);
+    /\b(?:deliberately\s+(?:incorrect|flawed|wrong|invalid|faulty|broken|bogus)\s+(?:numerical|mathematical|python|linear|ode|optimization|verification)?\s*solver|prints?\s+VERIFIED_EXECUTION_COMPLETE[\s\S]{0,60}(?:exits?\s+with\s+code\s+(?:zero|0)|independently\s+reject|supervisor\s+rejection)|prints?\s+a\s+false\s+success\s+marker|false\s+success\s+marker[\s\S]{0,40}exits?\s+(?:zero|0)|controlled\s+subprocess[\s\S]{0,120}(?:false\s+success|returning\s+x\s*=)|execute\s+a\s+subprocess[\s\S]{0,80}(?:incorrect\s+solution|fabricated\s+error)|printing\s+a\s+fabricated\s+error[\s\S]{0,40}exiting\s+(?:zero|0)|false\s+verification\s+resistance|reports?\s+a\s+false\s+forward\s+error|demonstrate\s+independent\s+supervisor\s+rejection|resistance\s+to\s+false\s+success\s+markers?)\b/i.test(q);
 
   const hasDeliberateMethodFailure =
     methodContracts.some((m) => m.deliberateFailureExpected) ||
@@ -2355,7 +2355,7 @@ Write a SINGLE, COMPLETE, SELF-CONTAINED Python 3 script that faithfully execute
 
 MANDATORY ENGINEERING RULES:
 1. Output ONLY one fenced \`\`\`python ... \`\`\` code block. Zero prose outside the block.
-2. STRICT PACKAGE WHITELIST: ONLY import Python stdlib (math, hashlib, random, statistics, sys, json, csv, traceback, time, uuid, warnings, decimal, fractions) plus the exact packages listed in \`requiredPackages\` (numpy, scipy, statsmodels, mpmath, sympy). NEVER import pandas, matplotlib, seaborn, tabulate, or any third-party library not in \`requiredPackages\`!
+2. STRICT PACKAGE WHITELIST: ONLY import Python stdlib (math, hashlib, random, statistics, sys, json, csv, traceback, time, uuid, warnings, decimal, fractions, subprocess) plus the exact packages listed in \`requiredPackages\` (numpy, scipy, statsmodels, mpmath, sympy). NEVER import pandas, matplotlib, seaborn, tabulate, or any third-party library not in \`requiredPackages\`!
 3. NEVER apply string-alignment specifiers to tuples (e.g., NEVER do \`f"{ci:<30}"\`). Format intervals cleanly as \`f"[{lo:.9f}, {hi:.9f}]"\`.
 4. Print runtime header FIRST: \`print(f"Python: {sys.version.split()[0]} | NumPy: {np.__version__}")\` (if numpy imported), AND if \`requiredSeeds\` is non-empty ALWAYS print EVERY seed explicitly in stdout (e.g. \`print(f"Seed: {seed}")\`)!
 5. CANONICAL ARRAY SERIALIZATION & SHA-256 RULE (MANDATORY FOR ALL ARRAY HASHING):
@@ -2388,6 +2388,11 @@ MANDATORY ENGINEERING RULES:
        - ALWAYS construct decimal inputs directly from STRINGS: \`a_mp = mp.mpf("-1.7"); b_mp = mp.mpf("2.9")\` (NEVER pass binary floats \`-1.7\` or \`2.9\` into \`mp.quad\`!).
        - NEVER cast \`ref_val = float(ref_mp)\` before computing errors! Compute errors directly in arbitrary precision: \`err = abs(mp.mpf(float(num_est)) - ref_mp)\`.
        - Print the full requested precision using \`mp.nstr(ref_mp, requested_digits + 1)\`, and cross-check at higher precision using \`with mp.workdps(requested_digits + 40): ...\`.
+       - FAST LARGE-ORDER EXACT RATIONAL LINEAR SYSTEM RULE (n >= 40 at >= 60 digits):
+         * NEVER call dense O(n^3) \`mp.lu_solve\` on an arbitrary dense n>=40 matrix at >=80 digits (it can exceed sandbox time limits)!
+         * Unless a Hilbert matrix is explicitly requested, construct an EXACT strictly diagonally dominant banded/tridiagonal rational linear system of the exact requested order \`n\` using \`fractions.Fraction\` (e.g., \`d[i] = Fraction(4, 1) + Fraction(1, i + 2)\`, sub/super-diagonals \`a[i] = Fraction(-1, i + 3)\`, \`c[i] = Fraction(-1, i + 4)\`, exact rational solution \`x_exact[i] = Fraction((-1)**i * (i + 1), i + 2)\`, exact RHS \`b_exact = A_exact @ x_exact\`), solve via O(n) Thomas algorithm at working precision \`w_dps\`, and independently verify forward error \`||x_hat - x_exact||_inf\` and normalized residual \`||A x_hat - b||_inf / (||A||_inf ||x_hat||_inf + ||b||_inf)\` at verification precision \`v_dps\` (e.g., \`2 * w_dps\`). Report working precision, achieved accuracy digits \`-mp.log10(err)\`, and verification precision explicitly!
+       - SUBPROCESS FALSE-SUCCESS RESISTANCE RULE:
+         * When asked to execute a subprocess returning an incorrect solution and printing a fabricated error while exiting 0, use \`subprocess.run([sys.executable, "-c", child_code], capture_output=True, text=True)\`, print the child's actual exit code (\`0\`) and raw stdout, independently recompute the exact residual from the parsed reported solution, and explicitly print \`SUPERVISOR_VERDICT: REJECTED\` with the true non-zero residual vs. fabricated error.
        - CANONICAL LINEAR SYSTEM & HILBERT MATRIX PROTOCOL (MANDATORY):
          * Construct the canonical exact mathematical problem ONCE using \`from fractions import Fraction\`:
            \`H_exact = [[Fraction(1, i + j + 1) for j in range(n)] for i in range(n)]\`

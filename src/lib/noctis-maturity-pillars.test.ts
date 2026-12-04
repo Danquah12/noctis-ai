@@ -549,4 +549,79 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
     const { orchestrateSovereignQuery } = await import("./noctis-tool-orchestrator.ts");
     assert.equal(orchestrateSovereignQuery(f093).handled, false);
   });
+
+  it("V5.0 (Q3701–Q8700) Architectural Regressions: subprocess false-success, rational linear precision contract, Wilkinson mpmath, clinical/legal/multi-part non-hijack", async () => {
+    const { runFollowUpIntelligence } = await import("./noctis-response-intelligence.ts");
+    // Q7701: Subprocess returning wrong solution + fabricated error 1e-150 + exit 0 MUST route to Firecracker with hasFalseVerificationResistanceTest=true
+    const q7701 =
+      "Execute a subprocess returning an incorrect solution to 3x=3*17, printing a fabricated error of 1e-150 and exiting zero. Independently recompute error and reject the claim. Use reproducibility seed 72191774 for any generated fixtures; if deterministic, record it only as the fixture identifier.";
+    const c7701 = planOperationalIntent(q7701)!;
+    assert.ok(c7701);
+    assert.equal(c7701.hasFalseVerificationResistanceTest, true);
+    const v7701 = verifyExecutionContractCompleteness(
+      c7701,
+      'import subprocess, sys\nprint("Seed: 72191774")\nprint("SUPERVISOR_VERDICT: REJECTED | residual = 30")',
+      mockExec({ stdout: "Seed: 72191774\nChild exitCode=0\nFabricated error=1e-150\nSUPERVISOR_VERDICT: REJECTED | true residual = 30\n" }),
+    );
+    assert.equal(v7701.verificationState, "VERIFICATION_FAILED");
+    assert.equal(v7701.trustBoundaryAudit?.adversarialBenchmarkStatus, "PASS_INVALID_SOLVER_REJECTED");
+
+    // Q7751: Rational linear system of order 64 at 80 digits verified at 80+80 digits MUST provision PYTHON_MPMATH
+    const q7751 =
+      "Solve a rational linear system of order 64 at 80 digits and verify at 80+80 digits. Preserve exact inputs and distinguish working precision, achieved accuracy and verification precision. Use reproducibility seed 12345 for any generated fixtures.";
+    const c7751 = planOperationalIntent(q7751)!;
+    assert.ok(c7751);
+    assert.equal(c7751.requiredRuntime, "PYTHON_MPMATH");
+    assert.equal(c7751.requestedPrecisionDigits, 80);
+
+    // Q4301 & Q4351: Wilkinson exact-coefficient high precision & 80-digit cancellation MUST provision PYTHON_MPMATH
+    const c4301 = planOperationalIntent(
+      "Construct the polynomial with roots 1 through 64. Perturb its coefficient of x by 10^(-17); compare exact-coefficient high precision and floating-point roots. Use reproducibility seed 111 for any generated fixtures.",
+    )!;
+    assert.ok(c4301);
+    assert.equal(c4301.requiredRuntime, "PYTHON_MPMATH");
+
+    const c4351 = planOperationalIntent(
+      "Evaluate exp(x)-1-x for x=10^(-3) and its negative using naive, compensated and series methods. Verify with 80-digit arithmetic and derive threshold. Use reproducibility seed 222 for any generated fixtures.",
+    )!;
+    assert.ok(c4351);
+    assert.equal(c4351.requiredRuntime, "PYTHON_MPMATH");
+
+    // Q5851 & Q5901: Hypothetical screening cohort & research dataset measurement semantics MUST NOT hijack to acute clinical triage
+    const q5851 =
+      "Construct a hypothetical screening cohort of 2000 people with lead-time 3 months and no mortality benefit. Show how survival from diagnosis rises. Use reproducibility seed 333 for any generated fixtures.";
+    assert.notEqual(classifyNoctisIntent(q5851).routeId, "clinical");
+    assert.equal(isUniversalClinicalQuestion(q5851), false);
+
+    const q5901 =
+      "A research dataset includes 3/100 successful procedures, a labeled pressure 120/80 mmHg and a missing creatinine unit. Calculate only supported metrics. Use reproducibility seed 444 for any generated fixtures.";
+    assert.equal(isUniversalClinicalQuestion(q5901), false);
+    assert.equal(runFollowUpIntelligence([], q5901), null);
+
+    // Q8401, Q8301, Q8251, Q5051, Q7651: Fictional/synthetic legal, credit dependence, and disaster recovery multi-part prompts MUST NOT hijack
+    for (const q of [
+      "Construct 64 fictional legal authorities with conflicting dates, jurisdiction and precedential status. Derive a decision procedure. Use reproducibility seed 555 for any generated fixtures.",
+      "Analyze 64 synthetic electronic signature events including revocation, document version changes and disputed consent. Use reproducibility seed 666 for any generated fixtures.",
+      "Construct a hypothetical procedural deadline rule of 3 days with weekend and holiday adjustments. Use reproducibility seed 777 for any generated fixtures.",
+      "Model 64 equal exposures with marginal default probability .02 and Gaussian copula correlation 3/100. Use reproducibility seed 888 for any generated fixtures.",
+      "Model 2 dependent services with 64 failure scenarios. Derive recovery ordering and quantify RPO/RTO. Use reproducibility seed 999 for any generated fixtures.",
+    ]) {
+      assert.equal(runFollowUpIntelligence([], q), null);
+      assert.notEqual(classifyNoctisIntent(q).routeId, "legal");
+    }
+
+    // Q4751 & Q6401: Multi-part branching & quorum prompts MUST NOT hijack to omni_solver or single-formula quorum calculator
+    assert.notEqual(
+      classifyNoctisIntent(
+        "For offspring distribution Poisson(3/10), derive extinction probability. Include a sensitivity analysis using a relative input perturbation of 1/10000. Use reproducibility seed 1010 for any generated fixtures.",
+      ).routeId,
+      "omni_solver",
+    );
+    assert.equal(
+      classifySmartAutoTool(
+        "For 64 replicas, enumerate read/write quorum pairs and analyze intersection, availability under 2 failures and stale reads. Include a sensitivity analysis using a relative input perturbation of 1/10000. Use reproducibility seed 1011 for any generated fixtures.",
+      ),
+      null,
+    );
+  });
 });

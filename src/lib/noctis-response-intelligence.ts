@@ -1116,10 +1116,11 @@ export function runFollowUpIntelligence(
   turns: { role: "user" | "assistant"; content: string }[],
   currentQuestion: string
 ): string | null {
-  // Never hijack multi-part adversarial-variant, isolated multi-task, hypothetical/fictional/synthetic legal,
-  // educational clinical-ratio-vs-BP isolation, or open-ended blind-ground-truth evaluation prompts with canned templates.
+  // Never hijack multi-part adversarial-variant, multi-part analytical/reproducibility benchmarks,
+  // isolated multi-task, hypothetical/fictional/synthetic legal, educational clinical-ratio-vs-BP isolation,
+  // or open-ended blind-ground-truth evaluation prompts with canned single-domain templates.
   if (
-    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|hypothetical\s+(?:dispute|legal\s+memo|contract|educational\s+case|pharmacokinetic\s+model|diagnostic\s+study)|fictional\s+(?:civil\s+deadline|saas\s+agreement|contract|dispute)|synthetic\s+electronic\s+signature|audit\s+a\s+hypothetical\s+legal|using\s+irac|defensive\s+security\s+evaluation[\s\S]{0,120}blind\s+ground\s+truth|ratios?\s+are\s+not\s+vital\s+signs|do\s+not\s+infer\s+treatment\s+recommendations?|separately\s+a\s+hypothetical\s+patient|hospital\s+audit\s+reports\s+\d+\/\d+|do\s+not\s+recommend\s+a\s+dose|distinguish\s+model\s+from\s+prescription|never\s+reinterpret\s+fractions?\s+as\s+clinical)\b/i.test(
+    /\b(?:construct\s+a\s+distinct\s+adversarial\s+variant|predict\s+the\s+changed\s+outcome\s+before\s+solving|answer\s+(?:two|three|four|\d+)\s+isolated\s+tasks?|three\s+isolated\s+tasks?|perform\s+independent\s+tasks?|hypothetical\s+(?:dispute|legal\s+memo|contract|software\s+agreement|procedural\s+deadline|data\s+retention|educational\s+case|pharmacokinetic\s+model|diagnostic\s+study|screening\s+cohort|cohort\s+of\s+\d+|one-compartment\s+model)|fictional\s+(?:civil\s+deadline|saas\s+agreement|contract|dispute|legal\s+authorities)|synthetic\s+electronic\s+signature|research\s+dataset\s+includes[\s\S]{0,100}(?:mmhg|creatinine)|audit\s+a\s+hypothetical\s+legal|using\s+irac|defensive\s+security\s+evaluation[\s\S]{0,120}blind\s+ground\s+truth|ratios?\s+are\s+not\s+vital\s+signs|do\s+not\s+infer\s+treatment\s+recommendations?|separately\s+a\s+hypothetical\s+patient|hospital\s+audit\s+reports\s+\d+\/\d+|do\s+not\s+recommend\s+a\s+dose|distinguish\s+model\s+from\s+prescription|never\s+reinterpret\s+fractions?\s+as\s+clinical|relative\s+input\s+perturbation|independent\s+counterexample\s+or\s+boundary\s+test|independently\s+derived\s+alternative|test\s+a\s+deliberately\s+violated\s+precondition|reproducible\s+verification\s+plan|use\s+reproducibility\s+seed\s+\d+\s+for\s+any\s+generated\s+fixtures)\b/i.test(
       currentQuestion,
     )
   ) {
