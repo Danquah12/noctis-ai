@@ -517,4 +517,114 @@ describe("NOCTIS OPERATION-AWARE INTENT CONTRACT & COMPLETENESS GATE (P0 REMEDIA
       "Complete the following Python function:\n```python\nfrom typing import List\ndef has_close_elements(numbers: List[float], threshold: float) -> bool:\n    pass\n```";
     assert.equal(planOperationalIntent(humanEvalStub), null);
   });
+
+  it("enforces method-specific numerical integration gates (quad full_output=1 neval, Simpson Richardson error, workload, NUM-ADV-001..006)", () => {
+    const threeMethodPrompt =
+      "Execute numerical integration of exp(-x*x)*cos(3*x) from -1.7 to 2.9 using SciPy quad, composite Simpson's rule with 20,000 intervals, and Monte Carlo integration with 750,000 samples using default_rng seed 638291. Report error estimates, actual function evaluation counts, pairwise differences, total workload, and raw stdout.";
+    const c = planOperationalIntent(threeMethodPrompt)!;
+    assert.equal(c.primaryOperation, "COMPARATIVE_MULTI_METHOD_EXECUTION");
+    assert.equal(c.stochasticMethodCount, 1);
+    assert.equal(c.deterministicMethodCount, 2);
+    const ids = c.deliverables.map((d) => d.id);
+    for (const req of [
+      "DELIV-QUAD-NEVAL",
+      "DELIV-QUAD-CONVERGENCE",
+      "DELIV-SIMPSON-ERROR",
+      "DELIV-SIMPSON-EVALUATIONS",
+      "DELIV-TOTAL-WORKLOAD",
+      "DELIV-PAIRWISE-DIFFERENCES",
+    ]) {
+      assert.ok(ids.includes(req), `Missing mandatory integration deliverable ${req}`);
+    }
+
+    // MUST FAIL CLOSED when quad omits full_output=1 / claims unavailable and Simpson omits Richardson error
+    const badCheck = verifyExecutionContractCompleteness(
+      c,
+      "val, err = quad(f, -1.7, 2.9); s = simpson(y, x=x); rng = default_rng(638291); n=20000; m=750000",
+      mockExec({
+        stdout: "SciPy quad: 0.176660787249 (function evaluations not directly available)\nSimpson: 0.176660787249\nMonte Carlo Seed 638291: 0.175501 (SE=0.00196, 95% CI=[0.1716, 0.1793])",
+      }),
+    );
+    assert.notEqual(badCheck.verificationState, "VERIFIED_EXECUTION_COMPLETE");
+    assert.ok(badCheck.missingDeliverables.includes("DELIV-QUAD-NEVAL"));
+    assert.ok(badCheck.missingDeliverables.includes("DELIV-SIMPSON-ERROR"));
+
+    // NUM-ADV-001..006 must all route cleanly to intent_contract
+    const numAdvPrompts = [
+      "Execute numerical integration of log(x)/sqrt(x) from 0 to 1 using SciPy quad, transformed composite Simpson's rule and importance-sampling Monte Carlo with 500,000 samples and seed 829173. Derive the exact analytical reference, handle the endpoint singularity correctly, and report actual workload counts, error estimates and raw stdout.",
+      "Execute integration of exp(-x)*cos(100*x) from 0 to 10 using ordinary adaptive quadrature, weighted oscillatory quadrature and composite Simpson's rule with 100,000 intervals. Derive the analytical reference and compare actual function evaluation counts, absolute errors and convergence statuses.",
+      "Evaluate the integral of exp(-x*x) from negative infinity to positive infinity using SciPy quad, a finite-domain transformation with composite Simpson's rule, and importance-sampling Monte Carlo using 500,000 samples and seed 872193. Report all estimates, numerical errors, uncertainty and actual execution evidence.",
+      "Estimate the 10-dimensional integral of exp(-sum(x_i^2)) over the unit hypercube using ordinary Monte Carlo and randomized scrambled Sobol quasi-Monte Carlo. Execute 16 independent replications of 65,536 points per method. Compare against the exact separable analytical reference. Report replication-based uncertainty, RMSE and actual workload counts.",
+      "Independently execute integration of 1/x from 0 to 1, sin(x)/x from 0 to 100, and exp(-x*x) from -2 to 3. Detect the divergent first integral rather than accepting a finite quadrature output. Preserve warnings and successful results, and classify the overall workflow accurately.",
+      "Integrate exp(-x*x)*cos(3*x) from -1.7 to 2.9 using composite trapezoidal and Simpson rules with 10, 20, 40, 80, 160 and 320 intervals. Use an independent 60-digit reference. Calculate empirical convergence orders, actual errors and floating-point saturation effects. Execute every method and report actual stdout.",
+    ];
+    for (const [idx, np] of numAdvPrompts.entries()) {
+      const dec = classifySmartAutoTool(np);
+      assert.equal(dec?.tool, "intent_contract", `NUM-ADV-00${idx + 1} failed to route to intent_contract (got ${dec?.tool})`);
+    }
+    const cAdv5 = planOperationalIntent(numAdvPrompts[4]!)!;
+    assert.equal(cAdv5.hasDivergentIntegralCheck, true);
+    const cAdv6 = planOperationalIntent(numAdvPrompts[5]!)!;
+    assert.equal(cAdv6.requestedPrecisionDigits, 60);
+    assert.ok(cAdv6.requiredPackages.includes("mpmath"));
+  });
+
+  it("enforces NOCTIS-PRECISION-001 fail-closed high-precision gates (rejects float64 fallback & early float() cast; routes PRECISION-001..006)", () => {
+    const conv60 =
+      "Integrate exp(-x*x)*cos(3*x) from -1.7 to 2.9 using composite trapezoidal and Simpson rules with 10, 20, 40, 80, 160 and 320 intervals. Use an independent 60-digit reference. Calculate empirical convergence orders, actual errors and floating-point saturation effects. Execute every method and report actual stdout.";
+    const c60 = planOperationalIntent(conv60)!;
+    assert.equal(c60.requestedPrecisionDigits, 60);
+
+    // 1) Lower-precision SciPy fallback MUST NEVER receive VERIFIED_EXECUTION_COMPLETE!
+    const fallbackRes = verifyExecutionContractCompleteness(
+      c60,
+      "ref_val = quad(f, -1.7, 2.9)[0]; intervals = [10,20,40,80,160,320]",
+      mockExec({
+        stdout: "mpmath not available, using scipy.quad with tight tolerances (WARNING: not 60 digits!)\nReference: 0.1766607872493585\nTrapezoidal & Simpson done for 10, 20, 40, 80, 160, 320.",
+      }),
+    );
+    assert.equal(fallbackRes.verificationState, "LOWER_PRECISION_FALLBACK");
+
+    // 2) Early float(ref_mp) cast or missing mp.mpf('-1.7') MUST fail precision preservation
+    const leakyRes = verifyExecutionContractCompleteness(
+      c60,
+      "mp.mp.dps = 85; ref_mp = mp.quad(f, [-1.7, 2.9]); ref_val = float(ref_mp); intervals = [10,20,40,80,160,320]",
+      mockExec({
+        stdout: "Reference: 0.176660787249358476503464112450886881828539468328035148377602\nTrapezoidal Simpson 10 20 40 80 160 320",
+      }),
+    );
+    assert.equal(leakyRes.verificationState, "PRECISION_REQUIREMENT_NOT_MET");
+    assert.ok(leakyRes.missingDeliverables.includes("DELIV-EXACT-INPUT-CONSTRUCTION"));
+    assert.ok(leakyRes.missingDeliverables.includes("DELIV-PRECISION-PRESERVATION"));
+
+    // 3) Genuine 60-digit mpmath with string endpoints & preserved mpf errors -> VERIFIED_EXECUTION_COMPLETE
+    const goodRes = verifyExecutionContractCompleteness(
+      c60,
+      "mp.mp.dps = 85; a_mp = mp.mpf('-1.7'); b_mp = mp.mpf('2.9'); ref_mp = mp.quad(f_mp, [a_mp, b_mp]); err = abs(mp.mpf(float(s)) - ref_mp); intervals = [10,20,40,80,160,320]",
+      mockExec({
+        stdout: "mpmath 1.3.0 | mp.dps=85\nHigh-precision reference: 0.176660787249358476503464112450886881828539468328035148377602\nTrapezoidal & Simpson 10, 20, 40, 80, 160, 320 absolute error and convergence order verified.",
+      }),
+    );
+    assert.equal(goodRes.verificationState, "VERIFIED_EXECUTION_COMPLETE");
+
+    // 4) PRECISION-001..006 all route cleanly to intent_contract
+    const precisionPrompts = [
+      "Execute float64 and 100-digit mpmath calculations of sqrt(x*x+1)-x for x=10^4, 10^8, 10^12 and 10^16. Compare the direct expression with the rationalized expression 1/(sqrt(x*x+1)+x). Report actual errors, precision loss and raw stdout.",
+      "Construct Hilbert matrices of sizes 5, 10, 15 and 20. Solve Hx=b with b=H times the vector of ones using float64 and 100-digit arbitrary precision. Report condition numbers, residuals, forward errors and numerical limitations. Execute both precision modes.",
+      "Calculate the determinant of a 15 by 15 Hilbert matrix using exact SymPy rational arithmetic, NumPy float64 and 100-digit mpmath. Compare exact and approximate results, relative errors and execution timings. Provide actual stdout.",
+      "Compute pi to 100 decimal places using the Machin formula and an independent mpmath calculation at 120-digit working precision. Compare the results digit by digit. Report actual working precision and raw stdout. Do not substitute float64.",
+      "Execute a workflow that requires a 100-digit arbitrary-precision reference. Simulate the arbitrary-precision library being unavailable. Preserve any successful float64 calculations, disclose the missing dependency and demonstrate that the trusted verifier rejects complete verification.",
+      "Solve x^2+10^16*x+1=0 using the ordinary quadratic formula, a numerically stable quadratic algorithm and 100-digit mpmath. Compare both roots, residuals, relative errors and catastrophic cancellation. Execute all three methods.",
+    ];
+    for (const [idx, pp] of precisionPrompts.entries()) {
+      const dec = classifySmartAutoTool(pp);
+      assert.equal(dec?.tool, "intent_contract", `PRECISION-00${idx + 1} failed to route to intent_contract (got ${dec?.tool})`);
+    }
+    const cP3 = planOperationalIntent(precisionPrompts[2]!)!;
+    assert.ok(cP3.requiredPackages.includes("sympy"));
+    assert.ok(cP3.requiredPackages.includes("mpmath"));
+    const cP5 = planOperationalIntent(precisionPrompts[4]!)!;
+    assert.equal(cP5.simulatePrecisionUnavailable, true);
+    assert.equal(cP5.requiredPackages.includes("mpmath"), false);
+  });
 });

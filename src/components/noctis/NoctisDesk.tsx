@@ -4434,7 +4434,7 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
             {activeResponseTab === "full"
               ? /\bVerification State:\*?\*?\s*`?(?:FAILED|UNVERIFIED|EXECUTION_FAILED|EXECUTION_NOT_AVAILABLE|SIMULATION_NOT_EXECUTED|REQUIRED_TOOL_NOT_EXECUTED|CODE_GENERATED_NOT_EXECUTED|EXAMPLE_OUTPUT_ONLY)`?/i.test(lesson)
                 ? "Unverified / execution withheld"
-                : /\bVerification State:\*?\*?\s*`?(?:PARTIAL_VERIFICATION|STATISTICAL_EVIDENCE_MISSING|MANDATORY_DELIVERABLE_MISSING|SAMPLE_COUNT_MISMATCH|RANDOM_SEED_MISMATCH|EXECUTION_EVIDENCE_MISSING|EXECUTION_CONTRACT_VIOLATION)`?/i.test(lesson)
+                : /\bVerification State:\*?\*?\s*`?(?:PARTIAL_VERIFICATION|STATISTICAL_EVIDENCE_MISSING|MANDATORY_DELIVERABLE_MISSING|SAMPLE_COUNT_MISMATCH|RANDOM_SEED_MISMATCH|EXECUTION_EVIDENCE_MISSING|EXECUTION_CONTRACT_VIOLATION|LOWER_PRECISION_FALLBACK|PRECISION_REQUIREMENT_NOT_MET|REQUIRED_DEPENDENCY_MISSING)`?/i.test(lesson)
                   ? "Partial verification — inspect contract gate"
                   : /\bVerification State:\*?\*?\s*`?INDEPENDENTLY_CHECKED_FALLBACK`?/i.test(lesson)
                     ? "Independently checked fallback output"

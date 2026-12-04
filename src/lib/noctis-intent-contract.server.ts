@@ -51,7 +51,13 @@ export type ContractVerificationState =
   | "EXECUTION_FAILED"
   | "EXECUTION_NOT_AVAILABLE"
   | "CODE_GENERATED_NOT_EXECUTED"
-  | "EXAMPLE_OUTPUT_ONLY";
+  | "EXAMPLE_OUTPUT_ONLY"
+  | "PRECISION_REQUIREMENT_SATISFIED"
+  | "PRECISION_REQUIREMENT_NOT_MET"
+  | "LOWER_PRECISION_FALLBACK"
+  | "REQUIRED_DEPENDENCY_MISSING"
+  | "REFERENCE_PRECISION_UNVERIFIED"
+  | "NUMERICAL_SATURATION_DETECTED";
 
 export interface DeliverableContractItem {
   id: string;
@@ -61,13 +67,31 @@ export interface DeliverableContractItem {
   evidence?: string;
 }
 
+export type MethodExecutionClass =
+  | "DETERMINISTIC_ADAPTIVE"
+  | "DETERMINISTIC_FIXED_GRID"
+  | "SEEDED_STOCHASTIC"
+  | "DETERMINISTIC_ALGEBRAIC"
+  | "CONTROLLED_FAILURE";
+
 export interface MethodExecutionContract {
   id: string;
   label: string;
+  executionClass: MethodExecutionClass;
   verifyPattern: string;
   deliberateFailureExpected?: boolean;
   status: "PENDING" | "PASS" | "FAIL" | "EXPECTED_FAILURE_CAPTURED";
   evidence?: string;
+}
+
+export interface AttemptHistoryEntry {
+  attempt: number;
+  exitCode: number;
+  runtimeTier: string;
+  verificationState: ContractVerificationState;
+  missingDeliverables: string[];
+  durationMs: number;
+  stderrExcerpt?: string;
 }
 
 export interface ExecutionContract {
@@ -75,19 +99,24 @@ export interface ExecutionContract {
   createdAt: string;
   domain: OperationalDomain;
   primaryOperation: PrimaryOperationType;
-  requiredRuntime: "PYTHON_NUMPY" | "PYTHON_SCIPY" | "PYTHON_STATSMODELS" | "PYTHON_STANDARD";
+  requiredRuntime: "PYTHON_NUMPY" | "PYTHON_SCIPY" | "PYTHON_STATSMODELS" | "PYTHON_MPMATH" | "PYTHON_STANDARD";
   requiredPackages: string[];
   requiredSeeds: number[];
   requiredSampleCount: number | null;
   requiredSampleLadder?: number[];
   requiredSampleCountsAll?: number[];
   simulationCount: number;
+  stochasticMethodCount?: number;
+  deterministicMethodCount?: number;
   preserveUnfavorableResults: boolean;
   forbidClosedFormSubstitution: boolean;
   requiresCanonicalSerialization?: boolean;
   requiresSampleStdDdof1?: boolean;
   expectedDigestCount?: number;
   hasDeliberateMethodFailure?: boolean;
+  hasDivergentIntegralCheck?: boolean;
+  requestedPrecisionDigits?: number;
+  simulatePrecisionUnavailable?: boolean;
   methodContracts?: MethodExecutionContract[];
   deliverables: DeliverableContractItem[];
 }
@@ -101,6 +130,7 @@ export interface IntentContractExecutionResult {
   executedCode: string;
   execution: MicroVmExecutionResult;
   attempts: number;
+  attemptHistory?: AttemptHistoryEntry[];
   deliverables: DeliverableContractItem[];
   methodContracts?: MethodExecutionContract[];
   verificationState: ContractVerificationState;
@@ -192,9 +222,15 @@ export function extractMethodContracts(q: string): MethodExecutionContract[] {
       const desc = m[2]!.trim();
       const deliberateFail = /\b(?:deliberately\s+raises?|intentionally\s+raises?|raises?\s+\w*Error)\b/i.test(desc);
       const errTokenM = desc.match(/['"]([A-Z0-9_]{4,40})['"]/);
+      const isStochastic = /\b(?:random|uniform|normal|monte\s+carlo|seed|default_rng|sobol|bootstrap)\b/i.test(desc);
       pushUnique({
         id: `METHOD-${letter}`,
         label: `Method ${letter}: ${desc.slice(0, 90)}`,
+        executionClass: deliberateFail
+          ? "CONTROLLED_FAILURE"
+          : isStochastic
+            ? "SEEDED_STOCHASTIC"
+            : "DETERMINISTIC_ALGEBRAIC",
         verifyPattern: deliberateFail
           ? errTokenM?.[1]
             ? `(?:${errTokenM[1]}|RuntimeError|FAILED)`
@@ -214,12 +250,14 @@ export function extractMethodContracts(q: string): MethodExecutionContract[] {
     pushUnique({
       id: "METHOD-SEPARATE-ARRAYS",
       label: "Method A: Separate x and y coordinate arrays",
+      executionClass: "SEEDED_STOCHASTIC",
       verifyPattern: "(?:method\\s*a|separate\\s+(?:coordinate\\s+)?arrays?|separate\\s+x)",
       status: "PENDING",
     });
     pushUnique({
       id: "METHOD-COMBINED-MATRIX",
       label: "Method B: Combined (N, 2) coordinate matrix",
+      executionClass: "SEEDED_STOCHASTIC",
       verifyPattern: "(?:method\\s*b|combined\\s+(?:coordinate\\s+)?matrix|\\(\\s*\\d+\\s*,\\s*2\\s*\\))",
       status: "PENDING",
     });
@@ -235,6 +273,7 @@ export function extractMethodContracts(q: string): MethodExecutionContract[] {
       pushUnique({
         id: `RNG-${rngName.toUpperCase()}`,
         label: `BitGenerator ${rngName}`,
+        executionClass: "SEEDED_STOCHASTIC",
         verifyPattern: `\\b${rngName}\\b`,
         status: "PENDING",
       });
@@ -242,18 +281,103 @@ export function extractMethodContracts(q: string): MethodExecutionContract[] {
     return methods;
   }
 
-  // 4. Multi-method numerical integration (e.g., COMP-001: SciPy quad + Simpson + Monte Carlo)
-  const integMethods: Array<{ id: string; label: string; re: RegExp; verifyPattern: string }> = [
-    { id: "METHOD-QUAD", label: "SciPy integrate.quad", re: /\b(?:scipy\.integrate\.quad|scipy\s+quad|integrate\.quad)\b/i, verifyPattern: "\\bquad\\b" },
-    { id: "METHOD-SIMPSON", label: "Composite Simpson's rule", re: /\bsimpson(?:'?s)?\b/i, verifyPattern: "\\bsimpson\\b" },
-    { id: "METHOD-MONTE-CARLO", label: "Monte Carlo numerical integration", re: /\bmonte\s+carlo\b/i, verifyPattern: "monte\\s+carlo" },
+  // 4. Multi-method numerical integration (quad, weighted oscillatory quad, Simpson, trapezoidal, MC, importance-sampling MC, Sobol QMC)
+  const integMethods: Array<{
+    id: string;
+    label: string;
+    executionClass: MethodExecutionClass;
+    re: RegExp;
+    verifyPattern: string;
+  }> = [
+    {
+      id: "METHOD-QUAD",
+      label: "SciPy adaptive quadrature (quad)",
+      executionClass: "DETERMINISTIC_ADAPTIVE",
+      re: /\b(?:scipy\.integrate\.quad|scipy\s+quad|integrate\.quad|ordinary\s+adaptive\s+quadrature|adaptive\s+quadrature)\b/i,
+      verifyPattern: "(?:\\bquad\\b|adaptive\\s+quadrature)",
+    },
+    {
+      id: "METHOD-WEIGHTED-QUAD",
+      label: "SciPy weighted oscillatory quadrature (weight='cos'/'sin')",
+      executionClass: "DETERMINISTIC_ADAPTIVE",
+      re: /\bweighted\s+oscillatory\s+quadrature\b/i,
+      verifyPattern: "(?:weighted|oscillatory|wvar)",
+    },
+    {
+      id: "METHOD-TRAPEZOIDAL",
+      label: "Composite trapezoidal rule",
+      executionClass: "DETERMINISTIC_FIXED_GRID",
+      re: /\b(?:composite\s+)?trapezoid(?:al)?\b/i,
+      verifyPattern: "trapezoid",
+    },
+    {
+      id: "METHOD-SIMPSON",
+      label: "Composite Simpson's rule",
+      executionClass: "DETERMINISTIC_FIXED_GRID",
+      re: /\bsimpson(?:'?s)?\b/i,
+      verifyPattern: "\\bsimpson\\b",
+    },
+    {
+      id: "METHOD-SOBOL-QMC",
+      label: "Randomized scrambled Sobol quasi-Monte Carlo",
+      executionClass: "SEEDED_STOCHASTIC",
+      re: /\bsobol\b/i,
+      verifyPattern: "\\bsobol\\b",
+    },
+    {
+      id: "METHOD-MONTE-CARLO",
+      label: "Monte Carlo / Importance-Sampling numerical integration",
+      executionClass: "SEEDED_STOCHASTIC",
+      re: /\b(?:ordinary\s+monte\s+carlo|importance[- ]sampling\s+monte\s+carlo|monte\s+carlo)\b/i,
+      verifyPattern: "(?:monte\\s+carlo|importance|\\bmc\\b)",
+    },
   ];
   const matchedInteg = integMethods.filter((im) => im.re.test(q));
   if (matchedInteg.length >= 2) {
     for (const im of matchedInteg) {
-      pushUnique({ id: im.id, label: im.label, verifyPattern: im.verifyPattern, status: "PENDING" });
+      pushUnique({
+        id: im.id,
+        label: im.label,
+        executionClass: im.executionClass,
+        verifyPattern: im.verifyPattern,
+        status: "PENDING",
+      });
     }
     return methods;
+  }
+
+  // 4B. Multi-integral numerical failure / divergence detection (e.g., NUM-ADV-005: 1/x on [0,1], sin(x)/x on [0,100], exp(-x^2) on [-2,3])
+  if (
+    /\b(?:detect\s+the\s+divergent|divergent\s+first\s+integral|1\/x\s+from\s+0\s+to\s+1)\b/i.test(q) &&
+    /\bintegrat/i.test(q)
+  ) {
+    pushUnique({
+      id: "INTEGRAL-DIVERGENT",
+      label: "Integral 1: 1/x on [0, 1] (Divergence Detection)",
+      executionClass: "CONTROLLED_FAILURE",
+      verifyPattern: "(?:divergent|diverges|non[- ]?convergent|infinity|inf\\b|logarithmic\\s+divergence)",
+      deliberateFailureExpected: true,
+      status: "PENDING",
+    });
+    if (/sin\(x\)\/x/i.test(q)) {
+      pushUnique({
+        id: "INTEGRAL-SINC",
+        label: "Integral 2: sin(x)/x on [0, 100]",
+        executionClass: "DETERMINISTIC_ADAPTIVE",
+        verifyPattern: "(?:sin\\(x\\)\\/x|sinc|1\\.5622)",
+        status: "PENDING",
+      });
+    }
+    if (/exp\(-x\*?x\)|exp\(-x\^2\)/i.test(q)) {
+      pushUnique({
+        id: "INTEGRAL-GAUSSIAN",
+        label: "Integral 3: exp(-x*x) on [-2, 3]",
+        executionClass: "DETERMINISTIC_ADAPTIVE",
+        verifyPattern: "(?:exp\\(-x|gaussian|1\\.7682)",
+        status: "PENDING",
+      });
+    }
+    if (methods.length >= 2) return methods;
   }
 
   // 5. Multi-implementation OLS regression comparison (e.g., COMP-003: NumPy lstsq + SciPy linregress + statsmodels OLS)
@@ -265,7 +389,65 @@ export function extractMethodContracts(q: string): MethodExecutionContract[] {
   const matchedReg = regMethods.filter((rm) => rm.re.test(q));
   if (matchedReg.length >= 2) {
     for (const rm of matchedReg) {
-      pushUnique({ id: rm.id, label: rm.label, verifyPattern: rm.verifyPattern, status: "PENDING" });
+      pushUnique({
+        id: rm.id,
+        label: rm.label,
+        executionClass: "DETERMINISTIC_ALGEBRAIC",
+        verifyPattern: rm.verifyPattern,
+        status: "PENDING",
+      });
+    }
+    return methods;
+  }
+
+  // 5B. Multi-precision / exact-vs-approximate arithmetic comparisons (PRECISION-001..006)
+  const precMethods: Array<{ id: string; label: string; executionClass: MethodExecutionClass; re: RegExp; verifyPattern: string }> = [
+    {
+      id: "METHOD-EXACT-SYMPY",
+      label: "Exact SymPy rational arithmetic",
+      executionClass: "DETERMINISTIC_ALGEBRAIC",
+      re: /\b(?:exact\s+sympy|sympy\s+rational)\b/i,
+      verifyPattern: "sympy",
+    },
+    {
+      id: "METHOD-FLOAT64",
+      label: "IEEE-754 float64 / ordinary quadratic arithmetic",
+      executionClass: "DETERMINISTIC_ALGEBRAIC",
+      re: /\b(?:float64|ordinary\s+quadratic\s+formula)\b/i,
+      verifyPattern: "(?:float64|ordinary|direct)",
+    },
+    {
+      id: "METHOD-STABLE-ALG",
+      label: "Numerically stable / rationalized algorithm",
+      executionClass: "DETERMINISTIC_ALGEBRAIC",
+      re: /\b(?:numerically\s+stable\s+quadratic|rationalized\s+expression)\b/i,
+      verifyPattern: "(?:stable|rationalized|citardauq)",
+    },
+    {
+      id: "METHOD-MACHIN-FORMULA",
+      label: "Machin formula high-precision π calculation",
+      executionClass: "DETERMINISTIC_ALGEBRAIC",
+      re: /\bmachin\s+formula\b/i,
+      verifyPattern: "machin",
+    },
+    {
+      id: "METHOD-ARBITRARY-PRECISION",
+      label: "Arbitrary-precision mpmath calculation",
+      executionClass: "DETERMINISTIC_ALGEBRAIC",
+      re: /\b(?:mpmath|\d{2,4}[-\s]*digit\s+(?:mpmath|arbitrary[- ]precision|working\s+precision)|arbitrary[- ]precision)\b/i,
+      verifyPattern: "(?:mpmath|arbitrary[- ]precision|dps|high[- ]precision)",
+    },
+  ];
+  const matchedPrec = precMethods.filter((pm) => pm.re.test(q));
+  if (matchedPrec.length >= 2) {
+    for (const pm of matchedPrec) {
+      pushUnique({
+        id: pm.id,
+        label: pm.label,
+        executionClass: pm.executionClass,
+        verifyPattern: pm.verifyPattern,
+        status: "PENDING",
+      });
     }
     return methods;
   }
@@ -281,6 +463,8 @@ export function extractMethodContracts(q: string): MethodExecutionContract[] {
       .filter((s) => s.length >= 8);
     if (parts.length >= 2) {
       parts.forEach((part, idx) => {
+        const isStoch = /\b(?:uniform|normal|random|seed|monte\s+carlo)\b/i.test(part);
+        const isAdaptive = /\bintegrat|quad\b/i.test(part);
         const keyToken =
           /\bsha-?256\b/i.test(part)
             ? "[a-f0-9]{64}"
@@ -294,6 +478,11 @@ export function extractMethodContracts(q: string): MethodExecutionContract[] {
         pushUnique({
           id: `TASK-${idx + 1}`,
           label: `Task ${idx + 1}: ${part.slice(0, 85)}`,
+          executionClass: isStoch
+            ? "SEEDED_STOCHASTIC"
+            : isAdaptive
+              ? "DETERMINISTIC_ADAPTIVE"
+              : "DETERMINISTIC_ALGEBRAIC",
           verifyPattern: keyToken,
           status: "PENDING",
         });
@@ -536,7 +725,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   const hasExplicitExecVerb =
     /\b(?:execute|run|generate|compute|calculate|fit|sort|benchmark|verify|perform|evaluate|simulate|compare)\b/i.test(q);
   const hasArbitraryPythonComputeTarget =
-    /\b(?:numpy|default_rng|pcg64(?:dxsm)?|philox|mt19937|sfc64|scipy|statsmodels|float64|int64|little[- ]endian|c[- ]order|singular\s+value\s+decomposition|\bsvd\b|frobenius\s+norm|condition\s+number|fast\s+fourier|\bfft\b|lorenz\s+system|dop853|linregress|least\s+squares|actual\s+(?:python\s+)?stdout|actual\s+runtime\s+outputs?|raw\s+stdout|independent\s+python\s+(?:tasks?|methods?)|do\s+not\s+substitute\s+illustrative|sorting\s+invariants?)\b/i.test(
+    /\b(?:numpy|default_rng|pcg64(?:dxsm)?|philox|mt19937|sfc64|scipy|statsmodels|mpmath|sympy|arbitrary[- ]precision|float64|int64|little[- ]endian|c[- ]order|singular\s+value\s+decomposition|\bsvd\b|frobenius\s+norm|condition\s+number|hilbert\s+matri(?:x|ces)|machin\s+formula|catastrophic\s+cancellation|fast\s+fourier|\bfft\b|lorenz\s+system|dop853|linregress|least\s+squares|actual\s+(?:python\s+)?stdout|actual\s+runtime\s+outputs?|raw\s+stdout|independent\s+python\s+(?:tasks?|methods?)|do\s+not\s+substitute\s+(?:illustrative|float64)|sorting\s+invariants?)\b/i.test(
       q,
     ) ||
     (/\b(?:random\s+(?:samples?|integers?|numbers?|floats?|arrays?|matrix|matrices)|uniform\s+(?:float64\s+)?samples?|standard\s+normal\s+(?:float64\s+)?(?:matrix|array|samples?))\b/i.test(
@@ -619,32 +808,51 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
         ? allSampleCounts[0]!
         : null;
 
+  // Extract requested arbitrary precision digit count (e.g., 60-digit, 100-digit, 100 decimal places, 120-digit)
+  const precDigitsMatches = Array.from(
+    q.matchAll(/\b(\d{2,4})[-\s]*(?:digit|digits|decimal\s+places?)\b/gi),
+  )
+    .map((m) => parseInt(m[1]!, 10))
+    .filter((n) => Number.isFinite(n) && n >= 20 && n <= 2000);
+  const requestedPrecisionDigits =
+    precDigitsMatches.length > 0 ? Math.min(...precDigitsMatches) : undefined;
+  const simulatePrecisionUnavailable =
+    /\bsimulate\s+(?:the\s+)?(?:arbitrary[- ]precision|mpmath)\s+library\s+being\s+unavailable\b/i.test(q);
+
   const needsStatsmodels = /\bstatsmodels\b/i.test(q);
+  const needsSympy = /\b(?:sympy|exact\s+rational\s+arithmetic)\b/i.test(q);
+  const needsMpmath =
+    !simulatePrecisionUnavailable &&
+    (Boolean(requestedPrecisionDigits && requestedPrecisionDigits >= 20) ||
+      /\b(?:mpmath|arbitrary[- ]precision)\b/i.test(q));
   const needsScipy =
     needsStatsmodels ||
-    /\b(?:scipy|solve_ivp|dop853|integrate\.quad|simpson|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate)\b/i.test(q);
+    /\b(?:scipy|solve_ivp|dop853|integrate\.quad|quadrature|simpson|trapezoid|sobol|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate|divergent\s+first\s+integral|execute\s+integration)\b/i.test(q);
   const needsNumpy =
     needsScipy ||
+    needsMpmath ||
+    needsSympy ||
     isDatasetAnalysis ||
     isMonteCarlo ||
     isBootstrap ||
-    /\b(?:numpy|default_rng|seedsequence|pcg64|philox|mt19937|float64|int64|matrix|svd|eigenvalue|determinant|fft|fourier|random|uniform|normal|median|sort|sha-?256|least\s+squares)\b/i.test(
+    /\b(?:numpy|default_rng|seedsequence|pcg64|philox|mt19937|float64|int64|matrix|matrices|hilbert|svd|eigenvalue|determinant|fft|fourier|random|uniform|normal|median|sort|sha-?256|least\s+squares|quadratic)\b/i.test(
       q,
     );
-  const requiredPackages = needsStatsmodels
-    ? ["numpy", "scipy", "statsmodels"]
-    : needsScipy
-      ? ["numpy", "scipy"]
-      : needsNumpy
-        ? ["numpy"]
-        : [];
+  const requiredPackages: string[] = [];
+  if (needsNumpy) requiredPackages.push("numpy");
+  if (needsScipy) requiredPackages.push("scipy");
+  if (needsStatsmodels) requiredPackages.push("statsmodels");
+  if (needsMpmath) requiredPackages.push("mpmath");
+  if (needsSympy) requiredPackages.push("sympy");
   const requiredRuntime: ExecutionContract["requiredRuntime"] = needsStatsmodels
     ? "PYTHON_STATSMODELS"
-    : needsScipy
-      ? "PYTHON_SCIPY"
-      : needsNumpy
-        ? "PYTHON_NUMPY"
-        : "PYTHON_STANDARD";
+    : needsMpmath
+      ? "PYTHON_MPMATH"
+      : needsScipy
+        ? "PYTHON_SCIPY"
+        : needsNumpy
+          ? "PYTHON_NUMPY"
+          : "PYTHON_STANDARD";
 
   const preserveUnfavorableResults = /\b(?:do\s+not\s+rerun|discard\s+unfavorable|preserve\s+(?:all|every)|independent)\b/i.test(q);
   const forbidClosedFormSubstitution = /\b(?:do\s+not\s+substitute|do\s+not\s+return\s+(?:only|theoretical)|actual\s+execution|actual\s+estimate|actual\s+simulation|raw\s+stdout|actual\s+(?:python\s+)?stdout|actual\s+runtime)\b/i.test(q);
@@ -654,6 +862,22 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     (/\bsha-?256\b/i.test(q) && /\b(?:array|matrix|samples?|coordinates?|solution|signal|integers?|float64|int64)\b/i.test(q));
   const requiresSampleStdDdof1 = /\b(?:sample\s+standard\s+deviation|sample\s+std|sample\s+sd|ddof\s*=\s*1)\b/i.test(q);
   const hasDeliberateMethodFailure = methodContracts.some((m) => m.deliberateFailureExpected);
+  const hasDivergentIntegralCheck = methodContracts.some((m) => m.id === "INTEGRAL-DIVERGENT");
+  const stochasticMethodCount =
+    methodContracts.length >= 2
+      ? methodContracts.filter((m) => m.executionClass === "SEEDED_STOCHASTIC").length
+      : requiredSeeds.length > 0
+        ? Math.max(1, requiredSeeds.length)
+        : 0;
+  const deterministicMethodCount =
+    methodContracts.length >= 2
+      ? methodContracts.filter(
+          (m) =>
+            m.executionClass === "DETERMINISTIC_ADAPTIVE" ||
+            m.executionClass === "DETERMINISTIC_FIXED_GRID" ||
+            m.executionClass === "DETERMINISTIC_ALGEBRAIC",
+        ).length
+      : 0;
 
   // Estimate minimum distinct 64-hex SHA-256 digests expected in stdout
   let expectedDigestCount = 0;
@@ -828,13 +1052,108 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
       satisfied: false,
     });
   }
+  // Method-specific numerical integration workload & error-estimation gates (NOCTIS-COMPLETENESS-001)
+  const hasQuadMethod = methodContracts.some((m) => m.id === "METHOD-QUAD" || m.id === "METHOD-WEIGHTED-QUAD");
+  const hasSimpsonMethod = methodContracts.some((m) => m.id === "METHOD-SIMPSON");
+  const asksWorkload = /\b(?:workload|function\s+evaluation|evaluations?|neval)\b/i.test(q);
+  const asksErrorEstimates = /\b(?:error\s+estimates?|numerical\s+errors?|absolute\s+errors?|uncertainty|residuals?|convergence)\b/i.test(q);
+
+  if (hasQuadMethod && (asksWorkload || asksErrorEstimates)) {
+    deliverables.push({
+      id: "DELIV-QUAD-NEVAL",
+      label: "SciPy quad Actual Function Evaluations (full_output=1, info['neval'])",
+      required: true,
+      satisfied: false,
+    });
+    deliverables.push({
+      id: "DELIV-QUAD-CONVERGENCE",
+      label: "SciPy quad Subintervals / Error Estimate / Convergence Status",
+      required: true,
+      satisfied: false,
+    });
+  }
+  if (hasSimpsonMethod && (asksErrorEstimates || asksWorkload)) {
+    deliverables.push({
+      id: "DELIV-SIMPSON-ERROR",
+      label: "Composite Simpson Error Estimate (Richardson Extrapolation or Reference Error)",
+      required: true,
+      satisfied: false,
+    });
+    if (asksWorkload) {
+      deliverables.push({
+        id: "DELIV-SIMPSON-EVALUATIONS",
+        label: "Composite Simpson Actual Point Evaluation Count",
+        required: true,
+        satisfied: false,
+      });
+    }
+  }
+  if (methodContracts.length >= 2 && (asksWorkload || /\b(?:pairwise|total\s+.*evaluations?)\b/i.test(q))) {
+    if (asksWorkload) {
+      deliverables.push({
+        id: "DELIV-TOTAL-WORKLOAD",
+        label: "Total Observed Integrand Evaluations Across All Executed Methods",
+        required: true,
+        satisfied: false,
+      });
+    }
+    if (/\bpairwise\b/i.test(q)) {
+      deliverables.push({
+        id: "DELIV-PAIRWISE-DIFFERENCES",
+        label: "Pairwise Method Differences Computed From Structured Records",
+        required: true,
+        satisfied: false,
+      });
+    }
+  }
+  if (hasDivergentIntegralCheck) {
+    deliverables.push({
+      id: "DELIV-DIVERGENCE-DETECTION",
+      label: "Divergent Integral Detected & Warnings Preserved (No Blind Finite Acceptance)",
+      required: true,
+      satisfied: false,
+    });
+  }
+
+  // Precision-Aware Verification Deliverables (NOCTIS-PRECISION-001)
+  if (requestedPrecisionDigits && requestedPrecisionDigits >= 20) {
+    deliverables.push(
+      {
+        id: "DELIV-REQUESTED-PRECISION",
+        label: `Arbitrary Working Precision Configured (>= ${requestedPrecisionDigits} decimal digits via mpmath)`,
+        required: true,
+        satisfied: false,
+      },
+      {
+        id: "DELIV-HIGH-PRECISION-REFERENCE",
+        label: `High-Precision Reference / Output Printed to >= ${requestedPrecisionDigits} Decimal Digits`,
+        required: true,
+        satisfied: false,
+      },
+      {
+        id: "DELIV-PRECISION-PRESERVATION",
+        label: "Precision Preserved End-to-End (No Lower-Precision Float64 Fallback or Early Float Cast)",
+        required: true,
+        satisfied: false,
+      },
+    );
+    if (/(?:-?\d+\.\d+)/.test(q)) {
+      deliverables.push({
+        id: "DELIV-EXACT-INPUT-CONSTRUCTION",
+        label: "Exact Decimal String Construction (mp.mpf('...') — No Binary Float Endpoint Leakage)",
+        required: true,
+        satisfied: false,
+      });
+    }
+  }
+
   // Per-method deliverables for multi-method / comparative contracts (NOCTIS-MULTI-EXEC-001)
   for (const mc of methodContracts) {
     deliverables.push({
       id: `DELIV-${mc.id}`,
       label: mc.deliberateFailureExpected
-        ? `${mc.label} (Deliberate Failure Captured & Isolated)`
-        : `${mc.label} (Executed & Reported)`,
+        ? `${mc.label} (Failure/Divergence Captured & Isolated)`
+        : `${mc.label} [${mc.executionClass}]`,
       required: true,
       satisfied: false,
     });
@@ -861,13 +1180,18 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     requiredSampleCount,
     ...(sampleLadder.length >= 2 ? { requiredSampleLadder: sampleLadder } : {}),
     ...(allSampleCounts.length > 0 ? { requiredSampleCountsAll: allSampleCounts } : {}),
-    simulationCount: Math.max(1, requiredSeeds.length, methodContracts.length),
+    simulationCount: stochasticMethodCount > 0 ? stochasticMethodCount : Math.max(1, requiredSeeds.length),
+    stochasticMethodCount,
+    deterministicMethodCount,
     preserveUnfavorableResults,
     forbidClosedFormSubstitution,
     requiresCanonicalSerialization,
     requiresSampleStdDdof1,
     expectedDigestCount,
     hasDeliberateMethodFailure,
+    hasDivergentIntegralCheck,
+    ...(requestedPrecisionDigits ? { requestedPrecisionDigits } : {}),
+    ...(simulatePrecisionUnavailable ? { simulatePrecisionUnavailable } : {}),
     ...(methodContracts.length >= 2 ? { methodContracts } : {}),
     deliverables,
   };
@@ -1108,6 +1432,157 @@ export function verifyExecutionContractCompleteness(
       return { ...d, satisfied: ok, evidence: ok ? "Test pass/fail counts verified in stdout" : "Missing test counts" };
     }
 
+    if (d.id === "DELIV-QUAD-NEVAL") {
+      const usesFullOutput = /full_output\s*=\s*(?:1|True)\b/.test(executedCode);
+      const hasNevalInCode = /neval/.test(executedCode);
+      const hasNevalInOut = /(?:neval|function\s+evaluations?|quad[\s\S]{0,120}evaluations?)\s*[:=]\s*\d+/i.test(stdout);
+      const claimsUnavailable = /not\s+(?:directly\s+)?available/i.test(stdout);
+      const ok = execPassed && usesFullOutput && hasNevalInCode && hasNevalInOut && !claimsUnavailable;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? "SciPy quad full_output=1 actual neval verified in code & stdout"
+          : !usesFullOutput
+            ? "Missing full_output=1 in scipy.integrate.quad()"
+            : claimsUnavailable
+              ? "Stdout claimed quad evaluations unavailable instead of reading info['neval']"
+              : "Actual quad function evaluation count missing in stdout",
+      };
+    }
+
+    if (d.id === "DELIV-QUAD-CONVERGENCE") {
+      const ok =
+        execPassed &&
+        /(?:subintervals?|info\[["']last["']\]|converg|abserr|error\s+estimate)/i.test(codeAndOut) &&
+        /(?:error|abserr|subinterval|converg|status)/i.test(stdout);
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok ? "SciPy quad error estimate & subintervals/convergence verified" : "Missing quad error/convergence info",
+      };
+    }
+
+    if (d.id === "DELIV-SIMPSON-ERROR") {
+      const hasRichardsonOrRefErr =
+        (/(?:\[::2\]|richardson|\/\s*15(?:\.0)?)/i.test(executedCode) &&
+          /(?:richardson|coarse|error)/i.test(stdout)) ||
+        /(?:simpson[\s\S]{0,180}(?:abs(?:olute)?\s+error|residual|richardson|error\s+estimate))/i.test(stdout);
+      const ok = execPassed && hasRichardsonOrRefErr;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? "Composite Simpson error estimate (Richardson / reference error) verified"
+          : "Missing Simpson error estimate (compute Richardson |I_N - I_{N/2}| / 15 reusing y[::2])",
+      };
+    }
+
+    if (d.id === "DELIV-SIMPSON-EVALUATIONS") {
+      const ok = execPassed && /(?:simpson[\s\S]{0,160}(?:evaluations?|points?|len\())/i.test(codeAndOut);
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok ? "Composite Simpson actual point evaluation count verified" : "Missing Simpson evaluation count",
+      };
+    }
+
+    if (d.id === "DELIV-TOTAL-WORKLOAD") {
+      const ok = execPassed && /(?:total\s+(?:actual\s+)?(?:integrand\s+)?evaluations?|total\s+workload)\s*[:=]\s*[\d,]+/i.test(stdout);
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok ? "Total observed integrand evaluation workload printed in stdout" : "Missing total actual evaluation count in stdout",
+      };
+    }
+
+    if (d.id === "DELIV-PAIRWISE-DIFFERENCES") {
+      const ok = execPassed && /(?:pairwise|difference|quad\s*-\s*simpson|quad\s*-\s*mc|\|.*-.*\|)/i.test(stdout);
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok ? "Pairwise method differences verified in stdout" : "Missing pairwise method differences",
+      };
+    }
+
+    if (d.id === "DELIV-DIVERGENCE-DETECTION") {
+      const ok =
+        execPassed &&
+        /(?:divergent|diverges|non[- ]?convergent|logarithmic\s+divergence)/i.test(stdout) &&
+        /(?:warning|integrationwarning|partial|status)/i.test(stdout);
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? "Divergent integral detected with warnings & sibling results preserved"
+          : "Missing explicit divergence detection or warning preservation in stdout",
+      };
+    }
+
+    if (d.id === "DELIV-REQUESTED-PRECISION") {
+      const reqDig = contract.requestedPrecisionDigits || 60;
+      const hasMpmathDps = /\bmp\.dps\s*=|\bworkdps\s*\(/.test(executedCode);
+      const fallbackMentioned =
+        /(?:mpmath\s+not\s+available|arbitrary[- ]precision\s+library\s+(?:is\s+)?unavailable|not\s+\d+\s+digits|LOWER_PRECISION_FALLBACK|No\s+module\s+named\s+['"]mpmath['"])/i.test(
+          stdout,
+        );
+      const ok = execPassed && hasMpmathDps && !fallbackMentioned;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? `mpmath working precision configured for >= ${reqDig} digits`
+          : fallbackMentioned
+            ? `Lower-precision fallback detected in stdout — cannot satisfy ${reqDig}-digit requirement`
+            : `Missing mpmath.mp.dps / workdps configuration for >= ${reqDig} digits`,
+      };
+    }
+
+    if (d.id === "DELIV-HIGH-PRECISION-REFERENCE") {
+      const reqDig = contract.requestedPrecisionDigits || 60;
+      const minFracDigits = Math.max(20, reqDig - 2);
+      const longDecimalRe = new RegExp(`\\d+\\.\\d{${minFracDigits},}`);
+      const hasHighPrecNum = longDecimalRe.test(stdout);
+      const ok = execPassed && hasHighPrecNum;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? `High-precision value with >= ${minFracDigits} fractional digits verified in stdout`
+          : `No number with >= ${minFracDigits} decimal digits found in stdout (float64 cannot satisfy ${reqDig}-digit requirement)`,
+      };
+    }
+
+    if (d.id === "DELIV-EXACT-INPUT-CONSTRUCTION") {
+      const usesStringMpf = /\bmpf\s*\(\s*["']-?\d+(?:\.\d+)?["']\s*\)/.test(executedCode);
+      const ok = execPassed && usesStringMpf;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? "Exact decimal string construction mp.mpf('...') verified in code"
+          : "Missing exact string input construction mp.mpf('...') — binary float endpoints leak rounding error",
+      };
+    }
+
+    if (d.id === "DELIV-PRECISION-PRESERVATION") {
+      const fallbackMentioned =
+        /(?:mpmath\s+not\s+available|arbitrary[- ]precision\s+library\s+(?:is\s+)?unavailable|not\s+\d+\s+digits|LOWER_PRECISION_FALLBACK|falling\s+back\s+to\s+(?:scipy|float64))/i.test(
+          stdout,
+        );
+      const earlyFloatCast = /\bref(?:erence)?(?:_val)?\s*=\s*float\s*\(\s*ref/i.test(executedCode);
+      const ok = execPassed && !fallbackMentioned && !earlyFloatCast;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? "Arbitrary precision preserved without float64 downgrade or early float() cast"
+          : fallbackMentioned
+            ? "Lower-precision fallback occurred — mandatory high-precision requirement NOT met"
+            : "Code cast arbitrary-precision reference to binary float() before error analysis",
+      };
+    }
+
     if (d.id === "DELIV-RAW-STDOUT") {
       const ok = execPassed && stdout.trim().length > 20;
       return { ...d, satisfied: ok, evidence: ok ? `Raw stdout captured (${stdout.length} chars)` : "Raw stdout missing" };
@@ -1127,6 +1602,20 @@ export function verifyExecutionContractCompleteness(
 
   const missingDeliverables = deliverables.filter((d) => d.required && !d.satisfied).map((d) => d.id);
 
+  const precisionFallbackDetected =
+    Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20) &&
+    /(?:mpmath\s+not\s+available|arbitrary[- ]precision\s+library\s+(?:is\s+)?unavailable|not\s+\d+\s+digits|LOWER_PRECISION_FALLBACK|falling\s+back\s+to\s+(?:scipy|float64)|No\s+module\s+named\s+['"]mpmath['"])/i.test(
+      stdout,
+    );
+  const precisionDeliverableFailed = missingDeliverables.some((id) =>
+    [
+      "DELIV-REQUESTED-PRECISION",
+      "DELIV-HIGH-PRECISION-REFERENCE",
+      "DELIV-EXACT-INPUT-CONSTRUCTION",
+      "DELIV-PRECISION-PRESERVATION",
+    ].includes(id),
+  );
+
   let verificationState: ContractVerificationState = "VERIFIED_EXECUTION_COMPLETE";
   if (runtimeUnavailable) {
     verificationState = "EXECUTION_NOT_AVAILABLE";
@@ -1137,6 +1626,10 @@ export function verifyExecutionContractCompleteness(
       contract.primaryOperation === "MONTE_CARLO_SIMULATION"
         ? "SIMULATION_NOT_EXECUTED"
         : "EXECUTION_FAILED";
+  } else if (precisionFallbackDetected) {
+    verificationState = "LOWER_PRECISION_FALLBACK";
+  } else if (precisionDeliverableFailed) {
+    verificationState = "PRECISION_REQUIREMENT_NOT_MET";
   } else if (missingSeed) {
     verificationState = "RANDOM_SEED_MISMATCH";
   } else if (missingSample) {
@@ -1149,8 +1642,8 @@ export function verifyExecutionContractCompleteness(
         ? "PARTIAL_VERIFICATION"
         : "MANDATORY_DELIVERABLE_MISSING";
   } else if (contract.hasDeliberateMethodFailure && deliberateFailureCaptured) {
-    // Explicit deliberate method failure requested (e.g. COMP-005):
-    // Sibling methods succeeded and failure was preserved cleanly -> honest PARTIAL_VERIFICATION!
+    // Explicit deliberate method failure or divergent integral requested (COMP-005 / NUM-ADV-005):
+    // Sibling methods succeeded and failure/divergence was preserved cleanly -> honest PARTIAL_VERIFICATION!
     verificationState = "PARTIAL_VERIFICATION";
   }
 
@@ -1498,7 +1991,7 @@ Write a SINGLE, COMPLETE, SELF-CONTAINED Python 3 script that faithfully execute
 
 MANDATORY ENGINEERING RULES:
 1. Output ONLY one fenced \`\`\`python ... \`\`\` code block. Zero prose outside the block.
-2. STRICT PACKAGE WHITELIST: ONLY import Python stdlib (math, hashlib, random, statistics, sys, json, csv, traceback, time, uuid) plus the exact packages listed in \`requiredPackages\` (numpy, scipy, statsmodels). NEVER import pandas, matplotlib, seaborn, tabulate, or any third-party library not in \`requiredPackages\`!
+2. STRICT PACKAGE WHITELIST: ONLY import Python stdlib (math, hashlib, random, statistics, sys, json, csv, traceback, time, uuid, warnings, decimal, fractions) plus the exact packages listed in \`requiredPackages\` (numpy, scipy, statsmodels, mpmath, sympy). NEVER import pandas, matplotlib, seaborn, tabulate, or any third-party library not in \`requiredPackages\`!
 3. NEVER apply string-alignment specifiers to tuples (e.g., NEVER do \`f"{ci:<30}"\`). Format intervals cleanly as \`f"[{lo:.9f}, {hi:.9f}]"\`.
 4. Print runtime header FIRST: \`print(f"Python: {sys.version.split()[0]} | NumPy: {np.__version__}")\` (if numpy imported).
 5. CANONICAL ARRAY SERIALIZATION & SHA-256 RULE (MANDATORY FOR ALL ARRAY HASHING):
@@ -1516,13 +2009,28 @@ MANDATORY ENGINEERING RULES:
    - When comparing separate arrays (\`x = rng.random(N); y = rng.random(N)\`) vs a combined coordinate matrix (\`pts = rng.random((N, 2))\`), reset \`np.random.default_rng(seed)\` freshly before EACH method; for BOTH methods report inside-circle count, outside-circle count, pi estimate, SE, 95% CI, first 3 (x, y) pairs, X-coordinate canonical \`<f8\` SHA-256, AND combined (N, 2) canonical \`<f8\` matrix SHA-256 (for Method A use \`np.column_stack((x, y))\`).
    - For multiple NumPy BitGenerators (PCG64, PCG64DXSM, Philox, MT19937, SFC64): use \`np.random.Generator(np.random.PCG64(seed))\`, \`np.random.Generator(np.random.PCG64DXSM(seed))\`, \`np.random.Generator(np.random.Philox(seed))\`, \`np.random.Generator(np.random.MT19937(seed))\`, generating \`rng.random(N, dtype=np.float64)\`.
    - DELIBERATE FAILURE ISOLATION: If ANY method in the prompt is instructed to deliberately raise an exception (e.g., \`RuntimeError('METHOD_B_FAILURE')\`), wrap EVERY method in its own \`try: ... except Exception as exc:\` block, print \`STATUS: FAILED ({type(exc).__name__}: {exc})\`, and CONTINUE executing all sibling methods so every non-failing method completes cleanly and the script exits 0 with \`WORKFLOW_STATUS: PARTIAL_VERIFICATION\`.
-8. NUMERICAL SOLVER & FINANCE RULES:
-   - For \`scipy.integrate.simpson\`, SciPy 1.14+ requires keyword \`x=\`: \`simpson(y, x=x)\`.
+8. NUMERICAL SOLVER, INTEGRATION WORKLOAD & ERROR-ESTIMATION RULES:
+   - STRUCTURED RECORDS (NEVER USE \`locals()\`): Store every method's result in a dictionary \`records[method_name] = {"status": "PASS" | "FAILED" | "DIVERGENT", "classification": ..., "estimate": ..., "error_estimate": ..., "actual_evaluations": ...}\`. Only compute pairwise differences between methods whose \`status == "PASS"\`.
+   - SCIPY QUAD INSTRUMENTATION (MANDATORY): ALWAYS call \`val, err, info = scipy.integrate.quad(f, a, b, limit=200, full_output=1)\` (and wrap in \`warnings.catch_warnings(record=True)\` to capture any \`IntegrationWarning\`). ALWAYS print \`Function evaluations (neval): {info['neval']}\`, \`Adaptive subintervals: {info['last']}\`, and \`Estimated absolute error: {err:.6e}\`. NEVER claim quad function evaluations are unavailable! For oscillatory \`cos(w*x)\` weighted quadrature use \`scipy.integrate.quad(g, a, b, weight='cos', wvar=w, limit=200, full_output=1)\` and read \`info['neval']\`.
+   - COMPOSITE SIMPSON & RICHARDSON ERROR (MANDATORY): SciPy 1.14+ requires keyword \`x=\`: \`I_fine = simpson(y, x=x)\`. ALWAYS compute the 4th-order Richardson error estimate with ZERO extra integrand evaluations by reusing every 2nd grid point: \`I_coarse = simpson(y[::2], x=x[::2]); err_rich = abs(I_fine - I_coarse) / 15.0\`. Print \`Intervals\`, \`Evaluated points: {len(y)}\` (reused coarse points = 0 extra), \`Coarse estimate\`, and \`Richardson error estimate: {err_rich:.6e}\` (noting floating-point machine-epsilon saturation when \`< 1e-14\`).
+   - TOTAL WORKLOAD ACCOUNTING: Sum actual observed integrand evaluations across all executed methods (e.g. \`total_evals = quad_neval + len(y_simpson) + len(x_mc)\`) and print \`Total Actual Integrand Evaluations: {total_evals:,}\`.
+   - SINGULARITIES, IMPROPER INTEGRALS, SOBOL QMC, CONVERGENCE ORDERS & DIVERGENCE DETECTION:
+     * Endpoint singularity \`log(x)/sqrt(x)\` on \`[0, 1]\`: exact value is \`-4\`. Use substitution \`x = u**2\` (\`dx = 2*u*du\`) so \`(log(x)/sqrt(x)) dx = 4*log(u) du\` (or \`x = exp(-t)\` -> \`-2*t*exp(-t/2) dt\`) for transformed Simpson & importance sampling!
+     * Improper integral \`exp(-x^2)\` on \`(-inf, +inf)\`: exact value is \`sqrt(pi)\`. Transform finite domain via \`x = tan(t)\` on \`(-pi/2, pi/2)\` (clipping endpoints by \`1e-9\`) for Simpson, and Gaussian/Cauchy/Student-t importance sampling for MC.
+     * High-dimensional QMC: use \`from scipy.stats import qmc; sampler = qmc.Sobol(d=10, scramble=True, seed=seed)\` and \`pts = sampler.random_base2(m=16)\` (65,536 points per replication across 16 independent replications).
+     * Divergent integral detection (e.g. \`1/x\` on \`[0, 1]\`): NEVER blindly accept a finite \`quad\` output as converged! Test partial-domain integrals \`quad(1/x, eps, 1)\` across \`eps in [1e-2, 1e-4, 1e-6, 1e-8]\` (confirming unbounded logarithmic growth \`ln(1/eps)\`) AND capture \`IntegrationWarning\`; mark \`records["1/x"]["status"] = "DIVERGENT"\`, preserve warnings + all convergent sibling integrals (\`sin(x)/x\` on \`[0, 100]\`, \`exp(-x^2)\` on \`[-2, 3]\`), and print \`WORKFLOW_STATUS: PARTIAL_VERIFICATION\`.
+     * High-precision / arbitrary-precision arithmetic (NOCTIS-PRECISION-001):
+       - Whenever \`mpmath\` is in \`requiredPackages\` or >=20-digit precision is requested: set \`mpmath.mp.dps = max(requested_digits + 25, 85)\` and print \`mpmath.__version__\` and working \`mp.dps\`.
+       - ALWAYS construct decimal inputs directly from STRINGS: \`a_mp = mp.mpf("-1.7"); b_mp = mp.mpf("2.9")\` (NEVER pass binary floats \`-1.7\` or \`2.9\` into \`mp.quad\`!).
+       - NEVER cast \`ref_val = float(ref_mp)\` before computing errors! Compute errors directly in arbitrary precision: \`err = abs(mp.mpf(float(num_est)) - ref_mp)\`.
+       - Print the full requested precision using \`mp.nstr(ref_mp, requested_digits + 1)\`, and cross-check at higher precision using \`with mp.workdps(requested_digits + 40): ...\`.
+       - For Hilbert matrices in \`mpmath\`, construct \`H = mp.matrix(n, n)\` with \`H[i, j] = mp.mpf(1) / mp.mpf(i + j + 1)\` and solve with \`mp.lu_solve(H, b)\`. For SymPy exact determinant, use \`sp.Matrix(n, n, lambda i, j: sp.Rational(1, i + j + 1)).det()\`.
+       - SIMULATED DEPENDENCY UNAVAILABILITY: If the user explicitly asks to simulate the arbitrary-precision library being unavailable, do NOT import mpmath; catch a simulated \`ImportError("Simulated missing dependency: mpmath unavailable")\`, preserve all float64 calculations cleanly, print \`PRECISION_STATUS: LOWER_PRECISION_FALLBACK\` and \`WARNING: arbitrary-precision library unavailable (simulated) — float64 fallback cannot satisfy requested high-precision reference\`.
    - For \`scipy.integrate.solve_ivp\`, print solver \`sol.status\`, \`sol.message\`, \`sol.nfev\`, final state \`sol.y[:, -1]\`, and canonical \`<f8\` SHA-256 of \`sol.y\` when requested.
    - For Black-Scholes European Call/Put reference, use exact \`norm_cdf(x) = 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))\` and lognormal GBM \`ST = S * np.exp((r - q - 0.5*sigma**2)*T + sigma*math.sqrt(T)*z)\`.
    - For Bootstrap resampling: Bootstrap SE = \`np.std(bootstrap_means, ddof=1)\` (do NOT divide by sqrt(n_resamples)).
    - For \`statsmodels\` OLS: \`import statsmodels.api as sm; X = sm.add_constant(x); model = sm.OLS(y, X).fit()\`.
-9. NEVER substitute a closed-form answer for a requested simulation, NEVER re-run or discard seeds with |z| > 1.96, and NEVER print placeholder/illustrative values. Keep total runtime fast (< 12 seconds).`;
+9. NEVER substitute a closed-form answer for a requested simulation, NEVER re-run or discard seeds with |z| > 1.96, and NEVER print placeholder/illustrative values. Keep total runtime fast (< 15 seconds).`;
 
 export async function executeIntentContractPipeline(
   rawPrompt: string,
@@ -1589,12 +2097,14 @@ export async function executeIntentContractPipeline(
     missingDeliverables: contract.deliverables.map((d) => d.id),
   };
   let attempts = 0;
+  const attemptHistory: AttemptHistoryEntry[] = [];
   let repairFeedback = "";
 
   const deterministicStochasticScript = buildDeterministicStochasticScript(effectivePrompt, contract);
   const useReasoningFirst =
     contract.primaryOperation === "GENERAL_COMPUTATIONAL_EXECUTION" ||
     contract.primaryOperation === "COMPARATIVE_MULTI_METHOD_EXECUTION" ||
+    Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20) ||
     Boolean(contract.methodContracts && contract.methodContracts.length >= 2);
 
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -1614,7 +2124,7 @@ export async function executeIntentContractPipeline(
       options?.onProgress?.("codegen", `Attempt ${attempt}: synthesizing verified Python script (${useReasoning ? "frontier reasoning tier" : "fast tier"})...`);
       const llm = await callNoctisActiveLlm(CONTRACT_CODEGEN_SYSTEM_PROMPT, userMsg, {
         temperature: 0.05,
-        maxTokens: 2800,
+        maxTokens: 3200,
         timeoutMs: 28_000,
         tier: useReasoning ? "reasoning" : "fast",
       });
@@ -1635,6 +2145,15 @@ export async function executeIntentContractPipeline(
     });
     lastExec = exec;
     lastCheck = verifyExecutionContractCompleteness(contract, code, exec);
+    attemptHistory.push({
+      attempt,
+      exitCode: exec.exitCode,
+      runtimeTier: exec.runtimeTier,
+      verificationState: lastCheck.verificationState,
+      missingDeliverables: [...lastCheck.missingDeliverables],
+      durationMs: exec.durationMs,
+      ...(exec.stderr?.trim() ? { stderrExcerpt: exec.stderr.trim().slice(0, 220) } : {}),
+    });
     options?.onProgress?.(
       "completeness_gate",
       `Attempt ${attempt} finished: exitCode=${exec.exitCode} · state=${lastCheck.verificationState} (${exec.durationMs}ms)`,
@@ -1644,7 +2163,8 @@ export async function executeIntentContractPipeline(
       lastCheck.verificationState === "VERIFIED_EXECUTION_COMPLETE" ||
       (contract.hasDeliberateMethodFailure &&
         lastCheck.verificationState === "PARTIAL_VERIFICATION" &&
-        lastCheck.missingDeliverables.length === 0)
+        lastCheck.missingDeliverables.length === 0) ||
+      (contract.simulatePrecisionUnavailable && lastCheck.verificationState === "LOWER_PRECISION_FALLBACK")
     ) {
       break;
     }
@@ -1715,6 +2235,7 @@ export async function executeIntentContractPipeline(
     executedCode,
     execution: lastExec,
     attempts,
+    ...(attemptHistory.length > 0 ? { attemptHistory } : {}),
     deliverables: lastCheck.deliverables,
     ...(lastCheck.methodContracts ? { methodContracts: lastCheck.methodContracts } : {}),
     verificationState: lastCheck.verificationState,
@@ -1736,17 +2257,38 @@ export function formatIntentContractReport(res: IntentContractExecutionResult): 
       ? [
           "",
           `### Multi-Method Execution Contracts (\`NOCTIS-MULTI-EXEC-001\`)`,
-          `| Method ID | Required Method / Task | Execution Status | Observed Evidence |`,
-          `| :--- | :--- | :--- | :--- |`,
+          `| Method ID | Required Method / Task | Execution Class | Execution Status | Observed Evidence |`,
+          `| :--- | :--- | :--- | :--- | :--- |`,
           ...res.methodContracts.map(
             (m) =>
-              `| \`${m.id}\` | ${m.label.replace(/\|/g, "/")} | **\`${m.status}\`** | ${(m.evidence || "—").replace(/\|/g, "/")} |`,
+              `| \`${m.id}\` | ${m.label.replace(/\|/g, "/")} | \`${m.executionClass}\` | **\`${m.status}\`** | ${(m.evidence || "—").replace(/\|/g, "/")} |`,
           ),
         ]
       : [];
 
+  const attemptSection =
+    res.attemptHistory && res.attemptHistory.length >= 2
+      ? [
+          "",
+          `### Execution Attempt History (\`NOCTIS-EXEC-INTEGRITY-001\`)`,
+          `| Attempt | Runtime | Exit Code | Verification State | Duration | Missing Gates / Notes |`,
+          `| :--- | :--- | :--- | :--- | :--- | :--- |`,
+          ...res.attemptHistory.map(
+            (a) =>
+              `| \`#${a.attempt}\` | \`${a.runtimeTier}\` | \`${a.exitCode}\` | \`${a.verificationState}\` | \`${a.durationMs} ms\` | ${(a.missingDeliverables.join(", ") || a.stderrExcerpt || "All gates passed").replace(/\|/g, "/")} |`,
+          ),
+        ]
+      : [];
+
+  const seedRowLabel =
+    c.requiredSeeds.length > 0
+      ? c.deterministicMethodCount && c.deterministicMethodCount > 0
+        ? `\`[${c.requiredSeeds.join(", ")}]\` (\`${c.stochasticMethodCount || 1}\` stochastic method${(c.stochasticMethodCount || 1) > 1 ? "s" : ""}; \`${c.deterministicMethodCount}\` deterministic method${c.deterministicMethodCount > 1 ? "s" : ""} — seed not applied to deterministic solvers)`
+        : `\`[${c.requiredSeeds.join(", ")}]\` (\`${c.simulationCount}\` independent stochastic run${c.simulationCount > 1 ? "s" : ""})`
+      : "";
+
   const sections: string[] = [
-    `## Noctis Operation-Aware Execution & Completeness Engine (\`NOCTIS-INTENT-PLAN-001\` · \`NOCTIS-MULTI-EXEC-001\` · \`NOCTIS-COMPLETENESS-001\`)`,
+    `## Noctis Operation-Aware Execution & Completeness Engine (\`NOCTIS-INTENT-PLAN-001\` · \`NOCTIS-MULTI-EXEC-001\` · \`NOCTIS-PRECISION-001\` · \`NOCTIS-COMPLETENESS-001\`)`,
     `**Audit ID:** \`${res.auditId}\` · **Contract ID:** \`${c.contractId}\` · **Verification State:** **\`${res.verificationState}\`** · **Runtime:** \`${res.execution.runtimeTier}\` (\`${res.execution.interpreterVersion}\`) · **Attempts:** \`${res.attempts}\` · **Latency:** \`${res.totalDurationMs} ms\``,
     "",
     `### Operational Intent Classification & Immutable Execution Contract`,
@@ -1755,7 +2297,8 @@ export function formatIntentContractReport(res: IntentContractExecutionResult): 
     `| **Domain** | \`${c.domain}\` |`,
     `| **Primary Operation** | **\`${c.primaryOperation}\`** |`,
     `| **Required Runtime** | \`${c.requiredRuntime}\` (${c.requiredPackages.length ? c.requiredPackages.map((p) => `\`${p}\``).join(", ") : "stdlib"}) |`,
-    ...(c.requiredSeeds.length ? [`| **Random Seeds** | \`[${c.requiredSeeds.join(", ")}]\` (\`${c.simulationCount}\` independent run${c.simulationCount > 1 ? "s" : ""}) |`] : []),
+    ...(c.requestedPrecisionDigits ? [`| **Precision Assurance (\`NOCTIS-PRECISION-001\`)** | Required \`>= ${c.requestedPrecisionDigits}\` decimal digits${c.simulatePrecisionUnavailable ? " (simulated missing arbitrary-precision dependency)" : " via `mpmath` arbitrary precision"} |`] : []),
+    ...(seedRowLabel ? [`| **Random Seeds (Stochastic Only)** | ${seedRowLabel} |`] : []),
     ...(c.requiredSampleLadder && c.requiredSampleLadder.length >= 2
       ? [`| **Required Sample Ladder** | \`[${c.requiredSampleLadder.map((n) => n.toLocaleString("en-US")).join(", ")}]\` |`]
       : c.requiredSampleCountsAll && c.requiredSampleCountsAll.length >= 2
@@ -1767,6 +2310,7 @@ export function formatIntentContractReport(res: IntentContractExecutionResult): 
     ...(res.preservedContext ? [`| **Experiment Context Carry-Over** | ${res.preservedContext} |`] : []),
     `| **Execution Integrity (\`NOCTIS-EXEC-INTEGRITY-001\`)** | \`freshExecution=true\` · \`executionId=${res.execution.executionId}\` · \`exitCode=${res.execution.exitCode}\` · \`codeSha256=${res.execution.codeSha256.slice(0, 12)}\` · \`outputSha256=${res.execution.outputSha256.slice(0, 12)}\` |`,
     ...methodSection,
+    ...attemptSection,
     "",
     `### Deliverable Completeness Gate (\`NOCTIS-COMPLETENESS-001\`)`,
     `| Deliverable ID | Requirement | Status | Observed Evidence |`,
