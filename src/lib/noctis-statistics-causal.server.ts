@@ -364,12 +364,14 @@ export function trySolveSimpsonsParadox(q: string): SimpsonsParadoxSolution | nu
       const h1 = fracs[0]!;
       const h2 = fracs[1]!;
       subgroupFracs = fracs.slice(2, 6);
+      const tSumX = subgroupFracs[0]!.x + subgroupFracs[2]!.x;
+      const cSumX = subgroupFracs[1]!.x + subgroupFracs[3]!.x;
       const tSumN = subgroupFracs[0]!.n + subgroupFracs[2]!.n;
       const cSumN = subgroupFracs[1]!.n + subgroupFracs[3]!.n;
       reportedHeadline = {
         treatCount: { x: h1.x, n: h1.n },
         ctrlCount: { x: h2.x, n: h2.n },
-        discrepancyDetected: tSumN !== h1.n || cSumN !== h2.n,
+        discrepancyDetected: tSumN !== h1.n || cSumN !== h2.n || tSumX !== h1.x || cSumX !== h2.x,
       };
     }
   }
@@ -496,7 +498,7 @@ export async function executeStatsCausalCommand(rawPrompt: string): Promise<Stat
       ? [
           "",
           `### Data-Integrity Audit (Headline vs. Subgroup Reconciliation)`,
-          `> **Sample-Size Discrepancy Detected:** The reported headline denominators (\`${simpsons.reportedHeadline.treatCount.x}/${simpsons.reportedHeadline.treatCount.n}\` and \`${simpsons.reportedHeadline.ctrlCount.x}/${simpsons.reportedHeadline.ctrlCount.n}\`) do **not** equal the sum of the reported strata (\`${simpsons.pooled.treatCount.x}/${simpsons.pooled.treatCount.n} = ${(simpsons.pooled.treatRate * 100).toFixed(2)}%\` for ${arm1}, and \`${simpsons.pooled.ctrlCount.x}/${simpsons.pooled.ctrlCount.n} = ${(simpsons.pooled.ctrlRate * 100).toFixed(2)}%\` for ${arm2}). Verify whether additional unstratified patients are missing from the breakdown or whether headline counts were rescaled.`,
+          `> **Sample-Size / Count Discrepancy Detected:** The reported headline counts (\`${simpsons.reportedHeadline.treatCount.x}/${simpsons.reportedHeadline.treatCount.n}\` and \`${simpsons.reportedHeadline.ctrlCount.x}/${simpsons.reportedHeadline.ctrlCount.n}\`) do **not** equal the sum of the reported strata (\`${simpsons.pooled.treatCount.x}/${simpsons.pooled.treatCount.n} = ${(simpsons.pooled.treatRate * 100).toFixed(2)}%\` for ${arm1}, and \`${simpsons.pooled.ctrlCount.x}/${simpsons.pooled.ctrlCount.n} = ${(simpsons.pooled.ctrlRate * 100).toFixed(2)}%\` for ${arm2}). Denominators sum to \`${simpsons.pooled.treatCount.n}\` and \`${simpsons.pooled.ctrlCount.n}\` (vs. headline \`${simpsons.reportedHeadline.treatCount.n}\` and \`${simpsons.reportedHeadline.ctrlCount.n}\`), while numerator successes sum to \`${simpsons.pooled.treatCount.x}\` and \`${simpsons.pooled.ctrlCount.x}\` (vs. headline \`${simpsons.reportedHeadline.treatCount.x}\` and \`${simpsons.reportedHeadline.ctrlCount.x}\`). Verify whether additional unstratified patients are missing or whether headline counts contain an arithmetic/reporting discrepancy.`,
         ].join("\n")
       : "";
 

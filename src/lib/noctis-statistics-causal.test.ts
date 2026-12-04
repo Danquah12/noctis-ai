@@ -8,6 +8,7 @@ import {
   trySolveSimpsonsParadox,
 } from "./noctis-statistics-causal.server.ts";
 import { classifySmartAutoTool } from "./noctis-smart-autorouter.server.ts";
+import { handleNaturalSpecialistClinicalQuery } from "./noctis-specialist-router.ts";
 
 describe("NOCTIS STATISTICAL INFERENCE, BAYESIAN & CAUSAL ENGINE (NOCTIS-STATS-CAUSAL-001)", () => {
   it("computes exact Bayesian base-rate posterior P(D|+) = 16.67% for 99% sens, 95% spec, 1% prevalence", async () => {
@@ -90,7 +91,29 @@ describe("NOCTIS STATISTICAL INFERENCE, BAYESIAN & CAUSAL ENGINE (NOCTIS-STATS-C
     assert.match(md, /SIMPSONS_PARADOX_CONFIRMED/);
     assert.match(md, /75\.1%/);
     assert.match(md, /22\.9%/);
-    assert.match(md, /Sample-Size Discrepancy Detected/);
+    assert.match(md, /Sample-Size \/ Count Discrepancy Detected/);
     assert.match(md, /OR_MH/);
+  });
+
+  it("NEVER lets Hypertensive Crisis triage hijack hospital study fractions (240/350) and detects numerator discrepancy + Mantel-Haenszel OR", async () => {
+    const q =
+      "Hospital study results: Treatment A succeeds 240/350 overall vs Treatment B 273/350 overall. Stratified by severity: Mild — A succeeds 81/87, B succeeds 234/270; Severe — A succeeds 192/263, B succeeds 55/80. Which treatment is better, compute the Mantel-Haenszel odds ratio and Wilson 95% CIs, and check if the subgroup sample sizes add up to the headline totals.";
+    // 1. Clinical specialist router MUST NOT hijack 240/350 as blood pressure!
+    assert.equal(handleNaturalSpecialistClinicalQuery(q), null);
+
+    // 2. Smart auto-router MUST route directly to stats
+    const route = classifySmartAutoTool(q);
+    assert.equal(route?.tool, "stats");
+
+    // 3. Simpson's Paradox + numerator discrepancy (81+192=273 != 240; 234+55=289 != 273) + OR_MH verified
+    const res = await executeStatsCausalCommand(q);
+    assert.equal(res.mode, "SIMPSONS_PARADOX");
+    assert.equal(res.simpsons?.paradoxDetected, true);
+    assert.equal(res.simpsons?.reportedHeadline?.discrepancyDetected, true);
+    const md = formatStatsCausalReport(res);
+    assert.match(md, /SIMPSONS_PARADOX_CONFIRMED/);
+    assert.match(md, /OR_MH/);
+    assert.match(md, /273\/350/);
+    assert.match(md, /289\/350/);
   });
 });

@@ -692,14 +692,36 @@ export function handleNaturalSpecialistClinicalQuery(query: string): string | nu
   }
 
   // Hypertensive Crisis (Emergency vs. Urgency)
-  const bpMatch = q.match(/(\d{2,3})\/(\d{2,3})/);
-  const matchedSbp = bpMatch ? parseInt(bpMatch[1], 10) : 0;
-  const matchedDbp = bpMatch ? parseInt(bpMatch[2], 10) : 0;
-  const isSevereBp = matchedSbp >= 180 || matchedDbp >= 120;
+  // Guardrail: NEVER hijack non-BP statistical/study fractions (e.g. "240/350 overall", "Treatment A succeeds 81/87")!
+  const isStatisticalStudyPrompt =
+    /\b(?:mantel[- ]?haenszel|wilson\s+(?:\d{2}%\s+)?(?:confidence\s+)?(?:intervals?|cis?)|odds\s+ratio|simpson'?s?\s+paradox|stratified\s+by|subgroup\s+sample|succeeds?\s+\d+\/\d+|overall\s+vs)\b/i.test(
+      q,
+    );
+  const explicitBpMatch =
+    q.match(/(?:\bbp\b|\bblood\s+pressure\b)\s*(?:is|of|=|:|at|measured\s+at)?\s*(\d{2,3})\s*\/\s*(\d{2,3})/i) ||
+    q.match(/(\d{2,3})\s*\/\s*(\d{2,3})\s*mm\s*hg\b/i);
+  const hasClinicalBpContext =
+    /\b(?:bp|blood\s+pressure|mm\s*hg|hypertens\w*|systolic|diastolic|vitals?|patient|presents?\s+with|triage|stroke|headache|chest\s+pain|aortic\s+dissection|encephalopathy|pulmonary\s+edema|labetalol|nicardipine)\b/i.test(
+      q,
+    );
+  const rawBpMatch =
+    explicitBpMatch || (!isStatisticalStudyPrompt && hasClinicalBpContext ? q.match(/(\d{2,3})\/(\d{2,3})/) : null);
+  const matchedSbp = rawBpMatch ? parseInt(rawBpMatch[1], 10) : 0;
+  const matchedDbp = rawBpMatch ? parseInt(rawBpMatch[2], 10) : 0;
+  // Physiological validity invariant: systolic BP MUST exceed diastolic BP (SBP > DBP) within human range!
+  const isPhysiologicallyValidBp =
+    matchedSbp > matchedDbp && matchedSbp >= 80 && matchedSbp <= 320 && matchedDbp >= 30 && matchedDbp <= 200;
+  const isSevereBp = !isStatisticalStudyPrompt && isPhysiologicallyValidBp && (matchedSbp >= 180 || matchedDbp >= 120);
 
-  if (isSevereBp || /\b(hypertensive crisis|hypertensive emergency|hypertensive urgency|malignant hypertension|severe hypertension)\b/i.test(q)) {
-    const sbp = bpMatch ? matchedSbp : 210;
-    const dbp = bpMatch ? matchedDbp : 124;
+  if (
+    isSevereBp ||
+    (!isStatisticalStudyPrompt &&
+      /\b(hypertensive crisis|hypertensive emergency|hypertensive urgency|malignant hypertension|severe hypertension)\b/i.test(
+        q,
+      ))
+  ) {
+    const sbp = isPhysiologicallyValidBp ? matchedSbp : 210;
+    const dbp = isPhysiologicallyValidBp ? matchedDbp : 124;
     const hasAcuteNeuro =
       /\b(stroke|facial\s+droop\w*|face\s+droop\w*|arm\s+drift|slurred\s+speech|difficulty\s+(?:speaking|talking)|aphasia|hemipares\w*|hemipleg\w*)\b/i.test(q) ||
       (/\bweakness\b/i.test(q) && /\b(facial|face|speech|speaking|right-sided|left-sided|unilateral)\b/i.test(q));

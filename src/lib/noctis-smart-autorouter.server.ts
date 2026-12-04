@@ -258,11 +258,18 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
 
   // 4B. Statistical Inference, Bayesian Base-Rate, A/B Hypothesis Testing & Causal / Simpson's Paradox Audit
   const hasAbStats =
-    /\b(?:a\/b\s+test|statistically\s+significant|hypothesis\s+test|two[- ]sample\s+(?:z|t)[- ]test|wilson\s+(?:interval|ci)|p-?value\s+for)\b/i.test(
+    /\b(?:a\/b\s+test|statistically\s+significant|hypothesis\s+test|two[- ]sample\s+(?:z|t)[- ]test|wilson\s+(?:\d{2}%\s+)?(?:confidence\s+)?(?:intervals?|cis?)|p-?value\s+for)\b/i.test(
       q,
     ) && /\d+\s*(?:conversions?|clicks?|successes?|events?|purchases?|recoveries?)?\s*(?:out\s+of|\/)\s*\d+/i.test(q);
+  const fractionCount = (q.match(/\b\d+\s*(?:\/|out\s+of)\s*\d+\b/gi) || []).length;
+  const hasImplicitStratifiedStudy =
+    fractionCount >= 4 &&
+    /\b(?:stratified|subgroup|overall|aggregate|pooled|mild|severe|treatment\s+[ab]|confound|mantel[- ]?haenszel|odds\s+ratio)\b/i.test(
+      q,
+    );
   const hasSimpsonsOrCausal =
-    /\b(?:simpson'?s?\s+paradox|supports?\s+a\s+causal\s+conclusion|correlation\s+(?:proves?|implies?)\s+causation|observational\s+(?:study|dataset)[\s\S]{0,60}\b(?:causal|confound))\b/i.test(
+    hasImplicitStratifiedStudy ||
+    /\b(?:simpson'?s?\s+paradox|mantel[- ]?haenszel|supports?\s+a\s+causal\s+conclusion|correlation\s+(?:proves?|implies?)\s+causation|observational\s+(?:study|dataset)[\s\S]{0,60}\b(?:causal|confound))\b/i.test(
       q,
     );
   if (isPureBayesianProbability || hasAbStats || hasSimpsonsOrCausal) {
