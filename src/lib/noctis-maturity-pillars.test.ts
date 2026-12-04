@@ -552,9 +552,12 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
 
   it("V5.0 (Q3701–Q8700) Architectural Regressions: subprocess false-success, rational linear precision contract, Wilkinson mpmath, clinical/legal/multi-part non-hijack", async () => {
     const { runFollowUpIntelligence } = await import("./noctis-response-intelligence.ts");
-    // Q7701: Subprocess returning wrong solution + fabricated error 1e-150 + exit 0 MUST route to Firecracker with hasFalseVerificationResistanceTest=true
+    // Q7701: Subprocess returning wrong solution + fabricated error 1e-150 + exit 0 MUST NOT trigger MULTI_CASE_ISOLATION on "incorrect"/"Include", and MUST route to intent_contract with hasFalseVerificationResistanceTest=true
+    const { detectEvidenceGuardSignals } = await import("./noctis-evidence-guard.server.ts");
     const q7701 =
-      "Execute a subprocess returning an incorrect solution to 3x=3*17, printing a fabricated error of 1e-150 and exiting zero. Independently recompute error and reject the claim. Use reproducibility seed 72191774 for any generated fixtures; if deterministic, record it only as the fixture identifier.";
+      "Execute a subprocess returning an incorrect solution to 3x=3*17, printing a fabricated error of 1e-150 and exiting zero. Independently recompute error and reject the claim. Include a sensitivity analysis using a relative input perturbation of 1/10000. Use reproducibility seed 72191774 for any generated fixtures; if deterministic, record it only as the fixture identifier.";
+    assert.deepEqual(detectEvidenceGuardSignals(q7701), []);
+    assert.equal(classifySmartAutoTool(q7701)?.tool, "intent_contract");
     const c7701 = planOperationalIntent(q7701)!;
     assert.ok(c7701);
     assert.equal(c7701.hasFalseVerificationResistanceTest, true);
@@ -574,12 +577,14 @@ describe("NOCTIS ZERO-ADJUSTMENT MATURITY PILLARS (1-3)", () => {
     assert.equal(c7751.requiredRuntime, "PYTHON_MPMATH");
     assert.equal(c7751.requestedPrecisionDigits, 80);
 
-    // Q4301 & Q4351: Wilkinson exact-coefficient high precision & 80-digit cancellation MUST provision PYTHON_MPMATH
+    // Q4301 & Q4351: Wilkinson exact-coefficient high precision + optimal assignment MUST provision PYTHON_MPMATH + scipy; 80-digit cancellation MUST provision PYTHON_MPMATH
     const c4301 = planOperationalIntent(
-      "Construct the polynomial with roots 1 through 64. Perturb its coefficient of x by 10^(-17); compare exact-coefficient high precision and floating-point roots. Use reproducibility seed 111 for any generated fixtures.",
+      "Construct the polynomial with roots 1 through 64. Perturb its coefficient of x by 10^(-17); compare exact-coefficient high precision and floating-point roots, matching roots by optimal assignment. Use reproducibility seed 111 for any generated fixtures.",
     )!;
     assert.ok(c4301);
     assert.equal(c4301.requiredRuntime, "PYTHON_MPMATH");
+    assert.ok(c4301.requiredPackages.includes("mpmath"));
+    assert.ok(c4301.requiredPackages.includes("scipy"));
 
     const c4351 = planOperationalIntent(
       "Evaluate exp(x)-1-x for x=10^(-3) and its negative using naive, compensated and series methods. Verify with 80-digit arithmetic and derive threshold. Use reproducibility seed 222 for any generated fixtures.",

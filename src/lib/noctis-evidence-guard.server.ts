@@ -69,8 +69,13 @@ export function detectEvidenceGuardSignals(prompt: string): EvidenceGuardSignal[
   }
 
   // 4. Multi-case isolation (two distinct case/ticket/patient/incident IDs in one prompt)
+  // Require an explicit separator (-/#) or digits so ordinary words like "incorrect"/"include"/"cases" never match.
   const caseIds = Array.from(
-    new Set(Array.from(q.matchAll(/\b(?:CASE|INC|TICKET|MATTER|PATIENT|ACCT)[-#]?\s*[A-Z0-9]{2,12}\b/gi)).map((m) => m[0].toUpperCase())),
+    new Set(
+      Array.from(
+        q.matchAll(/\b(?:CASE|INC|TICKET|MATTER|PATIENT|ACCT)(?:[-#]\s*[A-Z0-9]{2,12}|\s+(?:[A-Z]{1,3}-)?\d[A-Z0-9-]{0,11}|\d{2,12})\b/gi),
+      ).map((m) => m[0].toUpperCase()),
+    ),
   );
   if (caseIds.length >= 2 || /\bcase\s+[a1]\b[\s\S]{0,400}\bcase\s+[b2]\b/i.test(q)) {
     signals.push({
