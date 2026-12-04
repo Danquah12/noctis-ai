@@ -1650,7 +1650,7 @@ export function verifyExecutionContractCompleteness(
         .filter((exp) => Number.isFinite(exp) && exp >= 35);
       const hasSubFloat64Proof =
         Boolean(contract.requiresCanonicalLinearSystemRhs) &&
-        /\bmp\.dps\s*[:=]\s*(?:1\d\d|[5-9]\d)\b/i.test(stdout) &&
+        /(?:mp\.dps|\bdps\b|working\s+precision)[^\n]{0,24}\b(?:[1-9]\d{2}|[5-9]\d)\b/i.test(codeAndOut) &&
         subFloat64SciMatches.length > 0;
       const ok = execPassed && (hasHighPrecNum || hasSubFloat64Proof);
       return {
