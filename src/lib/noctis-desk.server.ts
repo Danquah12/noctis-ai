@@ -4039,7 +4039,7 @@ async function composeVibeReply(
     const parsedTeach = parseThinkEnvelope(result.text);
     const rawTeachBody0 = parsedTeach.thought ? parsedTeach.body : result.text;
     let rawTeachBody = rawTeachBody0;
-    if (wantsCode && !wantsRawJson) {
+    if (!wantsRawJson && (wantsCode || /```(?:python|py)\s*\n/i.test(rawTeachBody0))) {
       const { verifyAndRepairStandalonePython } = await import("@/lib/noctis-code-self-verify.server");
       rawTeachBody = await verifyAndRepairStandalonePython(question, rawTeachBody0, async (brokenCode, stderr) => {
         const repairRes = await modelChat(
@@ -4047,14 +4047,14 @@ async function composeVibeReply(
             {
               role: "system",
               content:
-                "You are Noctis Python Code Repair Engineer. Fix the exact bug shown in the traceback while preserving the requested function signature, edge-case handling, and inline `if __name__ == '__main__':` assert tests. If a stateful parser or streaming algorithm fails a boundary assertion, do NOT patch ad-hoc flags like `prev_char`; rewrite it cleanly as an explicit finite state machine (e.g., `STATE_NORMAL`, `STATE_IN_QUOTES`, `STATE_AFTER_QUOTE`). Return the corrected explanation and complete fixed ```python ... ``` block.",
+                "You are Noctis Python Code & Mathematical Invariant Repair Engineer. Fix the exact bug shown in the traceback or physical-invariant audit while preserving the requested function signature, edge-case handling, and inline assertions. Update ALL prose derivations and numerical tables so they agree 100% with the repaired Python code. If a stateful parser or streaming algorithm fails a boundary assertion, rewrite it cleanly as an explicit finite state machine. Return the complete repaired response with a passing ```python ... ``` block.",
             },
             {
               role: "user",
-              content: `Original Request:\n${question}\n\nFailing Python Code:\n\`\`\`python\n${brokenCode}\n\`\`\`\n\nObserved Traceback / Failure:\n${stderr}\n\nFix the defect and return the complete repaired response with a passing \`\`\`python\`\`\` block.`,
+              content: `Original Request:\n${question}\n\nFailing Python Code:\n\`\`\`python\n${brokenCode}\n\`\`\`\n\nObserved Traceback / Invariant Failure:\n${stderr}\n\nFix the defect and return the complete repaired response (matching tables, formulas, and a passing \`\`\`python\`\`\` block).`,
             },
           ],
-          { temperature: 0.1, maxTokens: 4096, brain: style.brain, tier: "reasoning", preferredProvider: "gemini", thinkingLevel: "high" },
+          { temperature: 0.1, maxTokens: 6144, brain: style.brain, tier: "reasoning", preferredProvider: "gemini", thinkingLevel: "high" },
         );
         if ("error" in repairRes) return null;
         const parsedRep = parseThinkEnvelope(repairRes.text);
@@ -4207,7 +4207,7 @@ async function composeVibeReply(
   const extractedThought = parsedModel.thought;
   const rawBody0 = parsedModel.thought ? parsedModel.body : result.text;
   let rawBody = rawBody0;
-  if (wantsCode && !wantsRawJson) {
+  if (!wantsRawJson && (wantsCode || /```(?:python|py)\s*\n/i.test(rawBody0))) {
     const { verifyAndRepairStandalonePython } = await import("@/lib/noctis-code-self-verify.server");
     rawBody = await verifyAndRepairStandalonePython(question, rawBody0, async (brokenCode, stderr) => {
       const repairRes = await modelChat(
@@ -4215,14 +4215,14 @@ async function composeVibeReply(
           {
             role: "system",
             content:
-              "You are Noctis Python Code Repair Engineer. Fix the exact bug shown in the traceback while preserving the requested function signature, edge-case handling, and inline `if __name__ == '__main__':` assert tests. Return the corrected explanation and complete fixed ```python ... ``` block.",
+              "You are Noctis Python Code & Mathematical Invariant Repair Engineer. Fix the exact bug shown in the traceback or physical-invariant audit while preserving the requested function signature, edge-case handling, and inline assertions. Update ALL prose derivations and numerical tables so they agree 100% with the repaired Python code. Return the complete repaired response with a passing ```python ... ``` block.",
           },
           {
             role: "user",
-            content: `Original Request:\n${question}\n\nFailing Python Code:\n\`\`\`python\n${brokenCode}\n\`\`\`\n\nObserved Traceback / Failure:\n${stderr}\n\nFix the defect and return the complete repaired response with a passing \`\`\`python\`\`\` block.`,
+            content: `Original Request:\n${question}\n\nFailing Python Code:\n\`\`\`python\n${brokenCode}\n\`\`\`\n\nObserved Traceback / Invariant Failure:\n${stderr}\n\nFix the defect and return the complete repaired response (matching tables, formulas, and a passing \`\`\`python\`\`\` block).`,
           },
         ],
-        { temperature: 0.1, maxTokens: 4096, brain: style.brain, tier: "reasoning", preferredProvider: "gemini", thinkingLevel: "high" },
+        { temperature: 0.1, maxTokens: 6144, brain: style.brain, tier: "reasoning", preferredProvider: "gemini", thinkingLevel: "high" },
       );
       if ("error" in repairRes) return null;
       const parsedRep = parseThinkEnvelope(repairRes.text);

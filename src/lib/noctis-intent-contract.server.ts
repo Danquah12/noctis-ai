@@ -782,8 +782,18 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
   // Catches ANY arbitrary numerical, RNG, linear algebra, FFT, sorting, hashing, OLS,
   // or multi-task Python execution request regardless of subject template!
   const hasExplicitExecVerb =
-    /\b(?:execute|run|generate|compute|calculate|construct|solve|fit|sort|benchmark|verify|perform|evaluate|simulate|compare)\b/i.test(q);
+    /\b(?:execute|run|generate|compute|calculate|construct|solve|fit|sort|benchmark|verify|perform|evaluate|simulate|compare|derive)\b/i.test(q);
+  const hasSymbolicNumericPhysicsTarget =
+    (/\b(?:transition\s+(?:amplitudes?|probabilities?)|overlap\s+integrals?|eigenstate\s+expansion|infinite\s+(?:square\s+)?well|wavefunction\s+overlap|parseval'?s?\s+theorem|removable\s+singularit(?:y|ies)|spectral\s+summations?|first\s+\d+\s+(?:transition\s+)?probabilities)\b/i.test(
+      q,
+    ) &&
+      /\b(?:compute|calculate|derive|evaluate|verify|exact|analytical|numerical|quadrature|probabilities|integral|expectation|expected\s+energy|variance)\b/i.test(
+        q,
+      )) ||
+    (/\b(?:sympy|symbolic(?:ally)?)\b/i.test(q) &&
+      /\b(?:integrate|integral|limit|quadrature|numerical(?:ly)?|scipy|resonance|singularit)\b/i.test(q));
   const hasArbitraryPythonComputeTarget =
+    hasSymbolicNumericPhysicsTarget ||
     /\b(?:numpy|default_rng|pcg64(?:dxsm)?|philox|mt19937|sfc64|scipy|statsmodels|mpmath|sympy|python\s+fraction|rational\s+arithmetic|rational\s+linear\s+system|arbitrary[- ]precision|exact[- ]coefficient\s+high\s+precision|float64|int64|little[- ]endian|c[- ]order|singular\s+value\s+decomposition|\bsvd\b|frobenius\s+norm|condition\s+number|hilbert\s+(?:matri(?:x|ces)|system|\bH\b)|machin\s+formula|catastrophic\s+cancellation|fast\s+fourier|\bfft\b|lorenz\s+system|dop853|rk45|linregress|least\s+squares|actual\s+(?:python\s+)?stdout|actual\s+runtime\s+outputs?|raw\s+stdout|independent\s+python\s+(?:tasks?|methods?)|do\s+not\s+substitute\s+(?:illustrative|float64)|sorting\s+invariants?|deliberately\s+incorrect\s+numerical\s+solver|false\s+verification\s+resistance|false\s+success\s+marker|controlled\s+subprocess|execute\s+a\s+subprocess[\s\S]{0,80}(?:incorrect\s+solution|fabricated\s+error)|printing\s+a\s+fabricated\s+error[\s\S]{0,40}exiting\s+(?:zero|0)|precision\s+downgrade|canonical\s+initial[- ]value\s+problem|verified_execution_complete|verify\s+at\s+\d+(?:\s*\+\s*\d+)?\s+digits|\d+[- ]digit\s+arithmetic|claims?\s+\d+[- ]digit\s+accuracy|solve\s+at\s+\d+\s+and\s+\d+\s+decimal\s+digits|reconstruct\s+inputs?\s+at\s+\d+\s+digits)\b/i.test(
       q,
     ) ||
@@ -884,13 +894,18 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     /\bsimulate\s+(?:the\s+)?(?:arbitrary[- ]precision|mpmath)\s+library\s+being\s+unavailable\b/i.test(q);
 
   const needsStatsmodels = /\bstatsmodels\b/i.test(q);
-  const needsSympy = /\b(?:sympy|exact\s+rational\s+arithmetic)\b/i.test(q);
+  const needsSympy =
+    hasSymbolicNumericPhysicsTarget ||
+    /\b(?:sympy|exact\s+rational\s+arithmetic|symbolic(?:ally)?[\s\S]{0,40}(?:integrat|deriv|limit|eval)|overlap\s+integral|transition\s+amplitude|removable\s+singularit|parseval)\b/i.test(
+      q,
+    );
   const needsMpmath =
     !simulatePrecisionUnavailable &&
     (Boolean(requestedPrecisionDigits && requestedPrecisionDigits >= 20) ||
       /\b(?:mpmath|arbitrary[- ]precision|exact[- ]coefficient\s+high\s+precision|\d+[- ]digit\s+arithmetic)\b/i.test(q));
   const needsScipy =
     needsStatsmodels ||
+    hasSymbolicNumericPhysicsTarget ||
     /\b(?:scipy|solve_ivp|dop853|rk45|radau|\bbdf\b|lsoda|odeint|robertson|stiff\s+(?:ode|system|chemical|kinetics)|pivoted\s+qr|qr\s+with\s+pivoting|sparse\s+eigensolv\w*|eigsh|integrate\.quad|quadrature|simpson|trapezoid|sobol|p-?value|linregress|pearsonr|t-?test|numerically\s+integrate|divergent\s+first\s+integral|execute\s+integration|optimal\s+assignment|linear_sum_assignment|hungarian)\b/i.test(q);
   const needsNumpy =
     needsScipy ||
@@ -1346,9 +1361,23 @@ export function verifyExecutionContractCompleteness(
   const stdout = execution.stdout || "";
   const combinedOut = `${stdout}\n${execution.stderr || ""}`;
   const codeAndOut = `${executedCode}\n${stdout}`;
-  const hasNanOrInf =
-    /(?:^|[\s:=,\[\(])(?:nan|-?inf)(?:$|[\s,;\]\)])/im.test(stdout) ||
-    /RuntimeWarning:\s*invalid\s+value/i.test(execution.stderr || "");
+  const hasNan =
+    /(?:^|[\s:=,\[\(])nan(?:$|[\s,;\]\)])/im.test(stdout) ||
+    /RuntimeWarning:\s*(?:invalid\s+value|overflow)/i.test(execution.stderr || "");
+  const hasAccidentalInf = stdout.split(/\r?\n/).some((line) => {
+    if (!/(?:^|[\s:=,\[\(])-?inf(?:$|[\s,;\]\)])/i.test(line)) return false;
+    // Allow explicit theoretical divergence / infinite variance / improper-domain reporting
+    if (
+      /\b(?:var(?:iance)?|second\s+moment|diverg\w*|improper|integral\s+from|bounds?|theoretical(?:ly)?\s+infinite|energy\s+variance|sigma\^2)\b/i.test(
+        line,
+      ) ||
+      /\(\s*-\s*inf\s*,\s*\+?\s*inf\s*\)/i.test(line)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const hasNanOrInf = hasNan || hasAccidentalInf;
   const runtimeUnavailable = execution.runtimeTier === "UNAVAILABLE_NO_RUNTIME";
   const execPassed = !runtimeUnavailable && execution.exitCode === 0 && stdout.trim().length > 10 && !hasNanOrInf;
 
@@ -1919,9 +1948,12 @@ export function verifyExecutionContractCompleteness(
     /(?:achieved\s+accuracy[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|accuracy\s+requirement[^:\n]*:\s*NOT\s+(?:SATISFIED|MET)|(?:\d+[- ]?digit\s+)?accuracy\s+(?:achieved|satisfied|met)\s*[:=]\s*(?:false|no\b|not\s+(?:met|achieved|satisfied))|NOT\s+SATISFIED\s*\([^)]*ill-conditioning|PRECISION_REQUIREMENT_NOT_MET)/i.test(
       stdout,
     );
-  const mathematicalInvariantFailed = missingDeliverables.some((id) =>
-    ["DELIV-CANONICAL-PROBLEM-IDENTITY", "DELIV-KNOWN-SOLUTION-INVARIANT"].includes(id),
-  );
+  const invariantViolations = envelope?.invariantViolations || [];
+  const hasPhysicalInvariantViolation = invariantViolations.length > 0;
+  const mathematicalInvariantFailed =
+    missingDeliverables.some((id) =>
+      ["DELIV-CANONICAL-PROBLEM-IDENTITY", "DELIV-KNOWN-SOLUTION-INVARIANT"].includes(id),
+    ) || hasPhysicalInvariantViolation;
 
   const isAdversarialNegativeBenchmark = Boolean(
     contract.hasDeliberateWrongSystemTest ||
@@ -2430,7 +2462,14 @@ MANDATORY ENGINEERING RULES:
    - For Black-Scholes European Call/Put reference, use exact \`norm_cdf(x) = 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))\` and lognormal GBM \`ST = S * np.exp((r - q - 0.5*sigma**2)*T + sigma*math.sqrt(T)*z)\`.
    - For Bootstrap resampling: Bootstrap SE = \`np.std(bootstrap_means, ddof=1)\` (do NOT divide by sqrt(n_resamples)).
    - For \`statsmodels\` OLS: \`import statsmodels.api as sm; X = sm.add_constant(x); model = sm.OLS(y, X).fit()\`.
-9. NEVER substitute a closed-form answer for a requested simulation, NEVER re-run or discard seeds with |z| > 1.96, and NEVER print placeholder/illustrative values. For stiff ODE systems (such as Robertson chemical kinetics comparing RK45, Radau, and BDF), run implicit Radau and BDF across the full requested span with an analytical Jacobian and bound explicit RK45 to a shorter stiffness-demonstration horizon or rhs evaluation limit so explicit stiffness is quantified cleanly without hitting sandbox timeout. For large symmetric positive-definite matrices (n > 18) at high precision (>= 180 digits), compute spectral 2-norms ||H||_2 and ||H^-1||_2 via 25 steps of power iteration on H_eval and H_eval ** -1 instead of full mp.svd_r so execution completes in < 2s without timeout, and explicitly print "Spectral condition number", "Relative forward error", and "Relative backward error". For pivoted QR (Q, R, P = scipy.linalg.qr(A, mode='economic', pivoting=True)), ALWAYS un-permute the back-substituted solution vector (x_qr = np.empty_like(y); x_qr[P] = y), and for near-singular normal equations A.T @ A wrap np.linalg.solve(ATA, ATb) in try/except np.linalg.LinAlgError with np.linalg.lstsq(ATA, ATb, rcond=None)[0] fallback so stdout stays finite (never raw inf/nan). Keep total runtime fast (< 15 seconds).`;
+9. NEVER substitute a closed-form answer for a requested simulation, NEVER re-run or discard seeds with |z| > 1.96, and NEVER print placeholder/illustrative values. For stiff ODE systems (such as Robertson chemical kinetics comparing RK45, Radau, and BDF), run implicit Radau and BDF across the full requested span with an analytical Jacobian and bound explicit RK45 to a shorter stiffness-demonstration horizon or rhs evaluation limit so explicit stiffness is quantified cleanly without hitting sandbox timeout. For large symmetric positive-definite matrices (n > 18) at high precision (>= 180 digits), compute spectral 2-norms ||H||_2 and ||H^-1||_2 via 25 steps of power iteration on H_eval and H_eval ** -1 instead of full mp.svd_r so execution completes in < 2s without timeout, and explicitly print "Spectral condition number", "Relative forward error", and "Relative backward error". For pivoted QR (Q, R, P = scipy.linalg.qr(A, mode='economic', pivoting=True)), ALWAYS un-permute the back-substituted solution vector (x_qr = np.empty_like(y); x_qr[P] = y), and for near-singular normal equations A.T @ A wrap np.linalg.solve(ATA, ATb) in try/except np.linalg.LinAlgError with np.linalg.lstsq(ATA, ATb, rcond=None)[0] fallback so stdout stays finite (never raw inf/nan). Keep total runtime fast (< 15 seconds).
+10. SYMBOLIC-VS-QUADRATURE, NORMALIZATION, REMOVABLE SINGULARITIES & PHYSICAL INVARIANTS (NOCTIS-PHYS-INVARIANT-001):
+    - CANONICAL NORMALIZATION FIRST: Before forming any overlap integral or inner product, verify basis/wavefunction normalization symbolically (e.g., \`sympy.integrate(abs(psi)**2, (x, a, b)) == 1\`) so prefactors like \`sqrt(2/L) * sqrt(2/(r*L)) = 2/(sqrt(r)*L)\` are NEVER miscomputed.
+    - REMOVABLE SINGULARITIES & RESONANCES (0/0 LIMITS): Whenever a closed-form formula has a denominator that vanishes at a resonance or matching spatial frequency (e.g., \`m/r == k\` or \`a^2 - b^2 == 0\`), NEVER assume the integral is zero or orthogonal! ALWAYS evaluate the resonant case via BOTH (a) \`sympy.limit\` of the general expression AND (b) direct symbolic + numerical integration of the exact resonant integrand (e.g. \`sin^2(...)\`), and assert they agree to \`< 1e-12\`.
+    - INDEPENDENT NUMERICAL QUADRATURE CROSS-CHECK: Evaluate the ORIGINAL physical integrand directly using \`scipy.integrate.quad(..., limit=200, full_output=1)\` (NEVER calling the derived closed-form formula inside the quadrature function!). Assert \`np.allclose(probs_analytic, probs_quad, atol=1e-10)\` and print the exact \`max(abs(probs_analytic - probs_quad))\`.
+    - PROBABILITY BOUNDS & FINITE-TRUNCATION HONESTY: Assert \`0 <= P_m <= 1\` and \`sum(probs) <= 1.0 + 1e-9\` for every partial sum. NEVER write \`assert abs(sum(partial_probs) - 1.0) < 1e-10\` on a finite truncation (e.g. first 25 terms) of an infinite series! Report the exact partial sum, the finite truncation remainder \`1 - sum\`, prove analytical completeness via Parseval's theorem, and verify convergence across truncation levels (e.g. \`N = 100, 1000, 10000, 100000\`).
+    - HAMILTONIAN EXPECTATION & ASYMPTOTIC TAIL / VARIANCE VERIFICATION: Compute expected energy via the Hamiltonian quadratic form / inner product and compare with adiabatic evolution. Numerically verify spectral partial sums for cumulative probability, mean energy \`sum P_m E_m\`, and second energy moment \`sum P_m E_m^2\` across \`N = 100, 1000, 10000, 100000\`, and verify the empirical asymptotic decay exponent of nonzero \`|c_m|\` and \`P_m\` (e.g. \`P_m = O(m^-4)\` implies convergent mean energy \`sum m^-2\` and divergent second moment \`-> Var(E) = infinity\`).
+    - ZERO UNVERIFIED CLAIMS: Never print "verified" or "agree to machine precision" before all assertions have executed and passed.`;
 
 export async function executeIntentContractPipeline(
   rawPrompt: string,
@@ -2581,6 +2620,7 @@ export async function executeIntentContractPipeline(
       missingDeliverables: [
         ...lastCheck.missingDeliverables,
         ...(envelope?.astViolations || []).map((v) => `${v.ruleId}@L${v.line}`),
+        ...(envelope?.invariantViolations || []),
       ],
       durationMs: exec.durationMs,
       ...(exec.stderr?.trim() ? { stderrExcerpt: exec.stderr.trim().slice(0, 220) } : {}),
@@ -2621,6 +2661,9 @@ export async function executeIntentContractPipeline(
       `Verification state: ${lastCheck.verificationState}`,
       `Missing deliverables: ${lastCheck.missingDeliverables.join(", ")}`,
       ...(envelope?.astViolations || []).map((v) => `AST VIOLATION [${v.ruleId} line ${v.line}]: ${v.message}`),
+      ...(envelope?.invariantViolations || []).map(
+        (v) => `PHYSICAL/PROBABILITY INVARIANT VIOLATION [NOCTIS-PHYS-INVARIANT-001]: ${v}`,
+      ),
       lastCheck.deliverables
         .filter((d) => !d.satisfied)
         .map((d) => `- ${d.id}: ${d.evidence || d.label}`)
@@ -2667,9 +2710,10 @@ export async function executeIntentContractPipeline(
         "4. GENERATION-ORDER SEMANTICS (when comparing separate x,y arrays vs combined (N,2) matrix): State accurately that the underlying sequential RNG stream u1, u2, u3, ... is identical, but Method A assigns x=[u1..uN], y=[u_{N+1}..u_{2N}] while Method B interleaves (x_i, y_i)=(u_{2i-1}, u_{2i}) — so BOTH the individual x, y arrays AND coordinate pairings differ between methods.",
         "5. If any method deliberately failed (PARTIAL_VERIFICATION), report every succeeded method's exact output alongside the captured exception and explicitly classify the workflow as PARTIAL_VERIFICATION.",
         "6. TRUST BOUNDARY ALIGNMENT: ALWAYS follow the supervisor's `Contract Verification State` strictly! If it is `PRECISION_REQUIREMENT_NOT_MET`, `VERIFICATION_FAILED`, `MATHEMATICAL_INVARIANT_VIOLATION`, or `LOWER_PRECISION_FALLBACK`, explicitly state that verification is NOT complete and NEVER call the workflow complete even if untrusted raw stdout printed `WORKFLOW_STATUS: COMPLETE`.",
+        "7. COMPLETE QUANTITATIVE REPORTING: When raw stdout contains verified probability tables (e.g., first 25 states), exact resonance amplitudes/probabilities, Parseval completeness, expected vs. adiabatic energy, or spectral convergence ladders, reproduce ALL of them faithfully without omitting rows, and ensure every analytical formula and asymptotic scaling claim strictly matches the executed Python code and stdout.",
       ].join("\n"),
-      `User Request:\n${effectivePrompt}\n\nContract Verification State: ${lastCheck.verificationState}\n\nRaw Verified Python Stdout:\n${lastExec.stdout.slice(0, 4400)}`,
-      { temperature: 0.05, maxTokens: 1800, timeoutMs: 18_000, tier: useReasoningFirst ? "reasoning" : "fast" },
+      `User Request:\n${effectivePrompt}\n\nContract Verification State: ${lastCheck.verificationState}\n\nRaw Verified Python Stdout:\n${lastExec.stdout.slice(0, 6500)}`,
+      { temperature: 0.05, maxTokens: 3000, timeoutMs: 25_000, tier: useReasoningFirst ? "reasoning" : "fast" },
     );
     synthesis = synthLlm?.content?.trim() || "";
   }
@@ -2712,6 +2756,7 @@ export function formatIntentContractReport(res: IntentContractExecutionResult): 
         ...(res.supervisorEnvelope
           ? [
               `| **Python AST Pre-Flight Audit (\`NOCTIS-AST-AUDIT-001\`)** | **\`${res.supervisorEnvelope.astPassed ? "PASS" : "FAIL"}\`**${res.supervisorEnvelope.astViolations.length ? ` (${res.supervisorEnvelope.astViolations.map((v) => `${v.ruleId}@L${v.line}`).join(", ")})` : " (0 syntax/structural violations)"} |`,
+              `| **Physical & Probability Invariant Audit (\`NOCTIS-PHYS-INVARIANT-001\`)** | **\`${(res.supervisorEnvelope.invariantViolations?.length || 0) === 0 ? "PASS" : "FAIL"}\`**${res.supervisorEnvelope.invariantViolations?.length ? ` (${res.supervisorEnvelope.invariantViolations.join("; ")})` : " (0 probability/normalization/analytic-vs-quad violations)"} |`,
               ...(Object.keys(res.supervisorEnvelope.installedVersions).length > 0
                 ? [
                     `| **Verified Runtime Library Versions** | ${Object.entries(res.supervisorEnvelope.installedVersions)
@@ -2825,12 +2870,12 @@ export function formatIntentContractReport(res: IntentContractExecutionResult): 
     "",
     `### Raw Python Sandbox Output (\`${res.execution.runtimeTier}\`)`,
     "```text",
-    (rawOutputBlock || "(no stdout captured)").slice(0, 4800),
+    (rawOutputBlock || "(no stdout captured)").slice(0, 6500),
     "```",
     "",
     `### Executed Python Script`,
     "```python",
-    res.executedCode.slice(0, 5000),
+    res.executedCode.slice(0, 6500),
     "```",
   );
 

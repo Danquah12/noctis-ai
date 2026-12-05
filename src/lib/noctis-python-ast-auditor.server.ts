@@ -23,6 +23,7 @@ export interface AstViolation {
 export interface SandboxSupervisorEnvelope {
   astPassed: boolean;
   astViolations: AstViolation[];
+  invariantViolations?: string[];
   installedVersions: Record<string, string>;
   uniqueDigests: string[];
   maxSubFloat64Exponent: number | null;
@@ -186,9 +187,65 @@ _digests = sorted(set(h.lower() for h in re.findall(r"\\b[a-fA-F0-9]{64}\\b", _o
 _exps = [int(e) for e in re.findall(r"[1-9](?:\\.\\d+)?e-(\\d{2,3})\\b", _out_txt, re.I) if int(e) >= 35]
 _claims = sorted(set(re.findall(r"\\b(?:VERIFIED_EXECUTION_COMPLETE|ALL_TESTS_PASSED|WORKFLOW_STATUS:\\s*COMPLETE|VALIDATION_SUCCESS)\\b", _out_txt)))
 
+# Independent Runtime Physical & Probability Invariant Audit (NOCTIS-PHYS-INVARIANT-001)
+_INVARIANT_VIOLATIONS = []
+def _to_float_list(_obj):
+    try:
+        if isinstance(_obj, dict) and len(_obj) >= 2:
+            _items = list(_obj.items())
+            try:
+                _items.sort(key=lambda kv: kv[0])
+            except Exception:
+                pass
+            _obj = [v for _, v in _items]
+        if hasattr(_obj, "tolist"):
+            _obj = _obj.tolist()
+        if isinstance(_obj, (list, tuple)) and len(_obj) >= 2:
+            _vals = []
+            for _x in _obj:
+                if isinstance(_x, bool):
+                    return None
+                if isinstance(_x, (int, float)):
+                    _vals.append(float(_x))
+                else:
+                    return None
+            return _vals
+    except Exception:
+        return None
+    return None
+
+_prob_arrays = {}
+for _k, _v in list(_ns.items()):
+    if _k.startswith("_"):
+        continue
+    _kl = _k.lower()
+    if re.search(r"(?:^|_)(?:prob|probs|p_m|pa|pq|probs_analytic|probs_quad|p_analytic|p_quad|probabilities)(?:$|_)", _kl):
+        _arr = _to_float_list(_v)
+        if _arr is not None:
+            _prob_arrays[_kl] = _arr
+            _mn = min(_arr)
+            _mx = max(_arr)
+            _sm = sum(_arr)
+            if _mn < -1e-9 or _mx > 1.0 + 1e-9:
+                _INVARIANT_VIOLATIONS.append(f"PROBABILITY_OUT_OF_BOUNDS:{_k}(min={_mn:.6g},max={_mx:.6g})")
+            if _sm > 1.0 + 1e-6:
+                _INVARIANT_VIOLATIONS.append(f"PROBABILITY_SUM_EXCEEDS_UNITY:{_k}(sum={_sm:.8f}>1.0)")
+
+# Cross-check independent analytical vs quadrature arrays if both exist in namespace
+_analytic_keys = [k for k in _prob_arrays if any(t in k for t in ("analytic", "exact", "pa"))]
+_quad_keys = [k for k in _prob_arrays if any(t in k for t in ("quad", "numeric", "pq"))]
+for _ak in _analytic_keys:
+    for _qk in _quad_keys:
+        _a, _q = _prob_arrays[_ak], _prob_arrays[_qk]
+        if len(_a) == len(_q) and len(_a) >= 2:
+            _md = max(abs(x - y) for x, y in zip(_a, _q))
+            if _md > 1e-6:
+                _INVARIANT_VIOLATIONS.append(f"ANALYTIC_VS_QUAD_MISMATCH:{_ak}_vs_{_qk}(max_diff={_md:.6g})")
+
 _envelope = {
     "astPassed": len(_VIOLATIONS) == 0,
     "astViolations": _VIOLATIONS,
+    "invariantViolations": _INVARIANT_VIOLATIONS,
     "installedVersions": _versions,
     "uniqueDigests": _digests,
     "maxSubFloat64Exponent": max(_exps) if _exps else None,
