@@ -28,7 +28,7 @@ globalThis.fetch = async (input, opts) => {
     if (process.env.TEST_MUTATED_DATASET === "1" && dataset === "HuggingFaceH4/MATH-500") rows[0].row.answer = "112";
     return Response.json({rows});
   }
-  if (process.env.TEST_NO_INFERENCE === "1") throw new Error("UNEXPECTED_INFERENCE");
+  if (process.env.TEST_NO_INFERENCE === "1") process.exit(91);
   if (url.href !== "https://example.invalid/api/noctis" || opts?.method !== "POST") throw new Error("Unexpected request");
   const prompt = JSON.parse(opts.body).turns[0].content;
   if (!/MATH \d|ARC \d/.test(prompt)) throw new Error("Unexpected inference task");
