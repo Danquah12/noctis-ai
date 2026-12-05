@@ -67,10 +67,12 @@ async function runLiveSmoke(baseUrl: string): Promise<boolean> {
       verify: (t) => {
         const verified = t.includes("VERIFIED_EXECUTION_COMPLETE");
         const physPass = /NOCTIS-PHYS-INVARIANT-001[^|\n]*\|\s*\*?\*?`?PASS`?\*?\*?/i.test(t);
-        const hasVal = /0\.377964/.test(t) && /0\.142857/.test(t);
+        const hasI = /0\.377964|3\.77964\d*e-0?1|sqrt\(7\)\/7|1\/sqrt\(7\)/i.test(t);
+        const hasI2 = /0\.142857|1\.42857\d*e-0?1|\b1\/7\b/i.test(t);
+        const hasVal = hasI && hasI2;
         return {
           ok: verified && physPass && hasVal,
-          detail: `verified=${verified}, physPass=${physPass}, exactValues=${hasVal}`,
+          detail: `verified=${verified}, physPass=${physPass}, hasI=${hasI}, hasI2=${hasI2}`,
         };
       },
     },

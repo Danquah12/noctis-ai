@@ -5,11 +5,12 @@ export type DbSource = "neon" | "pglite";
 
 // An empty/whitespace DATABASE_URL (an easy misconfig in deploy UIs) must mean
 // "unset" — otherwise production would silently run on the PGLite fallback.
-// Prefer Supabase Session Pooler (SB_POSTGRES_URL_NON_POOLING, port 5432, ~180ms)
-// over Transaction Pooler (port 6543, which stalls node-postgres handshakes).
+// Prefer Supabase Transaction Pooler (SB_POSTGRES_URL, port 6543) with tight
+// serverless pool limits (max: 2, idleTimeoutMillis: 5s) so concurrent lambdas
+// never exhaust Supabase free-tier's 15-connection session pool.
 const rawDatabaseUrl =
   typeof process !== "undefined"
-    ? process.env.SB_POSTGRES_URL_NON_POOLING || process.env.SB_POSTGRES_URL || process.env.DATABASE_URL
+    ? process.env.SB_POSTGRES_URL || process.env.SB_POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL
     : undefined;
 const databaseUrl =
   rawDatabaseUrl && rawDatabaseUrl.trim() ? rawDatabaseUrl.trim() : undefined;
@@ -23,8 +24,8 @@ function buildPgPoolConfig(rawUrl: string): {
   allowExitOnIdle: boolean;
 } {
   const poolDefaults = {
-    max: 3,
-    idleTimeoutMillis: 10_000,
+    max: 2,
+    idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 8_000,
     allowExitOnIdle: true,
   };

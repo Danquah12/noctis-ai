@@ -139,12 +139,12 @@ const trustedOrigins = (request?: Request): string[] => {
 };
 
 const databaseUrl =
-  env("SB_POSTGRES_URL_NON_POOLING") ?? env("SB_POSTGRES_URL") ?? env("DATABASE_URL");
+  env("SB_POSTGRES_URL") ?? env("SB_POSTGRES_URL_NON_POOLING") ?? env("DATABASE_URL");
 
 function buildAuthPgPool(rawUrl: string): Pool {
   const poolDefaults = {
-    max: 3,
-    idleTimeoutMillis: 10_000,
+    max: 2,
+    idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 8_000,
     allowExitOnIdle: true,
   };
