@@ -14,6 +14,7 @@ import {
   resolveNoctisTargetLanguage,
 } from "./global-localization.ts";
 import { architectIntelligenceGadget } from "./noctis-architect-engine.ts";
+import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
 
 describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
   it("covers 195+ countries across all 7 regions and 105+ world languages with valid defaults and RTL flags", () => {
@@ -120,5 +121,15 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
       "Design a 4-bedroom modern house floor plan on a 70x130 ft lot with 3 bathrooms.",
     );
     assert.ok(realDesign && realDesign.length > 500, "Real residential house-design request must still trigger Architectural Intelligence Engine");
+
+    const solarRoute = classifyNoctisIntent(
+      "Explain how solar panels generate electricity and give a quick numeric example for a 5 kW home system.",
+    );
+    assert.notEqual(solarRoute.routeId, "architect", `Solar prompt must not route to architect (got ${solarRoute.routeId})`);
+
+    const realDesignRoute = classifyNoctisIntent(
+      "Design a 4-bedroom modern house floor plan on a 70x130 ft lot with 3 bathrooms.",
+    );
+    assert.equal(realDesignRoute.routeId, "architect");
   });
 });

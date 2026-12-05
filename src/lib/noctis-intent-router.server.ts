@@ -165,14 +165,17 @@ const GLOBAL_NAV_RE =
 const EXPLICIT_SOFTWARE_WEB_NOUN_RE =
   /\b(?:web\s*site|website|web\s*page|webpage|landing\s*page|html\s*page|homepage|home\s*page|storefront|web\s*app|web\s+application|portal|marketplace|e-?commerce|saas|booking\s+page|react\s+(?:app|component)|nextjs)\b/i;
 
+const ARCHITECT_EXPLICIT_DELIVERABLE_RE =
+  /\b(?:floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design|3d\s+house|ifc\s*4|buildingsmart|building\s+code|setback|elevations?|door\s+and\s+window\s+schedule|\d+\s*(?:-|\s)?(?:bed(?:room)?s?|br)\b)\b/i;
+
 const ARCHITECT_NON_BUILDING_EXCLUDE_RE =
-  /\b(?:data\s+warehouse|clearing\s*house|white\s+house|house\s+of\s+representatives|in-house\s+team)\b/i;
+  /\b(?:data\s+warehouse|clearing\s*house|white\s+house|house\s+of\s+representatives|in-house\s+team|home\s+(?:solar|system|network|router|wi-?fi|server|lab|battery|inverter|energy|power|office|automation|page|screen|appliance|ev\s+charger|theater)|solar\s+panels?|photovoltaic|generate\s+(?:electricity|power|energy|current|voltage|heat|revenue|leads|ideas|examples|code|income|traffic|data|reports?|summaries))\b|^\s*(?:explain|how\s+do(?:es)?|what\s+(?:is|are)|why\s+do(?:es)?|describe\s+how)\b/i;
 
 const ARCHITECT_EXPLICIT_RE =
   /\b(?:design\s+houses?\s+like\s+(?:a\s+|an\s+)?(?:professional\s+)?architect|architectural\s+intelligence\s+(?:system|engine)|noctis\s+architect|noctis-arch-001|architectural\s+validation\s+challenge|arch-at-\d+|arch-bench-\d+|ifcopenshell|ifc\s*4\.3|buildingsmart\s+ids|ghana\s+building\s+code|gs\s*1207|uganda\s+national\s+building\s+code|sheet\s+a-101|4-sheet\s+cad|door\s+and\s+window\s+schedule|room[-\s]adjacency\s+matrix|parametric\s+house\s+generator|residential\s+design\s+feasibility\s+report|(?:12\s*[x×]\s*12|enlarge\s+(?:a\s+|the\s+)?bedroom|resize\s+(?:a\s+|the\s+)?bedroom)[\s\S]{0,60}(?:\d+\s*[x×]\s*\d+|circulation|footprint|joist|schedule))\b/i;
 
 const ARCHITECT_RESIDENTIAL_RE =
-  /\b(?:design|create|build|generate|draw|plan|draft|sketch|layout|model)\b[\s\S]{0,120}\b(?:house|home|residence|villa|bungalow|duplex|cottage|townhouse|apartment\s+building|floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design)\b|\b(?:\d+|two|three|four|five|six|seven|eight)\s*(?:-|\s)?(?:bed(?:room)?s?|br)\b[\s\S]{0,100}\b(?:house|home|residence|villa|bungalow|duplex|floor\s+plan|blueprint|bath(?:room)?s?|ba\b|lot\b|plot\b|sq\.?\s*ft|m²|m2)\b/i;
+  /\b(?:design|create|build|draw|plan|draft|sketch|layout|model)\b[\s\S]{0,120}\b(?:house|home|residence|villa|bungalow|duplex|cottage|townhouse|apartment\s+building|floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design)\b|\bgenerate\b[\s\S]{0,120}\b(?:floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design|3d\s+house|villa|bungalow|duplex)\b|\b(?:\d+|two|three|four|five|six|seven|eight)\s*(?:-|\s)?(?:bed(?:room)?s?|br)\b[\s\S]{0,100}\b(?:house|home|residence|villa|bungalow|duplex|floor\s+plan|blueprint|bath(?:room)?s?|ba\b|lot\b|plot\b|sq\.?\s*ft|m²|m2)\b/i;
 
 const LEX_CROSS_BORDER_RE =
   /\b(?:noctis-lex-001|cross-border\s+conflict[-\s]of[-\s]laws|regulatory\s+harmonization|gdpr\s+(?:vs|versus|and)\s+hipaa|eu\s+ai\s+act\s+conflict)\b/i;
@@ -387,7 +390,8 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     !EXPLICIT_SOFTWARE_WEB_NOUN_RE.test(prompt) &&
     (matchesAnyArchitect40BenchmarkPrompt(prompt) ||
       ARCHITECT_EXPLICIT_RE.test(prompt) ||
-      (!ARCHITECT_NON_BUILDING_EXCLUDE_RE.test(prompt) && ARCHITECT_RESIDENTIAL_RE.test(prompt)));
+      ((ARCHITECT_EXPLICIT_DELIVERABLE_RE.test(prompt) || !ARCHITECT_NON_BUILDING_EXCLUDE_RE.test(prompt)) &&
+        ARCHITECT_RESIDENTIAL_RE.test(prompt)));
 
   if (
     isArchitectIntent &&
