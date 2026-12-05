@@ -267,6 +267,21 @@ export function SignedOutScreen({ quiet = false }: { quiet?: boolean }) {
         const message = caught instanceof Error ? caught.message : "";
         if (mode === "up" && /already registered/i.test(message)) {
           alreadyRegistered = true;
+        } else if (mode === "up" && !/valid email|at least \d+ characters/i.test(message)) {
+          // Graceful fallback directly to same-origin Better Auth signUp.email
+          // so stale serverFn hashes or transient middleware glitches never block registration.
+          const direct = await authClient.signUp.email({
+            email: wanted,
+            password: typedPassword,
+            name: effectiveName,
+          }).catch(() => null);
+          if (direct?.data?.user) {
+            saved = { email: wanted, name: effectiveName, created: true };
+          } else if (direct?.error && /already exists|already registered|use another email/i.test(direct.error.message || "")) {
+            alreadyRegistered = true;
+          } else {
+            throw caught;
+          }
         } else {
           throw caught;
         }

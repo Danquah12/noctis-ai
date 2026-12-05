@@ -13,6 +13,7 @@ import {
   resolveLanguage,
   resolveNoctisTargetLanguage,
 } from "./global-localization.ts";
+import { architectIntelligenceGadget } from "./noctis-architect-engine.ts";
 
 describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
   it("covers 195+ countries across all 7 regions and 105+ world languages with valid defaults and RTL flags", () => {
@@ -97,5 +98,27 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
 
     const nativeFrench = "La gravité est une force fondamentale qui attire tous les objets possédant une masse les uns vers les autres dans l'univers.";
     assert.equal(replyNeedsTranslationToTarget(nativeFrench, resolveLanguage("fr")), false);
+  });
+
+  it("does not hijack non-architectural home/solar/energy questions into the BIM house-design engine while preserving real house designs", () => {
+    assert.equal(
+      architectIntelligenceGadget(
+        "Explain how solar panels generate electricity and give a quick numeric example for a 5 kW home system.",
+      ),
+      null,
+    );
+    assert.equal(
+      architectIntelligenceGadget("How do you build a home Wi-Fi network with two access points?"),
+      null,
+    );
+    assert.equal(
+      architectIntelligenceGadget("Explain how heat pumps generate heat for a home energy system."),
+      null,
+    );
+
+    const realDesign = architectIntelligenceGadget(
+      "Design a 4-bedroom modern house floor plan on a 70x130 ft lot with 3 bathrooms.",
+    );
+    assert.ok(realDesign && realDesign.length > 500, "Real residential house-design request must still trigger Architectural Intelligence Engine");
   });
 });

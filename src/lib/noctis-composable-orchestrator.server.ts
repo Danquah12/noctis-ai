@@ -34,7 +34,7 @@ export async function runComposableComplianceTools(
   const needsDodOverlay = /\b(?:itar|cnssi\s*1253|dod\b|defense\s+technical\s+data|dfars|cmmc|il[456])\b/i.test(q);
   const needsPdfChunks =
     opts.allowDbQueries !== false &&
-    Boolean(process.env.DATABASE_URL?.trim()) &&
+    Boolean(process.env.SB_POSTGRES_URL?.trim() || process.env.SB_POSTGRES_URL_NON_POOLING?.trim() || process.env.DATABASE_URL?.trim()) &&
     q.length >= 25;
 
   const [pdfRecords] = await Promise.all([

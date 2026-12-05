@@ -2520,15 +2520,30 @@ export function architectIntelligenceGadget(question: string): string | null {
       q,
     );
 
-  const hasNonBuildingFalsePositive = /\b(data\s+warehouse|clearing\s*house|white\s+house|house\s+of\s+representatives|in-house\s+team)\b/i.test(
-    q,
-  );
+  const hasExplicitArchitecturalDeliverable =
+    /\b(?:floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design|3d\s+house|ifc\s*4|buildingsmart|building\s+code|setback|elevations?|door\s+and\s+window\s+schedule|\d+\s*(?:-|\s)?(?:bed(?:room)?s?|br)\b)\b/i.test(
+      q,
+    );
+
+  const hasNonBuildingFalsePositive =
+    /\b(data\s+warehouse|clearing\s*house|white\s+house|house\s+of\s+representatives|in-house\s+team)\b/i.test(q) ||
+    (!hasExplicitArchitecturalDeliverable &&
+      (/\b(?:home\s+(?:solar|system|network|router|wi-?fi|server|lab|battery|inverter|energy|power|office|automation|page|screen|appliance|ev\s+charger|theater)|solar\s+panels?|photovoltaic|kwh|kilowatt)\b/i.test(
+        q,
+      ) ||
+        /\bgenerate\s+(?:electricity|power|energy|current|voltage|heat|revenue|leads|ideas|examples|code|income|traffic|data|reports?|summaries)\b/i.test(
+          q,
+        ) ||
+        /^\s*(?:explain|how\s+do(?:es)?|what\s+(?:is|are)|why\s+do(?:es)?|describe\s+how)\b/i.test(q)));
 
   const asksHouseDesign =
     !hasNonBuildingFalsePositive &&
-    (/\b(?:design|create|build|generate|draw|plan|draft|sketch|layout|model)\b[\s\S]{0,120}\b(?:house|home|residence|villa|bungalow|duplex|cottage|townhouse|apartment\s+building|floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design)\b/i.test(
+    (/\b(?:design|create|build|draw|plan|draft|sketch|layout|model)\b[\s\S]{0,120}\b(?:house|home|residence|villa|bungalow|duplex|cottage|townhouse|apartment\s+building|floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design)\b/i.test(
       q,
     ) ||
+      /\bgenerate\b[\s\S]{0,120}\b(?:floor\s+plan|house\s+plan|building\s+plan|architectural\s+plan|architectural\s+package|cad\s+blueprint|blueprint|bim\s+model|house\s+design|3d\s+house|villa|bungalow|duplex)\b/i.test(
+        q,
+      ) ||
       /\b(?:\d+|two|three|four|five|six|seven|eight)\s*(?:-|\s)?(?:bed(?:room)?s?|br)\b[\s\S]{0,100}\b(?:house|home|residence|villa|bungalow|duplex|floor\s+plan|blueprint|bath(?:room)?s?|ba\b|lot\b|sq\.?\s*ft)/i.test(
         q,
       ) ||

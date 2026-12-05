@@ -41,7 +41,10 @@ let pgvectorChecked: boolean | null = null;
 export async function resolveNdkrsBackend(): Promise<{ sql: NdkrsSql; dbSource: "neon" | "pglite" }> {
   if (!resolvedBackendPromise) {
     resolvedBackendPromise = (async () => {
-      const hasDatabaseUrl = Boolean(typeof process !== "undefined" && process.env.DATABASE_URL?.trim());
+      const hasDatabaseUrl = Boolean(
+        typeof process !== "undefined" &&
+          (process.env.SB_POSTGRES_URL?.trim() || process.env.SB_POSTGRES_URL_NON_POOLING?.trim() || process.env.DATABASE_URL?.trim()),
+      );
       const hasViteGlob = typeof (import.meta as unknown as { glob?: unknown }).glob === "function";
 
       if (hasDatabaseUrl || hasViteGlob) {
