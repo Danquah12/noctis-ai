@@ -18,12 +18,28 @@ import { dirname, join } from "node:path";
 import pg from "pg";
 import { pendingMigrations } from "./migration-plan.mjs";
 
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
+const rawDbUrl =
+  process.env.SB_POSTGRES_URL_NON_POOLING?.trim() ||
+  process.env.SB_POSTGRES_URL?.trim() ||
+  process.env.DATABASE_URL?.trim();
+if (!rawDbUrl) {
   console.log(
     "[migrate] DATABASE_URL not set — skipping (the PGLite fallback migrates itself).",
   );
   process.exit(0);
+}
+
+function buildMigratePoolConfig(rawUrl) {
+  const isSupabase = /supabase\.(?:co|com)|pooler\.supabase/i.test(rawUrl);
+  if (!isSupabase) return { connectionString: rawUrl, max: 1 };
+  try {
+    const u = new URL(rawUrl);
+    u.searchParams.delete("sslmode");
+    u.searchParams.delete("supa");
+    return { connectionString: u.toString(), ssl: { rejectUnauthorized: false }, max: 1 };
+  } catch {
+    return { connectionString: rawUrl, ssl: { rejectUnauthorized: false }, max: 1 };
+  }
 }
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations");
@@ -42,7 +58,7 @@ async function main() {
     return;
   }
 
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
+  const pool = new pg.Pool(buildMigratePoolConfig(rawDbUrl));
   const client = await pool.connect();
   try {
     await client.query(

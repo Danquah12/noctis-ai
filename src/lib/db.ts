@@ -5,10 +5,26 @@ export type DbSource = "neon" | "pglite";
 
 // An empty/whitespace DATABASE_URL (an easy misconfig in deploy UIs) must mean
 // "unset" — otherwise production would silently run on the PGLite fallback.
+// Prefer Supabase Postgres (SB_POSTGRES_URL) when provisioned alongside Neon.
 const rawDatabaseUrl =
-  typeof process !== "undefined" ? process.env.DATABASE_URL : undefined;
+  typeof process !== "undefined"
+    ? process.env.SB_POSTGRES_URL || process.env.DATABASE_URL
+    : undefined;
 const databaseUrl =
-  rawDatabaseUrl && rawDatabaseUrl.trim() ? rawDatabaseUrl : undefined;
+  rawDatabaseUrl && rawDatabaseUrl.trim() ? rawDatabaseUrl.trim() : undefined;
+
+function buildPgPoolConfig(rawUrl: string): { connectionString: string; ssl?: { rejectUnauthorized: boolean } } {
+  const isSupabase = /supabase\.(?:co|com)|pooler\.supabase/i.test(rawUrl);
+  if (!isSupabase) return { connectionString: rawUrl };
+  try {
+    const u = new URL(rawUrl);
+    u.searchParams.delete("sslmode");
+    u.searchParams.delete("supa");
+    return { connectionString: u.toString(), ssl: { rejectUnauthorized: false } };
+  } catch {
+    return { connectionString: rawUrl, ssl: { rejectUnauthorized: false } };
+  }
+}
 
 /**
  * Active backend: real **Neon** when `DATABASE_URL` is set (deployed / configured
@@ -93,7 +109,7 @@ function createNeonSql(): Promise<Sql> {
     types.setTypeParser(OID_INT8, Number);
     types.setTypeParser(OID_DATE, identity);
     types.setTypeParser(OID_INTERVAL, identity);
-    const pool = new Pool({ connectionString: databaseUrl });
+    const pool = new Pool(buildPgPoolConfig(databaseUrl!));
     return toSql(async <T>(text: string, params: unknown[]) => {
       const res = await pool.query(text, params);
       return res.rows as T[];
