@@ -20,7 +20,7 @@ function cleanImages(value: unknown) {
 }
 
 export const askNoctis = createServerFn({ method: "POST" })
-  .validator((input: { turns?: VibeTurn[]; desk?: unknown; think?: unknown; code?: unknown; skill?: unknown; depth?: unknown; level?: unknown; context?: unknown; language?: unknown; engine?: unknown; brain?: unknown; plainRewrite?: unknown }) => {
+  .validator((input: { turns?: VibeTurn[]; desk?: unknown; think?: unknown; code?: unknown; skill?: unknown; depth?: unknown; level?: unknown; context?: unknown; language?: unknown; country?: unknown; engine?: unknown; brain?: unknown; plainRewrite?: unknown }) => {
     const turns: VibeTurn[] = [];
     if (Array.isArray(input?.turns)) {
       for (const turn of input.turns) {
@@ -44,7 +44,8 @@ export const askNoctis = createServerFn({ method: "POST" })
       depth: input?.depth === "deep" ? ("deep" as const) : ("plain" as const),
       level,
       context: typeof input?.context === "string" ? input.context.slice(0, 1800) : "",
-      language: typeof input?.language === "string" ? input.language.trim().slice(0, 40) : "English",
+      language: typeof input?.language === "string" ? input.language.trim().slice(0, 80) : "English",
+      country: typeof input?.country === "string" ? input.country.trim().slice(0, 16) : "",
       engine: resolveNoctisEngine(input?.engine).id,
       brain: input?.brain && typeof input.brain === "object" ? {
         provider: typeof (input.brain as any).provider === "string" ? (input.brain as any).provider : "gemini",
@@ -89,7 +90,7 @@ export const askNoctis = createServerFn({ method: "POST" })
     } catch {
       baked = "";
     }
-    return vibeReply(data.turns, baked, { desk: data.desk, think: data.think, code: data.code, plainRewrite: data.plainRewrite, skill: data.skill, depth: data.depth, level: data.level, context: data.context, language: data.language, engine: data.engine, brain: data.brain });
+    return vibeReply(data.turns, baked, { desk: data.desk, think: data.think, code: data.code, plainRewrite: data.plainRewrite, skill: data.skill, depth: data.depth, level: data.level, context: data.context, language: data.language, country: data.country, engine: data.engine, brain: data.brain });
   });
 
 async function bakedKey() {

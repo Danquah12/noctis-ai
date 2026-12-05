@@ -2,31 +2,54 @@ import { create } from "zustand";
 import { BASE } from "@/lib/locale-base";
 import { EXTRA } from "@/lib/locale-extra";
 import { PACK } from "@/lib/locale-pack";
+import {
+  RTL_LANG_CODES,
+  WORLD_LANGUAGES,
+  resolveCountry,
+  resolveLanguage,
+} from "@/lib/global-localization";
 
-export const LANGS = [
-  { id: "en", native: "English", short: "EN", dir: "ltr" },
-  { id: "es", native: "Español", short: "ES", dir: "ltr" },
-  { id: "fr", native: "Français", short: "FR", dir: "ltr" },
-  { id: "pt", native: "Português", short: "PT", dir: "ltr" },
-  { id: "de", native: "Deutsch", short: "DE", dir: "ltr" },
-  { id: "ar", native: "العربية", short: "ع", dir: "rtl" },
-  { id: "zh", native: "中文", short: "中文", dir: "ltr" },
-  { id: "hi", native: "हिन्दी", short: "हिं", dir: "ltr" },
-  { id: "ko", native: "한국어", short: "한", dir: "ltr" },
-  { id: "ja", native: "日本語", short: "日", dir: "ltr" },
-  { id: "sw", native: "Kiswahili", short: "SW", dir: "ltr" },
-  { id: "tw", native: "Twi", short: "TW", dir: "ltr" },
-] as const;
+export const LANGS = WORLD_LANGUAGES.map((l) => ({
+  id: l.code,
+  name: l.name,
+  native: l.nativeName,
+  short: l.code.toUpperCase().slice(0, 4),
+  dir: (l.rtl || RTL_LANG_CODES.has(l.code) ? "rtl" : "ltr") as "ltr" | "rtl",
+}));
 
-export type LangId = (typeof LANGS)[number]["id"];
+export type LangId = string;
 
 const KEY = "noctis-lang";
-const KEEP = new Set(["Noctis", "XP", "University of Ghana"]);
+const COUNTRY_KEY = "noctis-country";
+const COOKIE_LANG = "vl_global_lang_v1";
+const COOKIE_COUNTRY = "vl_global_country_v1";
+const KEEP = new Set(["Noctis", "Noctis AI", "XP", "University of Ghana", "Bazaar", "VibeLoop", "ConnectIn", "DStrike"]);
 
 let active: LangId = "en";
+let activeCountryCode = "US";
 
 export function isLang(value: string | null | undefined): value is LangId {
-  return LANGS.some((row) => row.id === value);
+  if (!value || !value.trim()) return false;
+  const resolved = resolveLanguage(value);
+  return Boolean(resolved && resolved.code);
+}
+
+function staticDictKey(code: string): string {
+  const lower = code.toLowerCase();
+  if (lower === "ak" || lower === "tw") return "tw";
+  if (lower === "zh-cn" || lower === "zh-tw" || lower === "zh") return "zh";
+  return lower;
+}
+
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? decodeURIComponent(m[1]!) : null;
+}
+
+function writeCookie(name: string, value: string) {
+  if (typeof document === "undefined") return;
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; samesite=lax`;
 }
 
 const THEME: Record<string, Record<string, string>> = {
@@ -178,37 +201,122 @@ const THEME: Record<string, Record<string, string>> = {
 export function vt(text: string) {
   if (!text || active === "en") return text;
   if (KEEP.has(text)) return text;
-  return BASE[active]?.[text] || THEME[active]?.[text] || EXTRA[active]?.[text] || PACK[active]?.[text] || text;
+  const k = staticDictKey(active);
+  return BASE[k]?.[text] || THEME[k]?.[text] || EXTRA[k]?.[text] || PACK[k]?.[text] || text;
 }
 
 export function readLang(): LangId {
-  if (typeof localStorage === "undefined") return "en";
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (isLang(raw)) return raw;
-  } catch {
-    /* ignore */
+  if (typeof window !== "undefined") {
+    try {
+      const qs = new URLSearchParams(window.location.search).get("lang");
+      if (qs && qs.trim()) return resolveLanguage(qs).code;
+    } catch {}
   }
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(KEY) || localStorage.getItem("vibetok-lang");
+      if (raw && raw.trim()) return resolveLanguage(raw).code;
+    } catch {}
+  }
+  const cookieVal = readCookie(COOKIE_LANG);
+  if (cookieVal && cookieVal.trim()) return resolveLanguage(cookieVal).code;
   return "en";
 }
 
-export function applyLang(lang: LangId) {
-  active = lang;
-  if (typeof document === "undefined") return;
-  const row = LANGS.find((item) => item.id === lang);
-  document.documentElement.lang = lang === "zh" ? "zh-Hans" : lang;
-  document.documentElement.dir = row?.dir ?? "ltr";
+export function readCountry(): string {
+  if (typeof window !== "undefined") {
+    try {
+      const qs = new URLSearchParams(window.location.search).get("country");
+      if (qs && qs.trim()) return resolveCountry(qs).code;
+    } catch {}
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(COUNTRY_KEY);
+      if (raw && raw.trim()) return resolveCountry(raw).code;
+    } catch {}
+  }
+  const cookieVal = readCookie(COOKIE_COUNTRY);
+  if (cookieVal && cookieVal.trim()) return resolveCountry(cookieVal).code;
+  return "US";
 }
 
-export const useLocale = create<{ lang: LangId; setLang: (lang: LangId) => void }>((set) => ({
+export function applyLang(lang: LangId, countryCode?: string) {
+  const resolvedLang = resolveLanguage(lang);
+  const resolvedCountry = resolveCountry(countryCode || activeCountryCode);
+  active = resolvedLang.code;
+  activeCountryCode = resolvedCountry.code;
+  if (typeof document === "undefined") return;
+  const isRtl = Boolean(resolvedLang.rtl || RTL_LANG_CODES.has(resolvedLang.code));
+  document.documentElement.lang = resolvedLang.code === "zh-CN" ? "zh-Hans" : resolvedLang.code;
+  document.documentElement.dir = isRtl ? "rtl" : "ltr";
+  document.documentElement.setAttribute("data-noctis-lang", resolvedLang.code);
+  document.documentElement.setAttribute("data-noctis-country", resolvedCountry.code);
+  document.documentElement.setAttribute("data-vl-lang", resolvedLang.code);
+  document.documentElement.setAttribute("data-vl-country", resolvedCountry.code);
+  writeCookie(COOKIE_LANG, resolvedLang.code);
+  writeCookie(COOKIE_COUNTRY, resolvedCountry.code);
+  if (typeof window !== "undefined") {
+    const detail = {
+      country: resolvedCountry.code,
+      countryName: resolvedCountry.name,
+      lang: resolvedLang.code,
+      langName: resolvedLang.name,
+      nativeName: resolvedLang.nativeName,
+      currency: resolvedCountry.currency,
+      currencySymbol: resolvedCountry.currencySymbol,
+      rtl: isRtl,
+    };
+    window.dispatchEvent(new CustomEvent("noctis:locale-changed", { detail }));
+    window.dispatchEvent(new CustomEvent("vl:locale-changed", { detail }));
+  }
+}
+
+export const useLocale = create<{
+  lang: LangId;
+  country: string;
+  pickerOpen: boolean;
+  setLang: (lang: LangId) => void;
+  setCountry: (countryCode: string, autoSwitchLang?: boolean) => void;
+  setCountryAndLang: (countryCode: string, langCode: LangId) => void;
+  openPicker: () => void;
+  closePicker: () => void;
+}>((set, get) => ({
   lang: "en",
+  country: "US",
+  pickerOpen: false,
   setLang: (lang) => {
-    applyLang(lang);
+    const resolved = resolveLanguage(lang).code;
+    const country = get().country;
+    applyLang(resolved, country);
     try {
-      localStorage.setItem(KEY, lang);
-    } catch {
-      /* ignore */
-    }
-    set({ lang });
+      localStorage.setItem(KEY, resolved);
+      localStorage.setItem("vibetok-lang", resolved);
+    } catch {}
+    set({ lang: resolved });
   },
+  setCountry: (countryCode, autoSwitchLang = true) => {
+    const c = resolveCountry(countryCode);
+    const nextLang = autoSwitchLang ? resolveLanguage(c.defaultLang).code : get().lang;
+    applyLang(nextLang, c.code);
+    try {
+      localStorage.setItem(COUNTRY_KEY, c.code);
+      localStorage.setItem(KEY, nextLang);
+      localStorage.setItem("vibetok-lang", nextLang);
+    } catch {}
+    set({ country: c.code, lang: nextLang });
+  },
+  setCountryAndLang: (countryCode, langCode) => {
+    const c = resolveCountry(countryCode);
+    const l = resolveLanguage(langCode);
+    applyLang(l.code, c.code);
+    try {
+      localStorage.setItem(COUNTRY_KEY, c.code);
+      localStorage.setItem(KEY, l.code);
+      localStorage.setItem("vibetok-lang", l.code);
+    } catch {}
+    set({ country: c.code, lang: l.code });
+  },
+  openPicker: () => set({ pickerOpen: true }),
+  closePicker: () => set({ pickerOpen: false }),
 }));

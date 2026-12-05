@@ -48,6 +48,13 @@ import {
   verifyAndEnrichSpecialistDomainOutput,
 } from "./noctis-domain-verifier.server.ts";
 import { inferNaturalLanguage200Domains } from "./noctis-200d-natural-router.ts";
+import {
+  replyNeedsTranslationToTarget,
+  resolveCountry,
+  resolveLanguage,
+  resolveNoctisTargetLanguage,
+  type LanguageSpec,
+} from "./global-localization.ts";
 
 export type VibeTurn = { role: "user" | "assistant"; content: string; images?: string[] };
 
@@ -899,26 +906,112 @@ function isImageData(value: string) {
   return /^https:\/\/\S+$/i.test(value) && value.length < 800 && !/\.(mp4|webm|mov)(\?|$)/i.test(value);
 }
 
-const SPOKEN_LANGUAGES = new Set([
-  "english", "spanish", "french", "german", "arabic", "chinese", "mandarin", "cantonese",
-  "twi", "akan", "ga", "ewe", "hausa", "yoruba", "igbo", "swahili", "amharic", "zulu",
-  "portuguese", "italian", "russian", "japanese", "korean", "hindi", "urdu", "bengali",
-  "dutch", "turkish", "polish", "vietnamese", "thai", "indonesian", "malay", "tagalog",
-  "hebrew", "greek", "latin", "persian", "farsi", "ukrainian", "romanian", "czech", "swedish",
-]);
-
 function languageNow(question: string, chosen: string) {
-  const named = question.match(
-    /\b(?:speak|answer|respond|write|teach|instruct|explain|lesson|say|talk)\b[\s\S]{0,70}?\b(?:in|into|en|auf)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)/i,
-  );
-  const raw = (named?.[1] || "").replace(/\b(?:please|for me|now)\b/gi, "").trim();
-  if (raw && SPOKEN_LANGUAGES.has(raw.toLowerCase())) return raw.slice(0, 40);
-  return (chosen || "English").trim().slice(0, 40) || "English";
+  const spec = resolveNoctisTargetLanguage(question, chosen);
+  if (spec.code === "en") return "English";
+  return `${spec.name} (${spec.nativeName})`;
 }
 
-function withLanguage(text: string, spoken: string) {
-  if (!spoken || spoken.toLowerCase() === "english") return text;
-  return `${text}\n\nTeach, instruct, and answer entirely in ${spoken}. Do not answer in English unless they asked for both.`;
+function withLanguage(text: string, spoken: string, countryCode?: string) {
+  const spec = resolveLanguage(spoken);
+  const country = countryCode ? resolveCountry(countryCode) : null;
+  const countryHint =
+    country && country.code !== "US"
+      ? ` User region context: ${country.name} (${country.code}, currency ${country.currency} ${country.currencySymbol}).`
+      : "";
+  if (spec.code === "en") {
+    return countryHint ? `${text}\n\n${countryHint.trim()}` : text;
+  }
+  return `${text}\n\nMANDATORY GLOBAL LANGUAGE DIRECTIVE: Teach, instruct, and answer entirely in ${spec.name} (${spec.nativeName}, BCP-47: ${spec.code}).${countryHint} Write all prose, headings, explanations, and summaries naturally in ${spec.name}, while preserving exact numbers, mathematical equations, fenced code blocks, URLs, and verification status tokens unchanged. Do not answer in English unless the user explicitly asked for both languages.`;
+}
+
+async function translateMarkdownPreservingCode(
+  visibleBody: string,
+  targetLang: LanguageSpec,
+): Promise<string | null> {
+  const codeBlocks: string[] = [];
+  const protectedBody = visibleBody.replace(/```[\s\S]*?```/g, (block) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(block);
+    return `[[NOCTIS_CODE_BLOCK_${idx}]]`;
+  });
+
+  const restoreCodeBlocks = (txt: string) =>
+    txt.replace(/\[\[NOCTIS_CODE_BLOCK_(\d+)\]\]/g, (_m, n) => codeBlocks[Number(n)] ?? _m);
+
+  try {
+    const { callNoctisActiveLlm } = await import("./noctis-sovereign-llm.server.ts");
+    const sys = [
+      `You are Noctis Global Multilingual Translator. Translate the markdown response accurately into natural, idiomatic ${targetLang.name} (${targetLang.nativeName}, BCP-47: ${targetLang.code}).`,
+      `STRICT PRESERVATION RULES:`,
+      `1. Keep EVERY placeholder token like [[NOCTIS_CODE_BLOCK_0]] verbatim on its own line.`,
+      `2. Keep ALL inline code inside backticks (\`...\`), verification tags (\`VERIFIED_EXECUTION_COMPLETE\`, \`SIMPSONS_PARADOX_CONFIRMED\`, \`OR_MH\`, \`PASS\`, \`FAIL\`), SHA-256 hashes, exact numbers, mathematical symbols, LaTeX formulas, and URLs 100% unchanged.`,
+      `3. Keep the exact markdown structure (headings, tables, bullet lists, bolding). Do not omit rows, numbers, or warnings.`,
+      `4. Output ONLY the translated markdown with zero preamble or commentary.`,
+    ].join("\n");
+    const res = await callNoctisActiveLlm(sys, protectedBody.slice(0, 14_000), {
+      temperature: 0.05,
+      maxTokens: 3800,
+      timeoutMs: 22_000,
+      tier: "fast",
+    });
+    const out = (res?.content || "").trim();
+    if (out.length > Math.min(20, protectedBody.length * 0.25)) {
+      return restoreCodeBlocks(out);
+    }
+  } catch {
+    // Fall through to lightweight public translate fallback for short replies
+  }
+
+  // Tier 2 fallback for short non-code replies via Google clients5 (covers all 106+ world languages)
+  if (protectedBody.length <= 2500) {
+    try {
+      const tl = targetLang.code === "gaa" ? "ak" : targetLang.code;
+      const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=${encodeURIComponent(
+        tl,
+      )}&q=${encodeURIComponent(protectedBody)}`;
+      const res = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const translated =
+          Array.isArray(data) && typeof data[0] === "string"
+            ? data[0]
+            : Array.isArray(data?.[0]) && typeof data[0][0] === "string"
+              ? data[0][0]
+              : "";
+        if (translated.trim()) {
+          return restoreCodeBlocks(translated.trim());
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
+export async function ensureReplyMatchesTargetLanguage(
+  rawReply: string,
+  targetLang: LanguageSpec,
+): Promise<string> {
+  if (!rawReply || targetLang.code === "en") return rawReply;
+  const parsedRoute = parseRouteStamp(rawReply);
+  const thinkMatch = parsedRoute.cleanText.match(/^<think>([\s\S]*?)<\/think>\s*/i);
+  const thinkPrefix = thinkMatch ? thinkMatch[0] : "";
+  const visibleBody = thinkMatch
+    ? parsedRoute.cleanText.slice(thinkMatch[0].length)
+    : parsedRoute.cleanText;
+
+  if (!replyNeedsTranslationToTarget(visibleBody, targetLang)) {
+    return rawReply;
+  }
+
+  const translated = await translateMarkdownPreservingCode(visibleBody, targetLang);
+  if (!translated) return rawReply;
+
+  const rebuilt = `${thinkPrefix}${translated}`;
+  return parsedRoute.stamp ? attachRouteStamp(rebuilt, parsedRoute.stamp, false) : rebuilt;
 }
 
 function toChatMessage(turn: VibeTurn, isLatestAssistant = false): ChatMessage {
@@ -1063,7 +1156,7 @@ async function resolveSecOpsSuiteMarkdown(promptText: string, rawHint = ""): Pro
 async function executeVibeReply(
   turns: VibeTurn[],
   keyOverride = "",
-  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string }; onProgress?: (step: string, detail: string) => void } = {},
+  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; country?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string }; onProgress?: (step: string, detail: string) => void } = {},
 ): Promise<{ text: string } | { error: string }> {
   const kept = retainSources(turns);
   if (style.plainRewrite) {
@@ -2694,7 +2787,7 @@ async function executeVibeReply(
 export async function vibeReply(
   turns: VibeTurn[],
   keyOverride = "",
-  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string }; onProgress?: (step: string, detail: string) => void } = {},
+  style: { desk?: "chat" | "study"; think?: boolean; code?: boolean; plainRewrite?: boolean; skill?: string; depth?: "plain" | "deep"; level?: "beginner" | "intermediate" | "advanced" | "expert"; context?: string; language?: string; country?: string; engine?: string; memoryScope?: string; brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string }; onProgress?: (step: string, detail: string) => void } = {},
 ): Promise<{ text: string } | { error: string }> {
   if (style.plainRewrite) {
     return executeVibeReply(turns, keyOverride, style);
@@ -2704,6 +2797,7 @@ export async function vibeReply(
   const last = [...kept].reverse().find((turn) => turn.role === "user");
   const latest = (last?.content || "").replace(/\n--- [^\n]+ ---\n[\s\S]*$/g, "").replace(/\[Image:[^\]]*\]/g, "").trim();
   const isClinicalHint = /\b(patient|female|male|years?-old|yo|y\/o|triage|resuscitation|symptom|presents? with|blood pressure|\b(?:bp|hr|rr|spo2)\b|cardiac|ecg|troponin|chest pain|cough|fever|dyspnea|hypotension|tachycardia|bradycardia|potassium|hyperkalemia|sodium|hyponatremia|magnesium|calcium|creatinine|egfr|ckd|stroke|sepsis|shock|infection)\b/i.test(latest);
+  const targetLang = resolveNoctisTargetLanguage(latest, style.language);
 
   const wantsRawJsonCheck = /\b(?:return|output|respond)\s+(?:only|strictly)\s+(?:valid\s+)?json\b/i.test(latest);
   const out = await executeVibeReply(turns, keyOverride, style);
@@ -2713,6 +2807,10 @@ export async function vibeReply(
       wantsRawJsonCheck ||
       (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
       (trimmed.startsWith("[") && trimmed.endsWith("]"));
+    if (!isGenericJson && targetLang.code !== "en") {
+      style.onProgress?.("global_localize", `Verifying response language (${targetLang.name} · ${targetLang.nativeName})...`);
+      out.text = await ensureReplyMatchesTargetLanguage(out.text, targetLang);
+    }
     if (!isGenericJson) {
       const latencyMs = Date.now() - startedAt;
       try {
@@ -2752,6 +2850,7 @@ async function composeVibeReply(
     level?: "beginner" | "intermediate" | "advanced" | "expert";
     context?: string;
     language?: string;
+    country?: string;
     engine?: string;
     brain?: { provider?: string; apiKey?: string; model?: string; endpoint?: string };
     _intentDecision?: NoctisIntentDecision;
@@ -3800,7 +3899,7 @@ async function composeVibeReply(
   if (!wantsCode && (skill.id === "research" || /\bresearch this\b|\bresearch the topic\b/i.test(question))) {
     const pages = await linkedPages(turns);
     const mind = await import("@/lib/video-mind.server");
-    const researched = await mind.researchReport(withLanguage(retrievalQuery, spoken), pages);
+    const researched = await mind.researchReport(withLanguage(retrievalQuery, spoken, style.country), pages);
     if ("text" in researched && researched.text) {
       return {
         text: wrapDeterministicThink(
@@ -3859,7 +3958,7 @@ async function composeVibeReply(
     const pages = await linkedPages(turns);
     if (skill.id === "make") {
       const { makeLesson } = await import("@/lib/lesson-make.server");
-      const made = await makeLesson(withLanguage(question, spoken));
+      const made = await makeLesson(withLanguage(question, spoken, style.country));
       if ("text" in made && made.text) {
         return {
           text: wrapDeterministicThink(
@@ -3871,7 +3970,7 @@ async function composeVibeReply(
       return made;
     }
     const mind = await import("@/lib/video-mind.server");
-    const taught = turns.map((turn) => (turn === last ? { ...turn, content: withLanguage(turn.content, spoken) } : turn));
+    const taught = turns.map((turn) => (turn === last ? { ...turn, content: withLanguage(turn.content, spoken, style.country) } : turn));
     const tutoredReply = await mind.tutorReply(taught.map((turn) => ({ role: turn.role, content: turn.content })), pages);
     if ("text" in tutoredReply && tutoredReply.text) {
       return {
@@ -4160,10 +4259,20 @@ async function composeVibeReply(
     ...(record && !hasHardRows
       ? [{ role: "system", content: "Do not write an evidence status. If the notes disagree, say that they conflict and do not pick a side." }]
       : []),
-    ...(spoken.toLowerCase() !== "english"
+    ...(spoken.toLowerCase() !== "english" || (style.country && style.country.toUpperCase() !== "US")
       ? [{
           role: "system" as const,
-          content: `The person selected ${spoken}. Teach, instruct, and answer entirely in ${spoken}. Keep the lesson. Do not answer in English and then add a translation unless they asked for both. Keep names and numbers as written.`,
+          content: (() => {
+            const c = style.country ? resolveCountry(style.country) : null;
+            const cNote =
+              c && c.code !== "US"
+                ? ` User country/region context: ${c.name} (${c.code}, local currency ${c.currency} ${c.currencySymbol}).`
+                : "";
+            if (spoken.toLowerCase() === "english") {
+              return `Global region context:${cNote}`;
+            }
+            return `MANDATORY GLOBAL LANGUAGE DIRECTIVE: The user selected ${spoken}.${cNote} Teach, instruct, and answer ENTIRELY in ${spoken}. Write every heading, paragraph, bullet, and table header naturally in ${spoken}. Do NOT answer in English unless they explicitly asked for both languages. Keep proper names, numbers, mathematical equations, code blocks, and URLs exact.`;
+          })(),
         }]
       : []),
     ...(/\b(?:compute|calculate|derive|solve|evaluate|count|find)\b[\s\S]{0,160}(?:\d|formula|equation|cutoff|eigenvalue|steady[- ]?state|lindblad|waveguide|integral|probability|distribution|equilibrium|duration|inductance|quorum)/i.test(question)

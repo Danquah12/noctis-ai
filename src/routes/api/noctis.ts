@@ -1167,6 +1167,8 @@ export const Route = createFileRoute("/api/noctis")({
           skill?: unknown;
           depth?: unknown;
           language?: unknown;
+          country?: unknown;
+          locale?: unknown;
           think?: unknown;
           code?: unknown;
           context?: unknown;
@@ -1714,7 +1716,13 @@ export const Route = createFileRoute("/api/noctis")({
             depth: (body?.depth === "deep" ? "deep" : "plain") as "deep" | "plain",
             think: body?.think !== false,
             code: body?.code === true,
-            language: typeof body?.language === "string" ? body.language : "English",
+            language:
+              typeof body?.language === "string" && body.language.trim()
+                ? body.language.trim()
+                : typeof body?.locale === "string" && body.locale.trim()
+                  ? body.locale.trim()
+                  : "English",
+            country: typeof body?.country === "string" ? body.country.trim().slice(0, 16) : "",
             context: enrichedContext,
             engine: resolvedEngine.id,
             memoryScope,

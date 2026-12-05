@@ -44,6 +44,9 @@ import { NoctisVoiceSelectorModal } from "@/components/noctis/NoctisVoiceSelecto
 import { NoctisWorkspaceExplorer, getActiveProjectContext } from "@/components/noctis/NoctisWorkspaceExplorer";
 const NoctisDeepResearchModal = lazyWithRetry(() => import("@/components/noctis/NoctisDeepResearchModal").then((m) => ({ default: m.NoctisDeepResearchModal })));
 import { NoctisModelPicker } from "@/components/noctis/NoctisModelPicker";
+import { LanguageMenu } from "@/components/layout/LanguageMenu";
+import { useLocale } from "@/lib/locale";
+import { countryFlagEmoji, resolveCountry, resolveLanguage } from "@/lib/global-localization";
 import { NoctisBrainModal } from "@/components/noctis/NoctisBrainModal";
 import { getBrainConfig, getActiveKeyAndModel, getBrainForEngine } from "@/lib/noctis-brain";
 import { NoctisVaultModal } from "@/components/noctis/NoctisVaultModal";
@@ -4806,7 +4809,8 @@ export function NoctisDesk() {
           skill: "write",
           think: true,
           engine: activeEngineId,
-          language: "English",
+          language: spoken,
+          country: activeGlobalCountry.code,
         },
       });
       const picked = pickAnswer(res);
@@ -4839,9 +4843,15 @@ export function NoctisDesk() {
   const setSong = (_v: boolean) => {};
   const speech = false;
   const setSpeech = (_v: boolean) => {};
-  const [speaks, setSpeaks] = useState("English");
-  const [otherSpeak, setOtherSpeak] = useState("");
-  const spoken = speaks === "Other" ? otherSpeak.trim() || "English" : speaks;
+  const globalLangCode = useLocale((s) => s.lang);
+  const globalCountryCode = useLocale((s) => s.country);
+  const openGlobalPicker = useLocale((s) => s.openPicker);
+  const activeGlobalLang = resolveLanguage(globalLangCode);
+  const activeGlobalCountry = resolveCountry(globalCountryCode);
+  const spoken =
+    activeGlobalLang.code === "en"
+      ? "English"
+      : `${activeGlobalLang.name} (${activeGlobalLang.nativeName})`;
   // Mobile slow gentle drift for top header features (Capabilities, Brain BYOK, Canvas, Agents)
   useEffect(() => {
     const el = topHeaderRef.current;
@@ -5536,6 +5546,7 @@ export function NoctisDesk() {
             )
           : depthLock,
         language: spoken,
+        country: activeGlobalCountry.code,
         brain: getBrainForEngine(getBrainConfig(), resolveNoctisEngine(activeEngineId).preferredProviderHint),
         context: (() => {
           try {
@@ -8413,26 +8424,20 @@ export function NoctisDesk() {
           <Cpu className="size-3" />
           <span>⚡ Capabilities</span>
         </button>
-        <select
-          aria-label="Noctis speaks"
-          value={speaks}
-          onChange={(event) => setSpeaks(event.target.value)}
-          className="ml-auto h-7 max-w-24 shrink-0 rounded-full bg-transparent px-1 text-xs text-zinc-400"
+        <button
+          type="button"
+          data-no-translate="true"
+          aria-label={`Global country and language (${activeGlobalCountry.name} · ${activeGlobalLang.name})`}
+          title={`Global Country & Language: ${activeGlobalCountry.name} · ${activeGlobalLang.name} (${activeGlobalLang.nativeName})`}
+          onClick={() => {
+            closeComposerMenus();
+            openGlobalPicker();
+          }}
+          className="ml-auto inline-flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 text-xs text-zinc-200 hover:border-[#e4b86a]/50 hover:bg-white/10 transition"
         >
-          {VIBE_SPEAKS.map((name) => (
-            <option key={name} value={name}>{name}</option>
-          ))}
-        </select>
-        {speaks === "Other" ? (
-          <input
-            value={otherSpeak}
-            onChange={(event) => setOtherSpeak(event.target.value)}
-            maxLength={40}
-            aria-label="Language"
-            placeholder="Language"
-            className="h-7 w-24 shrink-0 rounded-full bg-transparent px-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-500"
-          />
-        ) : null}
+          <span className="text-sm leading-none">{countryFlagEmoji(activeGlobalCountry.code)}</span>
+          <span className="truncate">{activeGlobalLang.nativeName}</span>
+        </button>
         <button
           type="button"
           aria-label={callOpen ? "Close call" : "Call someone"}
@@ -9503,6 +9508,7 @@ export function NoctisDesk() {
               onSelectEngine={(key) => handleSelectEngine(key)}
               onOpenCapabilities={() => setCapabilityMatrixOpen(true)}
             />
+            <LanguageMenu />
           </div>
 
           {/* Center: Mode Switcher (Chat | Board | Canvas) */}
@@ -10373,7 +10379,9 @@ export function NoctisDesk() {
                                 }}
                               />
                             ) : null}
-                            <AnswerBody text={cleanTurnContent} durationSeconds={turn.thoughtSeconds} engineName={turn.engineName} sourcePrompt={asked} />
+                            <div data-noctis-chat-message="true">
+                              <AnswerBody text={cleanTurnContent} durationSeconds={turn.thoughtSeconds} engineName={turn.engineName} sourcePrompt={asked} />
+                            </div>
                           </div>
                           {turn.video || (turn.images?.length && /Written by Noctis/i.test(turn.content)) ? (
                             <MadeShare words={plainAnswer(stripThinkBlock(turn.content))} picture={turn.images?.[0] || ""} video={turn.video || turn.clips?.[0] || ""} clips={turn.clips} />

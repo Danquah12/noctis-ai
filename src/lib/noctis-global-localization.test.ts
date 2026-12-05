@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  COUNTRY_BY_CODE,
+  LANGUAGE_BY_CODE,
+  RTL_LANG_CODES,
+  WORLD_COUNTRIES,
+  WORLD_LANGUAGES,
+  countryFlagEmoji,
+  findLanguageStrict,
+  replyNeedsTranslationToTarget,
+  resolveCountry,
+  resolveLanguage,
+  resolveNoctisTargetLanguage,
+} from "./global-localization.ts";
+
+describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
+  it("covers 195+ countries across all 7 regions and 105+ world languages with valid defaults and RTL flags", () => {
+    assert.ok(WORLD_COUNTRIES.length >= 195, `Expected >= 195 countries, got ${WORLD_COUNTRIES.length}`);
+    assert.ok(WORLD_LANGUAGES.length >= 105, `Expected >= 105 languages, got ${WORLD_LANGUAGES.length}`);
+
+    const regions = new Set(WORLD_COUNTRIES.map((c) => c.region));
+    for (const r of ["Africa", "Americas", "Asia", "Europe", "Middle East", "Oceania", "Caribbean"] as const) {
+      assert.ok(regions.has(r), `Missing world region: ${r}`);
+    }
+
+    for (const c of WORLD_COUNTRIES) {
+      assert.match(c.code, /^[A-Z]{2}$/, `Invalid country code: ${c.code}`);
+      assert.ok(COUNTRY_BY_CODE[c.code], `Country missing from lookup map: ${c.code}`);
+      const defLang = resolveLanguage(c.defaultLang);
+      assert.ok(defLang && LANGUAGE_BY_CODE[defLang.code], `Invalid defaultLang ${c.defaultLang} for ${c.code}`);
+    }
+
+    assert.equal(countryFlagEmoji("GH"), "🇬🇭");
+    assert.equal(countryFlagEmoji("US"), "🇺🇸");
+    assert.equal(countryFlagEmoji("JP"), "🇯🇵");
+    assert.equal(countryFlagEmoji("FR"), "🇫🇷");
+    assert.equal(resolveCountry("gh").name, "Ghana");
+    assert.equal(resolveCountry("JP").currency, "JPY");
+
+    for (const rtlCode of ["ar", "he", "ur", "fa"]) {
+      assert.ok(RTL_LANG_CODES.has(rtlCode), `Expected ${rtlCode} in RTL_LANG_CODES`);
+      assert.equal(resolveLanguage(rtlCode).rtl, true, `Expected ${rtlCode}.rtl === true`);
+    }
+  });
+
+  it("resolves ISO codes, aliases, English names, and native script names seamlessly across all regions", () => {
+    assert.equal(resolveLanguage("tw").code, "ak");
+    assert.equal(resolveLanguage("Twi").code, "ak");
+    assert.equal(resolveLanguage("Akan").code, "ak");
+    assert.equal(resolveLanguage("Gã").code, "gaa");
+    assert.equal(resolveLanguage("ga").code, "ga");
+    assert.equal(resolveLanguage("Français").code, "fr");
+    assert.equal(resolveLanguage("French (Français)").code, "fr");
+    assert.equal(resolveLanguage("Español").code, "es");
+    assert.equal(resolveLanguage("日本語").code, "ja");
+    assert.equal(resolveLanguage("العربية").code, "ar");
+    assert.equal(resolveLanguage("Mandarin").code, "zh-CN");
+    assert.equal(resolveLanguage("Cantonese").code, "zh-TW");
+    assert.equal(resolveLanguage("Kiswahili").code, "sw");
+    assert.equal(resolveLanguage("Yoruba").code, "yo");
+    assert.equal(resolveLanguage("Tagalog").code, "tl");
+    assert.equal(resolveLanguage("Farsi").code, "fa");
+    assert.equal(findLanguageStrict("not-a-real-language-xyz"), null);
+  });
+
+  it("resolves active target language from global UI selection or explicit prompt directive", () => {
+    assert.equal(resolveNoctisTargetLanguage("What is gravity?", "fr").code, "fr");
+    assert.equal(resolveNoctisTargetLanguage("What is gravity?", "Twi / Akan (Twi (Akan))").code, "ak");
+    assert.equal(resolveNoctisTargetLanguage("What is gravity?", "ja").code, "ja");
+    assert.equal(resolveNoctisTargetLanguage("Explain quantum tunneling in Swahili", "en").code, "sw");
+    assert.equal(resolveNoctisTargetLanguage("Answer in Yoruba please", "en").code, "yo");
+    assert.equal(resolveNoctisTargetLanguage("What is gravity?", "en").code, "en");
+  });
+
+  it("detects when deterministic English engine output needs translation and skips already-localized replies", () => {
+    const englishDeterministic =
+      "## Deterministic Verification Audit\nSIMPSONS_PARADOX_CONFIRMED: The overall survival rate appears higher for Treatment B because the severity strata are confounded. Therefore, the conclusion is reversed within every stratum.";
+    assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("en")), false);
+    assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("fr")), true);
+    assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("es")), true);
+    assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("ar")), true);
+    assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("ja")), true);
+    assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("ak")), true);
+
+    const nativeArabic = "الجاذبية هي قوة أساسية تجذب الأجسام ذات الكتلة نحو بعضها البعض في جميع أنحاء الكون وتتحكم في حركة الكواكب.";
+    assert.equal(replyNeedsTranslationToTarget(nativeArabic, resolveLanguage("ar")), false);
+
+    const nativeJapanese = "重力は質量を持つすべての物体の間に働く基本的な引力であり、惑星の軌道や潮汐現象を支配しています。";
+    assert.equal(replyNeedsTranslationToTarget(nativeJapanese, resolveLanguage("ja")), false);
+
+    const nativeFrench = "La gravité est une force fondamentale qui attire tous les objets possédant une masse les uns vers les autres dans l'univers.";
+    assert.equal(replyNeedsTranslationToTarget(nativeFrench, resolveLanguage("fr")), false);
+  });
+});

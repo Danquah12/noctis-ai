@@ -4,7 +4,8 @@ import { type ReactNode, useEffect } from "react";
 import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { readTheme, useTheme, writeTheme } from "@/lib/theme";
-import { applyLang, readLang, useLocale } from "@/lib/locale";
+import { applyLang, readCountry, readLang, useLocale } from "@/lib/locale";
+import { GlobalCountryLanguageShell } from "@/components/layout/GlobalCountryLanguageShell";
 
 export function ClientChrome({ children }: { children: ReactNode }) {
   const theme = useTheme((s) => s.theme);
@@ -14,16 +15,18 @@ export function ClientChrome({ children }: { children: ReactNode }) {
     const next = readTheme();
     writeTheme(next);
     useTheme.setState({ theme: next });
-    const saved = readLang();
-    if (saved !== useLocale.getState().lang) useLocale.getState().setLang(saved);
-    else applyLang(saved);
+    const savedLang = readLang();
+    const savedCountry = readCountry();
+    useLocale.setState({ lang: savedLang, country: savedCountry });
+    applyLang(savedLang, savedCountry);
   }, []);
 
   return (
     <TooltipProvider delayDuration={250}>
-      <div key={lang} className="contents">
+      <div className="contents">
         {children}
       </div>
+      <GlobalCountryLanguageShell />
       <Toaster
         theme={theme === "white" || theme === "sand" ? "light" : "dark"}
         position="top-center"

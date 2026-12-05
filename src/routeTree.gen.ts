@@ -78,6 +78,7 @@ import { Route as IIntentRouteImport } from './routes/i.$intent'
 import { Route as LearnIndexRouteImport } from './routes/learn.index'
 import { Route as UUsernameRouteImport } from './routes/u.$username'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiI18nTranslateRouteImport } from './routes/api/i18n.translate'
 import { Route as ApiNoctisBenchmarkRouteImport } from './routes/api/noctis.benchmark'
 import { Route as ApiNoctisConsensusRouteImport } from './routes/api/noctis.consensus'
 import { Route as ApiNoctisIngestRouteImport } from './routes/api/noctis.ingest'
@@ -457,6 +458,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiI18nTranslateRoute = ApiI18nTranslateRouteImport.update({
+  id: '/api/i18n/translate',
+  path: '/api/i18n/translate',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiNoctisBenchmarkRoute = ApiNoctisBenchmarkRouteImport.update({
   id: '/benchmark',
   path: '/benchmark',
@@ -699,6 +705,7 @@ export interface FileRoutesByFullPath {
   '/hub/': typeof HubIndexRoute
   '/learn/': typeof LearnIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
@@ -799,6 +806,7 @@ export interface FileRoutesByTo {
   '/hub': typeof HubIndexRoute
   '/learn': typeof LearnIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
@@ -904,6 +912,7 @@ export interface FileRoutesById {
   '/hub/': typeof HubIndexRoute
   '/learn/': typeof LearnIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
@@ -1010,6 +1019,7 @@ export interface FileRouteTypes {
     | '/hub/'
     | '/learn/'
     | '/api/auth/$'
+    | '/api/i18n/translate'
     | '/api/noctis/benchmark'
     | '/api/noctis/consensus'
     | '/api/noctis/ingest'
@@ -1110,6 +1120,7 @@ export interface FileRouteTypes {
     | '/hub'
     | '/learn'
     | '/api/auth/$'
+    | '/api/i18n/translate'
     | '/api/noctis/benchmark'
     | '/api/noctis/consensus'
     | '/api/noctis/ingest'
@@ -1214,6 +1225,7 @@ export interface FileRouteTypes {
     | '/hub/'
     | '/learn/'
     | '/api/auth/$'
+    | '/api/i18n/translate'
     | '/api/noctis/benchmark'
     | '/api/noctis/consensus'
     | '/api/noctis/ingest'
@@ -1287,6 +1299,7 @@ export interface RootRouteChildren {
   IIntentRoute: typeof IIntentRoute
   UUsernameRoute: typeof UUsernameRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiI18nTranslateRoute: typeof ApiI18nTranslateRoute
   ApiV1HealthRoute: typeof ApiV1HealthRoute
   ApiV2AssistantSplatRoute: typeof ApiV2AssistantSplatRoute
   ApiV2CatalogSplatRoute: typeof ApiV2CatalogSplatRoute
@@ -1783,6 +1796,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/i18n/translate': {
+      id: '/api/i18n/translate'
+      path: '/api/i18n/translate'
+      fullPath: '/api/i18n/translate'
+      preLoaderRoute: typeof ApiI18nTranslateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/noctis/benchmark': {
       id: '/api/noctis/benchmark'
       path: '/benchmark'
@@ -2220,6 +2240,7 @@ const rootRouteChildren: RootRouteChildren = {
   IIntentRoute: IIntentRoute,
   UUsernameRoute: UUsernameRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiI18nTranslateRoute: ApiI18nTranslateRoute,
   ApiV1HealthRoute: ApiV1HealthRoute,
   ApiV2AssistantSplatRoute: ApiV2AssistantSplatRoute,
   ApiV2CatalogSplatRoute: ApiV2CatalogSplatRoute,
