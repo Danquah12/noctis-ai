@@ -217,9 +217,11 @@ async function main() {
 
   if (liveOnlyIdx < 0) {
     console.log(`[PREDEPLOY-GATE] Running ${UNIT_SUITES.length} unit & negative-verification suites...`);
-    const unitRes = spawnSync(process.execPath, ["--experimental-strip-types", "--test", ...UNIT_SUITES], {
-      stdio: "inherit",
-    });
+    const unitRes = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--test", "--test-force-exit", ...UNIT_SUITES],
+      { stdio: "inherit" },
+    );
     if (unitRes.status !== 0) {
       console.error(`[PREDEPLOY-GATE] BLOCKED: Unit test suite failed with exit code ${unitRes.status}`);
       process.exit(1);
