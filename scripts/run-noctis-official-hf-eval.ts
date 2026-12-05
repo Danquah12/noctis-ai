@@ -44,7 +44,28 @@ function approvedEndpoint() {
   return url.href;
 }
 
-async function fetchHfRows(suite: typeof suites[number]): Promise<Row[]> {
+// The operator must obtain these hashes from a separately reviewed, frozen
+// public snapshot. This checks exact serialized row content, not license,
+// source authenticity, upstream revision, or held-out independence.
+function approvedSnapshotPins(): Record<string, string> {
+  let pins: unknown;
+  try { pins = JSON.parse(process.env.NOCTIS_EVAL_SNAPSHOT_PINS ?? ""); }
+  catch { throw new Error("Explicit reviewed dataset snapshot pins required"); }
+  if (!pins || typeof pins !== "object" || Array.isArray(pins) ||
+      Object.keys(pins).length !== suites.length) {
+    throw new Error("Explicit reviewed dataset snapshot pins required");
+  }
+  const map = pins as Record<string, unknown>;
+  for (const suite of suites) {
+    if (!Object.hasOwn(map, suite.name) || typeof map[suite.name] !== "string" ||
+        !/^[a-f0-9]{64}$/.test(map[suite.name] as string)) {
+      throw new Error("Invalid dataset snapshot pin: " + suite.name);
+    }
+  }
+  return map as Record<string, string>;
+}
+
+async function fetchHfRows(suite: typeof suites[number], pin: string): Promise<Row[]> {
   const params = new URLSearchParams({
     dataset: suite.name, config: suite.config, split: "test", offset: "0", length: String(suite.count),
   });
@@ -57,7 +78,11 @@ async function fetchHfRows(suite: typeof suites[number]): Promise<Row[]> {
       j.rows.some((r: any, index: number) => r?.row_idx !== index || !r.row || typeof r.row !== "object")) {
     throw new Error("Dataset coverage or ordering mismatch: " + suite.name);
   }
-  return j.rows.map((r: any) => r.row);
+  const rows = j.rows.map((r: any) => r.row);
+  if (sha256(JSON.stringify(rows)) !== pin) {
+    throw new Error("Dataset snapshot digest mismatch: " + suite.name);
+  }
+  return rows;
 }
 
 async function gradeLive(endpoint: string, id: string, benchmark: string,
@@ -91,7 +116,10 @@ async function gradeLive(endpoint: string, id: string, benchmark: string,
 
 async function main() {
   const endpoint = approvedEndpoint(); // Before ANY external request.
-  const [mathRows, codeRows, arcRows] = await Promise.all(suites.map(fetchHfRows));
+  const pins = approvedSnapshotPins(); // Before ANY external request.
+  const [mathRows, codeRows, arcRows] = await Promise.all(
+    suites.map(suite => fetchHfRows(suite, pins[suite.name])),
+  ); // All three content pins must match before inference.
   const records: RecordResult[] = [];
   const mathTasks = mathRows.map((row, i) => {
     if (typeof row.problem !== "string" || !row.problem.trim()) throw new Error("Invalid math problem");
@@ -126,7 +154,7 @@ async function main() {
   for (const task of arcTasks) records.push(await gradeLive(endpoint, task.id, suites[2].name, task.prompt, task.grader));
 
   const summary = {
-    schema: "NOCTIS-STRICT-PUBLIC-EVAL-v1",
+    schema: "NOCTIS-STRICT-PUBLIC-EVAL-v2",
     executedAt: new Date().toISOString(),
     endpoint,
     attribution: "application_route_only_actual_model_unverified",
@@ -135,6 +163,8 @@ async function main() {
     datasets: [mathRows, codeRows, arcRows].map((rows, i) => ({
       dataset: suites[i].name, config: suites[i].config, split: "test",
       offset: 0, count: rows.length, rowSnapshotSha256: sha256(JSON.stringify(rows)),
+      approvedSnapshotSha256: pins[suites[i].name],
+      snapshotPinMatched: true,
       sourceRevisionPinned: false,
     })),
     grading: "exact_final_answer_format_not_symbolic_equivalence",
