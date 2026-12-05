@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const runner = fileURLToPath(new URL("./run-noctis-official-hf-eval.ts", import.meta.url));
 const stub = String.raw`
@@ -24,8 +25,10 @@ globalThis.fetch = async (input, opts) => {
           : {question: "ARC " + i, choices: {label: ["A","B"], text: ["one","two"]}, answerKey: "B"},
     }));
     if (process.env.TEST_BAD_DATASET === "1") rows.pop();
+    if (process.env.TEST_MUTATED_DATASET === "1" && dataset === "HuggingFaceH4/MATH-500") rows[0].row.answer = "112";
     return Response.json({rows});
   }
+  if (process.env.TEST_NO_INFERENCE === "1") throw new Error("UNEXPECTED_INFERENCE");
   if (url.href !== "https://example.invalid/api/noctis" || opts?.method !== "POST") throw new Error("Unexpected request");
   const prompt = JSON.parse(opts.body).turns[0].content;
   if (!/MATH \d|ARC \d/.test(prompt)) throw new Error("Unexpected inference task");
@@ -38,12 +41,19 @@ globalThis.fetch = async (input, opts) => {
 };
 `;
 
+// Fixture pins computed independently from expected fixture rows, not from fetch responses.
+const fixturePins = JSON.stringify(Object.fromEntries([
+  ["HuggingFaceH4/MATH-500", Array.from({length:15}, (_, i) => ({problem: "MATH " + i, answer: "12"}))],
+  ["openai/openai_humaneval", Array.from({length:10}, (_, i) => ({task_id: "HumanEval/" + i, test: "NEVER EXECUTE"}))],
+  ["allenai/ai2_arc", Array.from({length:15}, (_, i) => ({question: "ARC " + i, choices:{label:["A","B"],text:["one","two"]},answerKey:"B"}))],
+].map(([name, rows]) => [name, createHash("sha256").update(JSON.stringify(rows)).digest("hex")])));
+
 function run(t, overrides = {}, mock = stub) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "noctis-eval-test-"));
   t.after(() => fs.rmSync(cwd, {recursive:true, force:true}));
   // Drop all real environment credentials; even the mock opt-in cannot call a real provider.
   const env = { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "",
-    NOCTIS_EVAL_URL: "https://example.invalid/api/noctis", ...overrides };
+    NOCTIS_EVAL_URL: "https://example.invalid/api/noctis", NOCTIS_EVAL_SNAPSHOT_PINS: fixturePins, ...overrides };
   const result = spawnSync(process.execPath, [
     "--experimental-strip-types", "--import", "data:text/javascript," + encodeURIComponent(mock), runner,
   ], {cwd, env, encoding:"utf8", timeout:20_000});
@@ -70,6 +80,29 @@ test("runner refuses incomplete public dataset coverage", t => {
   assert.match(result.stderr, /Dataset coverage or ordering mismatch/);
   assert.equal(fs.existsSync(path.join(cwd,"data")), false);
 });
+test("runner blocks missing snapshot pins before fetching", t => {
+  const {result,cwd} = run(t, {NOCTIS_EVAL_APPROVED:"1", NOCTIS_EVAL_SNAPSHOT_PINS:""},
+    "globalThis.fetch = () => { throw new Error('UNEXPECTED_FETCH'); };");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Explicit reviewed dataset snapshot pins required/);
+  assert.doesNotMatch(result.stderr, /UNEXPECTED_FETCH/);
+  assert.equal(fs.existsSync(path.join(cwd,"data")), false);
+});
+test("runner rejects invalid or partial pin maps before fetching", t => {
+  for (const pins of ['[]', '{}', JSON.stringify({...JSON.parse(fixturePins), "allenai/ai2_arc":"bad"})]) {
+    const {result} = run(t, {NOCTIS_EVAL_APPROVED:"1", NOCTIS_EVAL_SNAPSHOT_PINS:pins},
+      "globalThis.fetch = () => { throw new Error('UNEXPECTED_FETCH'); };");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /dataset snapshot pin/i);
+    assert.doesNotMatch(result.stderr, /UNEXPECTED_FETCH/);
+  }
+});
+test("changed gold answer with identical coverage fails before inference or report", t => {
+  const {result,cwd} = run(t, {NOCTIS_EVAL_APPROVED:"1", TEST_MUTATED_DATASET:"1", TEST_NO_INFERENCE:"1"});
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Dataset snapshot digest mismatch: HuggingFaceH4\/MATH-500/);
+  assert.equal(fs.existsSync(path.join(cwd,"data")), false);
+});
 test("mocked route grades final answers, records errors and never claims overall or model score", t => {
   const {result,cwd} = run(t, {NOCTIS_EVAL_APPROVED:"1"});
   assert.equal(result.status, 0, result.stderr);
@@ -91,6 +124,7 @@ test("mocked route grades final answers, records errors and never claims overall
   assert.equal(report.records.find(r => r.id === "MATH500-3").reason, "invalid_application_response");
   assert.equal(report.records.find(r => r.id === "MATH500-4").reason, "invalid_json");
   assert.match(report.records.find(r => r.id === "MATH500-1").responseSha256, /^[0-9a-f]{64}$/);
-  assert.equal(report.datasets.every(d => d.sourceRevisionPinned === false && /^[0-9a-f]{64}$/.test(d.rowSnapshotSha256)), true);
+  assert.equal(report.schema, "NOCTIS-STRICT-PUBLIC-EVAL-v2");
+  assert.equal(report.datasets.every(d => d.sourceRevisionPinned === false && d.snapshotPinMatched === true && d.approvedSnapshotSha256 === JSON.parse(fixturePins)[d.dataset] && d.rowSnapshotSha256 === d.approvedSnapshotSha256), true);
   assert.doesNotMatch(JSON.stringify(report), /claimed-owned-model|NEVER EXECUTE/);
 });
