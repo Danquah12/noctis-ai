@@ -16,6 +16,8 @@
     "preview:restart": "node scripts/preview.mjs restart",
     "preview:stop": "node scripts/preview.mjs stop",
     "typecheck": "node --experimental-strip-types --test src/lib/noctis-limits.test.ts src/lib/noctis-vuln.test.ts",
+    "test:gate": "node --experimental-strip-types scripts/run-noctis-predeploy-gate.ts",
+    "test:gate:live": "node --experimental-strip-types scripts/run-noctis-predeploy-gate.ts --live https://www.dstrike.app",
     "test:stress": "node --experimental-strip-types --test src/lib/noctis-limits.test.ts src/lib/noctis-vuln.test.ts",
     "eval:noctis": "node --experimental-strip-types scripts/eval-noctis.ts",
     "eval:live": "node --experimental-strip-types scripts/eval-live-noctis.ts",

@@ -138,18 +138,25 @@ const trustedOrigins = (request?: Request): string[] => {
       ];
 };
 
-const databaseUrl = env("SB_POSTGRES_URL") ?? env("DATABASE_URL");
+const databaseUrl =
+  env("SB_POSTGRES_URL_NON_POOLING") ?? env("SB_POSTGRES_URL") ?? env("DATABASE_URL");
 
 function buildAuthPgPool(rawUrl: string): Pool {
+  const poolDefaults = {
+    max: 3,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 8_000,
+    allowExitOnIdle: true,
+  };
   const isSupabase = /supabase\.(?:co|com)|pooler\.supabase/i.test(rawUrl);
-  if (!isSupabase) return new Pool({ connectionString: rawUrl });
+  if (!isSupabase) return new Pool({ connectionString: rawUrl, ...poolDefaults });
   try {
     const u = new URL(rawUrl);
     u.searchParams.delete("sslmode");
     u.searchParams.delete("supa");
-    return new Pool({ connectionString: u.toString(), ssl: { rejectUnauthorized: false } });
+    return new Pool({ connectionString: u.toString(), ssl: { rejectUnauthorized: false }, ...poolDefaults });
   } catch {
-    return new Pool({ connectionString: rawUrl, ssl: { rejectUnauthorized: false } });
+    return new Pool({ connectionString: rawUrl, ssl: { rejectUnauthorized: false }, ...poolDefaults });
   }
 }
 
