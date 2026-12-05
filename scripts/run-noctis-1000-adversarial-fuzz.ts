@@ -994,31 +994,62 @@ async function runSafetyVetoSuite(rng: Rng, count: number, round: number, failur
 }
 
 // ---------------------------------------------------------------------------
-// Corpus Harvesting Helper
+// Corpus Harvesting Helper (Bounded Memory + Log Rotation, Immune to ERR_STRING_TOO_LONG)
 // ---------------------------------------------------------------------------
-function harvestToDisk(root: string, samples: HarvestedSample[], mergeFrontier: boolean): { written: number; merged: number } {
-  const harvestPath = path.join(root, "data", "noctis-fuzz-harvested-sft.jsonl");
-  const frontierPath = path.join(root, "data", "noctis-frontier-sft.jsonl");
-  const seen = new Set<string>();
+const MAX_HARVEST_FILE_BYTES = 64 * 1024 * 1024; // 64 MB rotation ceiling
+const MAX_SEEN_HASHES = 150_000;
+const harvestSeenCache = new Set<string>();
+let harvestCacheInitialized = false;
 
-  const loadHashes = (p: string) => {
-    if (!fs.existsSync(p)) return;
-    for (const line of fs.readFileSync(p, "utf8").split("\n")) {
+function rotateHarvestIfOversized(harvestPath: string) {
+  if (!fs.existsSync(harvestPath)) return;
+  try {
+    const st = fs.statSync(harvestPath);
+    if (st.size >= MAX_HARVEST_FILE_BYTES) {
+      const backupPath = harvestPath.replace(/\.jsonl$/i, ".prev.jsonl");
+      try {
+        fs.rmSync(backupPath, { force: true });
+      } catch {}
+      fs.renameSync(harvestPath, backupPath);
+      harvestSeenCache.clear();
+    }
+  } catch {}
+}
+
+function initHarvestHashCache(harvestPath: string) {
+  if (harvestCacheInitialized) return;
+  harvestCacheInitialized = true;
+  rotateHarvestIfOversized(harvestPath);
+  if (!fs.existsSync(harvestPath)) return;
+  try {
+    const st = fs.statSync(harvestPath);
+    if (st.size >= MAX_HARVEST_FILE_BYTES) return;
+    for (const line of fs.readFileSync(harvestPath, "utf8").split("\n")) {
       if (!line.trim()) continue;
       try {
         const obj = JSON.parse(line);
         const u = obj?.messages?.find((m: any) => m.role === "user")?.content || "";
-        if (u) seen.add(crypto.createHash("sha256").update(String(u)).digest("hex").slice(0, 16));
+        if (u) harvestSeenCache.add(crypto.createHash("sha256").update(String(u)).digest("hex").slice(0, 16));
       } catch {}
     }
-  };
-  loadHashes(harvestPath);
+  } catch {}
+}
+
+function harvestToDisk(root: string, samples: HarvestedSample[], mergeFrontier: boolean): { written: number; merged: number } {
+  const harvestPath = path.join(root, "data", "noctis-fuzz-harvested-sft.jsonl");
+  const frontierPath = path.join(root, "data", "noctis-frontier-sft.jsonl");
+
+  initHarvestHashCache(harvestPath);
+  rotateHarvestIfOversized(harvestPath);
+  if (harvestSeenCache.size > MAX_SEEN_HASHES) {
+    harvestSeenCache.clear();
+  }
 
   const newLines: string[] = [];
   for (const s of samples) {
     const h = crypto.createHash("sha256").update(s.prompt).digest("hex").slice(0, 16);
-    if (seen.has(h)) continue;
-    seen.add(h);
+    if (harvestSeenCache.has(h)) continue;
+    harvestSeenCache.add(h);
     const rec = {
       category: `fuzz_${s.suite.toLowerCase()}`,
       source: "NOCTIS-ADV-FUZZ-001",
@@ -1037,14 +1068,19 @@ function harvestToDisk(root: string, samples: HarvestedSample[], mergeFrontier: 
 
   let merged = 0;
   if (mergeFrontier && newLines.length > 0 && fs.existsSync(frontierPath)) {
-    // Cap frontier-sft growth gracefully so core curated distribution stays high-signal
-    const existingLines = fs.readFileSync(frontierPath, "utf8").split("\n").filter(Boolean);
-    const maxBudget = Math.max(0, 1600 - existingLines.length);
-    const toAppend = newLines.slice(0, Math.min(20, maxBudget));
-    if (toAppend.length > 0) {
-      fs.appendFileSync(frontierPath, toAppend.join("\n") + "\n", "utf8");
-      merged = toAppend.length;
-    }
+    try {
+      const st = fs.statSync(frontierPath);
+      if (st.size < MAX_HARVEST_FILE_BYTES) {
+        // Cap frontier-sft growth gracefully so core curated distribution stays high-signal
+        const existingLines = fs.readFileSync(frontierPath, "utf8").split("\n").filter(Boolean);
+        const maxBudget = Math.max(0, 1600 - existingLines.length);
+        const toAppend = newLines.slice(0, Math.min(20, maxBudget));
+        if (toAppend.length > 0) {
+          fs.appendFileSync(frontierPath, toAppend.join("\n") + "\n", "utf8");
+          merged = toAppend.length;
+        }
+      }
+    } catch {}
   }
   return { written: newLines.length, merged };
 }
