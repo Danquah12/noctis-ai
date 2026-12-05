@@ -940,7 +940,7 @@ async function translateMarkdownPreservingCode(
     txt.replace(/\[\[NOCTIS_CODE_BLOCK_(\d+)\]\]/g, (_m, n) => codeBlocks[Number(n)] ?? _m);
 
   try {
-    const { callNoctisActiveLlm } = await import("./noctis-sovereign-llm.server.ts");
+    const { modelChat } = await import("@/lib/video-mind.server");
     const sys = [
       `You are Noctis Global Multilingual Translator. Translate the markdown response accurately into natural, idiomatic ${targetLang.name} (${targetLang.nativeName}, BCP-47: ${targetLang.code}).`,
       `STRICT PRESERVATION RULES:`,
@@ -949,45 +949,67 @@ async function translateMarkdownPreservingCode(
       `3. Keep the exact markdown structure (headings, tables, bullet lists, bolding). Do not omit rows, numbers, or warnings.`,
       `4. Output ONLY the translated markdown with zero preamble or commentary.`,
     ].join("\n");
-    const res = await callNoctisActiveLlm(sys, protectedBody.slice(0, 14_000), {
-      temperature: 0.05,
-      maxTokens: 3800,
-      timeoutMs: 22_000,
-      tier: "fast",
-    });
-    const out = (res?.content || "").trim();
+    const res = await modelChat(
+      [
+        { role: "system", content: sys },
+        { role: "user", content: protectedBody.slice(0, 14_000) },
+      ],
+      { temperature: 0.05, maxTokens: 3800, tier: "fast" },
+    );
+    const out = "text" in res ? res.text.trim() : "";
     if (out.length > Math.min(20, protectedBody.length * 0.25)) {
       return restoreCodeBlocks(out);
     }
   } catch {
-    // Fall through to lightweight public translate fallback for short replies
+    // Fall through to chunked Google clients5 fallback
   }
 
-  // Tier 2 fallback for short non-code replies via Google clients5 (covers all 106+ world languages)
-  if (protectedBody.length <= 2500) {
-    try {
-      const tl = targetLang.code === "gaa" ? "ak" : targetLang.code;
-      const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=${encodeURIComponent(
-        tl,
-      )}&q=${encodeURIComponent(protectedBody)}`;
-      const res = await fetch(url, {
-        headers: { "User-Agent": "Mozilla/5.0" },
-        signal: AbortSignal.timeout(6000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const translated =
-          Array.isArray(data) && typeof data[0] === "string"
-            ? data[0]
-            : Array.isArray(data?.[0]) && typeof data[0][0] === "string"
-              ? data[0][0]
-              : "";
-        if (translated.trim()) {
-          return restoreCodeBlocks(translated.trim());
-        }
+  // Tier 2 fallback: chunked Google clients5 translation by paragraph (covers all 106+ world languages at any length)
+  try {
+    const tl = targetLang.code === "gaa" ? "ak" : targetLang.code;
+    const paragraphs = protectedBody.split(/\n{2,}/);
+    const chunks: string[] = [];
+    let cur = "";
+    for (const p of paragraphs) {
+      if (cur && cur.length + p.length + 2 > 1400) {
+        chunks.push(cur);
+        cur = p;
+      } else {
+        cur = cur ? `${cur}\n\n${p}` : p;
       }
-    } catch {}
-  }
+    }
+    if (cur) chunks.push(cur);
+
+    const translatedChunks = await Promise.all(
+      chunks.map(async (chunk) => {
+        if (/^\[\[NOCTIS_CODE_BLOCK_\d+\]\]$/.test(chunk.trim())) return chunk;
+        try {
+          const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=${encodeURIComponent(
+            tl,
+          )}&q=${encodeURIComponent(chunk)}`;
+          const res = await fetch(url, {
+            headers: { "User-Agent": "Mozilla/5.0" },
+            signal: AbortSignal.timeout(6000),
+          });
+          if (!res.ok) return chunk;
+          const data = await res.json();
+          const translated =
+            Array.isArray(data) && typeof data[0] === "string"
+              ? data[0]
+              : Array.isArray(data?.[0]) && typeof data[0][0] === "string"
+                ? data[0][0]
+                : "";
+          return translated.trim() || chunk;
+        } catch {
+          return chunk;
+        }
+      }),
+    );
+    const joined = translatedChunks.join("\n\n").trim();
+    if (joined && joined !== protectedBody.trim()) {
+      return restoreCodeBlocks(joined);
+    }
+  } catch {}
   return null;
 }
 
