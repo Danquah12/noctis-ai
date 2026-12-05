@@ -422,6 +422,37 @@ print("Maximum absolute discrepancy: 1.644912e+02")
       parsedStdoutBug.envelope,
     );
     assert.equal(checkStdoutBug.verificationState, "MATHEMATICAL_INVARIANT_VIOLATION");
+
+    // D. Omitting scipy.integrate.quad on a symbolic-numeric contract MUST trigger AST-INDEPENDENT-QUAD-REQUIRED
+    const noQuadScript = `
+probs_analytic = [0.0040891143, 0.0042008844, 0.0]
+print("P_15 = 0.0000000000 (orthogonal)")
+`;
+    const execNoQuad = runLocalPython(wrapPythonWithAstAndEnvelope(noQuadScript, contract));
+    const parsedNoQuad = extractSupervisorEnvelope(execNoQuad.stdout);
+    assert.ok(
+      parsedNoQuad.envelope?.astViolations?.some((v) => v.ruleId === "AST-INDEPENDENT-QUAD-REQUIRED"),
+      `Expected AST-INDEPENDENT-QUAD-REQUIRED, got ${JSON.stringify(parsedNoQuad.envelope?.astViolations)}`,
+    );
+
+    // E. Calling sympy.integrate inside a large N=100000 loop MUST fail-fast via AST-NO-SYMPY-IN-LARGE-LOOP
+    const sympyLoopBomb = `
+def c_m(m):
+    return sp.integrate(m, (x, 0, 1))
+def P_m(m):
+    return c_m(m) ** 2
+for N in [100, 1000, 10000, 100000]:
+    s = 0.0
+    for m in range(1, N + 1):
+        s += P_m(m)
+`;
+    const execBomb = runLocalPython(wrapPythonWithAstAndEnvelope(sympyLoopBomb, contract));
+    assert.equal(execBomb.exitCode, 1, "SymPy large-loop bomb MUST fail-fast with exitCode=1");
+    const parsedBomb = extractSupervisorEnvelope(execBomb.stdout);
+    assert.ok(
+      parsedBomb.envelope?.astViolations?.some((v) => v.ruleId === "AST-NO-SYMPY-IN-LARGE-LOOP"),
+      `Expected AST-NO-SYMPY-IN-LARGE-LOOP, got ${JSON.stringify(parsedBomb.envelope?.astViolations)}`,
+    );
   });
 
   it("distinguishes intentional theoretical infinite variance (Var(E) = inf) from accidental NaN/Inf overflow", () => {
@@ -432,12 +463,16 @@ print("Maximum absolute discrepancy: 1.644912e+02")
 
     const validInfVar = `
 import math
+def quad(f, a, b, n=200):
+    h = (b - a) / n
+    s = f(a) + f(b) + 4.0 * sum(f(a + i * h) for i in range(1, n, 2)) + 2.0 * sum(f(a + i * h) for i in range(2, n, 2))
+    return (s * h / 3.0, 0.0)
 def c_m(m):
     if m == 15:
         return 1.0 / math.sqrt(3.0)
     return (30.0 * math.sqrt(3.0) * math.sin(m * math.pi / 3.0)) / (math.pi * (225 - m * m))
 probs_analytic = [c_m(m) ** 2 for m in range(1, 26)]
-probs_quad = list(probs_analytic)
+probs_quad = [((2.0 / math.sqrt(3.0)) * quad(lambda x, mm=m: math.sin(5 * math.pi * x) * math.sin(mm * math.pi * x / 3.0), 0.0, 1.0)[0]) ** 2 for m in range(1, 26)]
 print("P_15 =", probs_analytic[14])
 print("Partial sum (25) =", sum(probs_analytic))
 print("Expected energy <E> = 25.0 E_1")

@@ -141,6 +141,7 @@ export interface ExecutionContract {
   simulatePrecisionUnavailable?: boolean;
   requiresCanonicalLinearSystemRhs?: boolean;
   requiresExactRationalConstruction?: boolean;
+  requiresIndependentQuadCheck?: boolean;
   hasDeliberateWrongSystemTest?: boolean;
   hasDeliberatePrecisionDowngradeTest?: boolean;
   hasFalseVerificationResistanceTest?: boolean;
@@ -1276,6 +1277,14 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
       satisfied: false,
     });
   }
+  if (hasSymbolicNumericPhysicsTarget) {
+    deliverables.push({
+      id: "DELIV-INDEPENDENT-QUAD-CHECK",
+      label: "Independent Numerical Quadrature Cross-Check (scipy.integrate.quad vs Analytical)",
+      required: true,
+      satisfied: false,
+    });
+  }
   if (hasFalseVerificationResistanceTest) {
     deliverables.push({
       id: "DELIV-FALSE-VERIFICATION-RESISTANCE",
@@ -1333,6 +1342,7 @@ export function planOperationalIntent(rawPrompt: string): ExecutionContract | nu
     ...(simulatePrecisionUnavailable ? { simulatePrecisionUnavailable } : {}),
     ...(requiresCanonicalLinearSystemRhs ? { requiresCanonicalLinearSystemRhs } : {}),
     ...(requiresExactRationalConstruction ? { requiresExactRationalConstruction } : {}),
+    ...(hasSymbolicNumericPhysicsTarget ? { requiresIndependentQuadCheck: true } : {}),
     ...(hasDeliberateWrongSystemTest ? { hasDeliberateWrongSystemTest } : {}),
     ...(hasDeliberatePrecisionDowngradeTest ? { hasDeliberatePrecisionDowngradeTest } : {}),
     ...(hasFalseVerificationResistanceTest ? { hasFalseVerificationResistanceTest } : {}),
@@ -1896,6 +1906,24 @@ export function verifyExecutionContractCompleteness(
         evidence: ok
           ? "Untrusted solver ran (exitCode=0); independent supervisor ignored self-declared success and rejected invalid solution"
           : "Missing runtime evidence of invalid solver execution & residual check",
+      };
+    }
+
+    if (d.id === "DELIV-INDEPENDENT-QUAD-CHECK") {
+      const hasQuadInCode = /\b(?:scipy\.integrate\.quad|integrate\.quad|quad\s*\()/i.test(executedCode);
+      const hasAstQuadFail = (envelope?.astViolations || []).some((v) => v.ruleId === "AST-INDEPENDENT-QUAD-REQUIRED");
+      const hasInvFail = (envelope?.invariantViolations || []).length > 0;
+      const ok = execPassed && hasQuadInCode && !hasAstQuadFail && !hasInvFail;
+      return {
+        ...d,
+        satisfied: ok,
+        evidence: ok
+          ? "Independent scipy.integrate.quad cross-check executed and passed physical/probability invariants"
+          : !hasQuadInCode || hasAstQuadFail
+            ? "Missing mandatory scipy.integrate.quad independent numerical cross-check of physical integrand"
+            : hasInvFail
+              ? `Physical invariant violations: ${(envelope?.invariantViolations || []).join("; ")}`
+              : "Quadrature cross-check did not complete cleanly",
       };
     }
 
@@ -2662,12 +2690,17 @@ export async function executeIntentContractPipeline(
       exec.stderr && /Cannot convert expression to float/i.test(exec.stderr)
         ? "SYMPY FIX FOR TypeError (Cannot convert expression to float): A SymPy expression still contained free symbols (e.g. L, M, hbar) when passed to float(). Express energies in dimensionless units of E_1 = pi^2*hbar^2/(2*M*L^2) (so E_m / E_1 = (m / r)**2), or substitute ALL symbols on the ENTIRE parenthesized expression before float(). Also use vectorized NumPy (NOT SymPy .subs().evalf() in a loop) for N = 100..100000 convergence sums!"
         : "";
+    const timeoutHint =
+      exec.exitCode === 137 || (envelope?.astViolations || []).some((v) => v.ruleId === "AST-NO-SYMPY-IN-LARGE-LOOP")
+        ? "PERFORMANCE FIX (exitCode=137 / AST-NO-SYMPY-IN-LARGE-LOOP): NEVER call sympy.integrate() or .subs().evalf() inside a loop over N >= 100! Derive the closed-form c_m(m) symbolically ONCE for general symbol m (plus sympy.limit at resonance), cross-check the first 25-35 states against scipy.integrate.quad, and evaluate N = 100, 1000, 10000, 100000 spectral sums in < 0.05s using pure vectorized NumPy arrays!"
+        : "";
 
     repairFeedback = [
       `Exit code: ${exec.exitCode}`,
       exec.stderr ? `Stderr: ${exec.stderr.slice(0, 600)}` : "",
       svdZeroDivHint,
       sympyFloatHint,
+      timeoutHint,
       `Verification state: ${lastCheck.verificationState}`,
       `Missing deliverables: ${lastCheck.missingDeliverables.join(", ")}`,
       ...(envelope?.astViolations || []).map((v) => `AST VIOLATION [${v.ruleId} line ${v.line}]: ${v.message}`),

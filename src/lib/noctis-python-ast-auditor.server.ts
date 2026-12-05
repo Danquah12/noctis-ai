@@ -51,6 +51,7 @@ export function wrapPythonWithAstAndEnvelope(
     requiresPrecisionDigits: contract.requestedPrecisionDigits || 0,
     allowFloatDowngrade: Boolean(contract.hasDeliberatePrecisionDowngradeTest),
     requiresQuadFullOutput: contract.deliverables.some((d) => d.id === "DELIV-QUAD-NEVAL"),
+    requiresIndependentQuadCheck: Boolean(contract.requiresIndependentQuadCheck),
     requiresCanonicalSerialization: Boolean(contract.requiresCanonicalSerialization),
     requiresExactFraction: Boolean(contract.requiresExactRationalConstruction),
   };
@@ -148,10 +149,43 @@ def _run_ast_audit(src, cfg):
         _VIOLATIONS.append({"ruleId": "AST-STD-DDOF1", "line": 0, "message": "std() called without ddof=1 for sample standard deviation."})
     if cfg["requiresQuadFullOutput"] and quad_calls > 0 and not quad_full_output:
         _VIOLATIONS.append({"ruleId": "AST-QUAD-FULL-OUTPUT", "line": 0, "message": "scipy.integrate.quad() called without full_output=1 to capture neval."})
+    if cfg.get("requiresIndependentQuadCheck") and quad_calls == 0:
+        _VIOLATIONS.append({"ruleId": "AST-INDEPENDENT-QUAD-REQUIRED", "line": 0, "message": "Symbolic overlap/transition-probability script MUST cross-check against independent scipy.integrate.quad() of the physical integrand."})
     if cfg["requiresCanonicalSerialization"] and not (has_le_dtype and has_contiguous_or_c):
         _VIOLATIONS.append({"ruleId": "AST-CANONICAL-SERIALIZATION", "line": 0, "message": "Missing canonical little-endian (<f8/<i8) C-contiguous serialization in AST."})
     if cfg["requiresExactFraction"] and not has_fraction_call:
         _VIOLATIONS.append({"ruleId": "AST-EXACT-FRACTION", "line": 0, "message": "Missing canonical fractions.Fraction exact rational construction in AST."})
+
+    # 7. Detect calling sympy.integrate() inside large loops (N >= 500) which causes 60s SIGKILL timeouts
+    _sympy_int_fns = set()
+    _func_defs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
+    for _fd in _func_defs:
+        for _sub in ast.walk(_fd):
+            if isinstance(_sub, ast.Call):
+                _cn = _attr_chain(_sub.func)
+                if _cn in ("integrate", "sp.integrate", "sympy.integrate"):
+                    _sympy_int_fns.add(_fd.name)
+    # One transitive hop (e.g. P_m -> analytical_c_m -> sp.integrate)
+    for _fd in _func_defs:
+        for _sub in ast.walk(_fd):
+            if isinstance(_sub, ast.Call) and _attr_chain(_sub.func) in _sympy_int_fns:
+                _sympy_int_fns.add(_fd.name)
+    _has_large_N = any(isinstance(n, ast.Constant) and isinstance(n.value, int) and n.value >= 1000 for n in ast.walk(tree))
+    for _node in ast.walk(tree):
+        if isinstance(_node, ast.For):
+            _iter_src = ast.get_source_segment(src, _node.iter) or ""
+            _is_large_loop = bool(re.search(r"range\\s*\\([^)]*(?:[5-9]\\d{2}|\\d{4,}|\\bN\\b)", _iter_src)) and _has_large_N
+            if _is_large_loop:
+                for _sub in ast.walk(_node):
+                    if isinstance(_sub, ast.Call):
+                        _cn = _attr_chain(_sub.func)
+                        if _cn in ("integrate", "sp.integrate", "sympy.integrate") or _cn in _sympy_int_fns:
+                            _VIOLATIONS.append({
+                                "ruleId": "AST-NO-SYMPY-IN-LARGE-LOOP",
+                                "line": _sub.lineno,
+                                "message": f"Calling SymPy symbolic integrate ({_cn}) inside large loop ({_iter_src[:40]}) causes sandbox timeout; derive symbolic formula ONCE and use vectorized NumPy for large-N sums.",
+                            })
+                            break
 
 _run_ast_audit(_SOLVER_SRC, _CFG)
 
@@ -159,16 +193,23 @@ _buf_out = io.StringIO()
 _buf_err = io.StringIO()
 _exit_code = 0
 _t0 = time.perf_counter()
-try:
-    _ns = {"__name__": "__main__", "__file__": "/vercel/sandbox/solver.py"}
-    with contextlib.redirect_stdout(_buf_out), contextlib.redirect_stderr(_buf_err):
-        exec(compile(_SOLVER_SRC, "/vercel/sandbox/solver.py", "exec"), _ns)
-except SystemExit as _se:
-    _exit_code = _se.code if isinstance(_se.code, int) else (0 if _se.code is None else 1)
-except Exception:
+_has_timeout_bomb = any(v.get("ruleId") == "AST-NO-SYMPY-IN-LARGE-LOOP" for v in _VIOLATIONS)
+if _has_timeout_bomb:
     _exit_code = 1
-    traceback.print_exc(file=_buf_err)
+    _buf_err.write("AST Pre-Flight Blocked: SymPy integrate() called inside large loop (would timeout). Use closed-form vectorized NumPy for large-N sums.\\n")
+else:
+    try:
+        _ns = {"__name__": "__main__", "__file__": "/vercel/sandbox/solver.py"}
+        with contextlib.redirect_stdout(_buf_out), contextlib.redirect_stderr(_buf_err):
+            exec(compile(_SOLVER_SRC, "/vercel/sandbox/solver.py", "exec"), _ns)
+    except SystemExit as _se:
+        _exit_code = _se.code if isinstance(_se.code, int) else (0 if _se.code is None else 1)
+    except Exception:
+        _exit_code = 1
+        traceback.print_exc(file=_buf_err)
 _dur_ms = round((time.perf_counter() - _t0) * 1000.0, 2)
+if _has_timeout_bomb:
+    _ns = {}
 
 _out_txt = _buf_out.getvalue()
 _err_txt = _buf_err.getvalue()
