@@ -735,8 +735,8 @@ export function replyNeedsTranslationToTarget(visibleBody: string, targetLang: L
   }
 
   const deterministicEnglishMarker =
-    /\b(?:Deterministic\s+(?:Verification|Audit)|Operation-Aware\s+Execution|Deliverable\s+Completeness\s+Gate|Trust\s+Boundary\s*&\s*Independent|Verified\s+Execution\s+Synthesis|Claim\s+standing:|SIMPSONS_PARADOX_CONFIRMED|Executive\s+Summary|Clinical\s+Assessment|Key\s+Findings)\b/i.test(
-      proseOnly,
+    /\b(?:Smart\s+Auto-Router|Automatically\s+selected|Audit\s+ID:|Verification\s+State:|Deterministic\s+(?:Verification|Audit)|Operation-Aware\s+Execution|Deliverable\s+Completeness\s+Gate|Trust\s+Boundary\s*&\s*Independent|Verified\s+Execution\s+Synthesis|Claim\s+standing:|SIMPSONS_PARADOX_CONFIRMED|Executive\s+Summary|Clinical\s+Assessment|Key\s+Findings|Put-Call\s+Parity\s+Verification|Quantitative\s+Finance|Statistical\s+Inference)\b/i.test(
+      visibleBody,
     );
   const words = proseOnly.toLowerCase().match(/\b[a-z]{2,}\b/g) || [];
   if (words.length < 10) return deterministicEnglishMarker;
@@ -748,7 +748,7 @@ export function replyNeedsTranslationToTarget(visibleBody: string, targetLang: L
   let engCount = 0;
   for (const w of words) if (engStops.has(w)) engCount += 1;
   const ratio = engCount / words.length;
-  return deterministicEnglishMarker || ratio >= 0.14;
+  return deterministicEnglishMarker || ratio >= 0.11;
 }
 
 export function isValidCountrySlug(seg: string): boolean {

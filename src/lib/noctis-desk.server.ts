@@ -954,9 +954,11 @@ async function translateMarkdownPreservingCode(
         { role: "system", content: sys },
         { role: "user", content: protectedBody.slice(0, 14_000) },
       ],
-      { temperature: 0.05, maxTokens: 3800, tier: "fast" },
+      { temperature: 0.05, maxTokens: 3800, tier: "fast", thinkingLevel: "minimal" },
     );
-    const out = "text" in res ? res.text.trim() : "";
+    const rawOut = "text" in res ? res.text : "";
+    const parsedOut = parseThinkEnvelope(rawOut);
+    const out = (parsedOut.body || rawOut).trim();
     if (out.length > Math.min(20, protectedBody.length * 0.25)) {
       return restoreCodeBlocks(out);
     }

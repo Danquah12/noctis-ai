@@ -83,6 +83,12 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
     assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("ja")), true);
     assert.equal(replyNeedsTranslationToTarget(englishDeterministic, resolveLanguage("ak")), true);
 
+    const englishBsmTable =
+      "> **✦ Smart Auto-Router (`NOCTIS-SMART-ROUTER-001`):** Automatically selected **Quantitative Finance Engine**.\n**Audit ID:** `FIN-QUANT-123` · **Verification State:** `VERIFIED_QUANT_FINANCE`\n| Instrument | Call | Put |\n| Fair Price | $10.45 | $5.57 |";
+    assert.equal(replyNeedsTranslationToTarget(englishBsmTable, resolveLanguage("pt")), true);
+    assert.equal(replyNeedsTranslationToTarget(englishBsmTable, resolveLanguage("fr")), true);
+    assert.equal(replyNeedsTranslationToTarget(englishBsmTable, resolveLanguage("en")), false);
+
     const nativeArabic = "الجاذبية هي قوة أساسية تجذب الأجسام ذات الكتلة نحو بعضها البعض في جميع أنحاء الكون وتتحكم في حركة الكواكب.";
     assert.equal(replyNeedsTranslationToTarget(nativeArabic, resolveLanguage("ar")), false);
 
