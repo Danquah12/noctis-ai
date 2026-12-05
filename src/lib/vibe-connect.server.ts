@@ -42,8 +42,34 @@ function uniqueStrings(arr: unknown, limit = 100): string[] {
   return out;
 }
 
+let vibeConnectSchemaReady: Promise<void> | null = null;
+
 async function ready() {
   const sql = await getSql();
+  if (!vibeConnectSchemaReady) {
+    vibeConnectSchemaReady = (async () => {
+      const check = await sql.query<{ ok: boolean }>(
+        `select (
+          to_regclass('public.vc_flag') is not null
+          and to_regclass('public.vc_report') is not null
+          and exists (
+            select 1 from information_schema.columns
+            where table_schema = 'public' and table_name = 'vc_thread' and column_name = 'shared_note'
+          )
+        ) as ok`,
+      ).catch(() => [] as { ok: boolean }[]);
+      if (check[0]?.ok) return;
+      await ensureVibeConnectTables(sql);
+    })().catch((err) => {
+      vibeConnectSchemaReady = null;
+      throw err;
+    });
+  }
+  await vibeConnectSchemaReady;
+  return sql;
+}
+
+async function ensureVibeConnectTables(sql: Awaited<ReturnType<typeof getSql>>) {
   await sql.query(`create table if not exists vc_profile (
     actor_id text primary key,
     phone_e164 text,

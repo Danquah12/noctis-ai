@@ -10,9 +10,25 @@ const E164_RE = /^\+[0-9]{7,15}$/;
 const ALLOWED_KINDS = new Set<WorldSignalKind>(["offer", "answer", "ice", "stage", "mark"]);
 const ALLOWED_RING_RESPONSES = new Set<WorldRingResponseStatus>(["accepted", "declined", "cancelled"]);
 
+let worldCallSchemaReady: Promise<void> | null = null;
+
 async function ready() {
   const sql = await getSql();
-  await sql.query(`create table if not exists world_call_room (
+  if (!worldCallSchemaReady) {
+    worldCallSchemaReady = (async () => {
+      const check = await sql.query<{ ok: boolean }>(
+        `select (
+          to_regclass('public.world_call_ring') is not null
+          and to_regclass('public.world_call_vapid') is not null
+          and exists (
+            select 1 from information_schema.columns
+            where table_schema = 'public' and table_name = 'world_call_directory' and column_name = 'push_subscription'
+          )
+        ) as ok`,
+      ).catch(() => [] as { ok: boolean }[]);
+      if (check[0]?.ok) return;
+
+      await sql.query(`create table if not exists world_call_room (
     id text primary key,
     title text not null,
     mode text not null default 'voice',
@@ -21,14 +37,14 @@ async function ready() {
     host_name text not null,
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`create table if not exists world_call_peer (
+      await sql.query(`create table if not exists world_call_peer (
     room_id text not null references world_call_room (id) on delete cascade,
     peer_id text not null,
     name text not null,
     seen_at timestamptz not null default now(),
     primary key (room_id, peer_id)
   )`);
-  await sql.query(`create table if not exists world_call_signal (
+      await sql.query(`create table if not exists world_call_signal (
     id serial primary key,
     room_id text not null references world_call_room (id) on delete cascade,
     from_id text not null,
@@ -37,7 +53,7 @@ async function ready() {
     payload text not null,
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`create table if not exists world_call_directory (
+      await sql.query(`create table if not exists world_call_directory (
     phone_e164 text primary key,
     device_id text not null,
     display_name text not null,
@@ -45,14 +61,14 @@ async function ready() {
     last_seen_at timestamptz not null default now(),
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`alter table world_call_directory add column if not exists push_subscription text`);
-  await sql.query(`create table if not exists world_call_vapid (
+      await sql.query(`alter table world_call_directory add column if not exists push_subscription text`);
+      await sql.query(`create table if not exists world_call_vapid (
     id text primary key,
     public_key text not null,
     private_key text not null,
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`create table if not exists world_call_ring (
+      await sql.query(`create table if not exists world_call_ring (
     id serial primary key,
     room_id text not null references world_call_room (id) on delete cascade,
     from_phone_e164 text,
@@ -62,6 +78,12 @@ async function ready() {
     status text not null default 'ringing',
     created_at timestamptz not null default now()
   )`);
+    })().catch((err) => {
+      worldCallSchemaReady = null;
+      throw err;
+    });
+  }
+  await worldCallSchemaReady;
   return sql;
 }
 

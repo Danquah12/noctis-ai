@@ -10,30 +10,56 @@ export type StudyCircle = {
   live: number;
 };
 
+let studySchemaReady: Promise<void> | null = null;
+
 async function ready() {
   const sql = await getSql();
-  await sql.query(`create table if not exists study_group (
+  if (!studySchemaReady) {
+    studySchemaReady = (async () => {
+      // Lock-free fast-path: if the latest tables & columns already exist, skip all DDL
+      // to avoid acquiring ACCESS EXCLUSIVE locks under concurrent polling traffic.
+      const check = await sql.query<{ ok: boolean }>(
+        `select (
+          to_regclass('public.study_ring') is not null
+          and to_regclass('public.study_report') is not null
+          and exists (
+            select 1 from information_schema.columns
+            where table_schema = 'public' and table_name = 'study_chat' and column_name = 'removed'
+          )
+          and exists (
+            select 1 from information_schema.columns
+            where table_schema = 'public' and table_name = 'study_group' and column_name = 'pin_chat'
+          )
+          and exists (
+            select 1 from information_schema.columns
+            where table_schema = 'public' and table_name = 'study_member' and column_name = 'phone'
+          )
+        ) as ok`,
+      ).catch(() => [] as { ok: boolean }[]);
+      if (check[0]?.ok) return;
+
+      await sql.query(`create table if not exists study_group (
     id text primary key,
     interest text not null,
     title text not null,
     created_by text not null,
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`create table if not exists study_member (
+      await sql.query(`create table if not exists study_member (
     group_id text not null references study_group (id) on delete cascade,
     user_id text not null,
     name text not null,
     joined_at timestamptz not null default now(),
     primary key (group_id, user_id)
   )`);
-  await sql.query(`create table if not exists study_seat (
+      await sql.query(`create table if not exists study_seat (
     group_id text not null,
     user_id text not null,
     name text not null,
     seen_at timestamptz not null default now(),
     primary key (group_id, user_id)
   )`);
-  await sql.query(`create table if not exists study_signal (
+      await sql.query(`create table if not exists study_signal (
     id serial primary key,
     group_id text not null,
     from_id text not null,
@@ -42,8 +68,8 @@ async function ready() {
     payload text not null,
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`alter table study_member add column if not exists phone text`);
-  await sql.query(`create table if not exists study_chat (
+      await sql.query(`alter table study_member add column if not exists phone text`);
+      await sql.query(`create table if not exists study_chat (
     id serial primary key,
     group_id text not null,
     user_id text not null,
@@ -51,21 +77,21 @@ async function ready() {
     body text not null,
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`alter table study_chat add column if not exists reply_name text`);
-  await sql.query(`alter table study_chat add column if not exists reply_body text`);
-  await sql.query(`alter table study_chat add column if not exists channel text default 'general'`);
-  await sql.query(`alter table study_chat add column if not exists media text`);
-  await sql.query(`alter table study_chat add column if not exists media_name text`);
-  await sql.query(`alter table study_chat add column if not exists media_kind text`);
-  await sql.query(`alter table study_chat add column if not exists edited boolean default false`);
-  await sql.query(`alter table study_chat add column if not exists removed boolean default false`);
-  await sql.query(`alter table study_group add column if not exists pin_chat integer`);
-  await sql.query(`create table if not exists study_block (
+      await sql.query(`alter table study_chat add column if not exists reply_name text`);
+      await sql.query(`alter table study_chat add column if not exists reply_body text`);
+      await sql.query(`alter table study_chat add column if not exists channel text default 'general'`);
+      await sql.query(`alter table study_chat add column if not exists media text`);
+      await sql.query(`alter table study_chat add column if not exists media_name text`);
+      await sql.query(`alter table study_chat add column if not exists media_kind text`);
+      await sql.query(`alter table study_chat add column if not exists edited boolean default false`);
+      await sql.query(`alter table study_chat add column if not exists removed boolean default false`);
+      await sql.query(`alter table study_group add column if not exists pin_chat integer`);
+      await sql.query(`create table if not exists study_block (
     user_id text not null,
     blocked_id text not null,
     primary key (user_id, blocked_id)
   )`);
-  await sql.query(`create table if not exists study_report (
+      await sql.query(`create table if not exists study_report (
     id serial primary key,
     user_id text not null,
     about_id text not null,
@@ -73,13 +99,13 @@ async function ready() {
     note text not null,
     created_at timestamptz not null default now()
   )`);
-  await sql.query(`create table if not exists study_react (
+      await sql.query(`create table if not exists study_react (
     chat_id integer not null,
     user_id text not null,
     emoji text not null,
     primary key (chat_id, user_id)
   )`);
-  await sql.query(`create table if not exists study_ring (
+      await sql.query(`create table if not exists study_ring (
     id serial primary key,
     group_id text not null,
     from_id text not null,
@@ -88,6 +114,12 @@ async function ready() {
     title text not null,
     created_at timestamptz not null default now()
   )`);
+    })().catch((err) => {
+      studySchemaReady = null;
+      throw err;
+    });
+  }
+  await studySchemaReady;
   return sql;
 }
 
