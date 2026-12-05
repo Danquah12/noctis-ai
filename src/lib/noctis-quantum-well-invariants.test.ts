@@ -399,6 +399,29 @@ print("Done computing probabilities.")
       parsedOob.envelope,
     );
     assert.equal(checkOob.verificationState, "MATHEMATICAL_INVARIANT_VIOLATION");
+
+    // C. Unstored stdout probability > 1 and discrepancy > 1e-5 (reproduces K7-R4 unverified print bug)
+    const stdoutUnstoredBug = `
+print("m=27: P_analytic=164.701285164600  P_quad=0.210078169853  |disc|=1.64e+02")
+print("Maximum absolute discrepancy: 1.644912e+02")
+`;
+    const execStdoutBug = runLocalPython(wrapPythonWithAstAndEnvelope(stdoutUnstoredBug, contract));
+    const parsedStdoutBug = extractSupervisorEnvelope(execStdoutBug.stdout);
+    assert.ok(
+      parsedStdoutBug.envelope?.invariantViolations?.some((v) => v.startsWith("STDOUT_PROBABILITY_OUT_OF_BOUNDS:")),
+      `Expected STDOUT_PROBABILITY_OUT_OF_BOUNDS, got ${JSON.stringify(parsedStdoutBug.envelope?.invariantViolations)}`,
+    );
+    assert.ok(
+      parsedStdoutBug.envelope?.invariantViolations?.some((v) => v.startsWith("STDOUT_ANALYTIC_QUAD_DISCREPANCY:")),
+      `Expected STDOUT_ANALYTIC_QUAD_DISCREPANCY, got ${JSON.stringify(parsedStdoutBug.envelope?.invariantViolations)}`,
+    );
+    const checkStdoutBug = verifyExecutionContractCompleteness(
+      contract,
+      stdoutUnstoredBug,
+      makeMicroVmResult({ ...execStdoutBug, stdout: parsedStdoutBug.cleanStdout }),
+      parsedStdoutBug.envelope,
+    );
+    assert.equal(checkStdoutBug.verificationState, "MATHEMATICAL_INVARIANT_VIOLATION");
   });
 
   it("distinguishes intentional theoretical infinite variance (Var(E) = inf) from accidental NaN/Inf overflow", () => {

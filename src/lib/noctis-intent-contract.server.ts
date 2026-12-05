@@ -2469,6 +2469,10 @@ MANDATORY ENGINEERING RULES:
     - INDEPENDENT NUMERICAL QUADRATURE CROSS-CHECK: Evaluate the ORIGINAL physical integrand directly using \`scipy.integrate.quad(..., limit=200, full_output=1)\` (NEVER calling the derived closed-form formula inside the quadrature function!). Assert \`np.allclose(probs_analytic, probs_quad, atol=1e-10)\` and print the exact \`max(abs(probs_analytic - probs_quad))\`.
     - PROBABILITY BOUNDS & FINITE-TRUNCATION HONESTY: Assert \`0 <= P_m <= 1\` and \`sum(probs) <= 1.0 + 1e-9\` for every partial sum. NEVER write \`assert abs(sum(partial_probs) - 1.0) < 1e-10\` on a finite truncation (e.g. first 25 terms) of an infinite series! Report the exact partial sum, the finite truncation remainder \`1 - sum\`, prove analytical completeness via Parseval's theorem, and verify convergence across truncation levels (e.g. \`N = 100, 1000, 10000, 100000\`).
     - HAMILTONIAN EXPECTATION & ASYMPTOTIC TAIL / VARIANCE VERIFICATION: Compute expected energy via the Hamiltonian quadratic form / inner product and compare with adiabatic evolution. Numerically verify spectral partial sums for cumulative probability, mean energy \`sum P_m E_m\`, and second energy moment \`sum P_m E_m^2\` across \`N = 100, 1000, 10000, 100000\`, and verify the empirical asymptotic decay exponent of nonzero \`|c_m|\` and \`P_m\` (e.g. \`P_m = O(m^-4)\` implies convergent mean energy \`sum m^-2\` and divergent second moment \`-> Var(E) = infinity\`).
+    - SYMPY-TO-FLOAT HYGIENE, SINGLE SOURCE OF TRUTH & FAST VECTORIZED SUMS:
+      * NEVER call \`float(expr)\` on a SymPy expression that still has free symbols (\`L\`, \`M\`, \`hbar\`). Work in dimensionless units (\`L = 1\`, \`E_1 = 1\` so \`E_m / E_1 = (m / r)**2\`), or wrap the ENTIRE expression in parentheses before calling \`.subs({L: 1, M: 1, hbar: 1})\` (NEVER write \`(num) / (den).subs(...)\`!).
+      * Use the SymPy-derived expression (compiled via \`sp.lambdify\` or verified against \`quad\`) as the SINGLE analytical evaluator — NEVER print a separate hand-typed unverified formula!
+      * NEVER call SymPy \`.subs().evalf()\` inside a loop of \`N >= 1000\` terms (it is too slow). Use vectorized NumPy on the verified analytical formula for \`N = 100, 1000, 10000, 100000\` so the entire convergence table runs in \`< 0.1s\`.
     - ZERO UNVERIFIED CLAIMS: Never print "verified" or "agree to machine precision" before all assertions have executed and passed.`;
 
 export async function executeIntentContractPipeline(
@@ -2549,7 +2553,7 @@ export async function executeIntentContractPipeline(
     Boolean(contract.requestedPrecisionDigits && contract.requestedPrecisionDigits >= 20) ||
     Boolean(contract.methodContracts && contract.methodContracts.length >= 2);
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
     attempts = attempt;
     let code: string | null = null;
     if (attempt === 1 && deterministicStochasticScript) {
@@ -2584,7 +2588,7 @@ export async function executeIntentContractPipeline(
     if (!code) {
       repairFeedback =
         "Previous attempt did not emit a valid fenced ```python ... ``` script. Output ONLY one executable fenced ```python ... ``` block with zero prose outside the block.";
-      if (attempt < 2) continue;
+      if (attempt < 3) continue;
       break;
     }
 
@@ -2653,11 +2657,16 @@ export async function executeIntentContractPipeline(
       exec.stderr && /ZeroDivisionError/i.test(exec.stderr) && /svd_r|cond_m|S_m/i.test(code)
         ? "MATHEMATICAL FIX FOR ZeroDivisionError: NEVER compute cond_m = S_m[0] / S_m[-1] because mp.svd_r underflows S_m[-1] to 0.0 on ill-conditioned matrices! Keep mp.lu_solve at working_dps, then inside `with mp.workdps(max(working_dps * 2 + 40, 4 * n + 40, 150)):` compute `_, S_H, _ = mp.svd_r(H_eval)` and `_, S_Hinv, _ = mp.svd_r(H_eval ** -1)` and `cond_m = S_H[0] * S_Hinv[0]`!"
         : "";
+    const sympyFloatHint =
+      exec.stderr && /Cannot convert expression to float/i.test(exec.stderr)
+        ? "SYMPY FIX FOR TypeError (Cannot convert expression to float): A SymPy expression still contained free symbols (e.g. L, M, hbar) when passed to float(). Express energies in dimensionless units of E_1 = pi^2*hbar^2/(2*M*L^2) (so E_m / E_1 = (m / r)**2), or substitute ALL symbols on the ENTIRE parenthesized expression before float(). Also use vectorized NumPy (NOT SymPy .subs().evalf() in a loop) for N = 100..100000 convergence sums!"
+        : "";
 
     repairFeedback = [
       `Exit code: ${exec.exitCode}`,
       exec.stderr ? `Stderr: ${exec.stderr.slice(0, 600)}` : "",
       svdZeroDivHint,
+      sympyFloatHint,
       `Verification state: ${lastCheck.verificationState}`,
       `Missing deliverables: ${lastCheck.missingDeliverables.join(", ")}`,
       ...(envelope?.astViolations || []).map((v) => `AST VIOLATION [${v.ruleId} line ${v.line}]: ${v.message}`),

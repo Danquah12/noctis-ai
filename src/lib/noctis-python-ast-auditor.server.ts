@@ -242,6 +242,25 @@ for _ak in _analytic_keys:
             if _md > 1e-6:
                 _INVARIANT_VIOLATIONS.append(f"ANALYTIC_VS_QUAD_MISMATCH:{_ak}_vs_{_qk}(max_diff={_md:.6g})")
 
+# Also audit raw stdout for printed out-of-bounds probabilities or large analytic-vs-quad discrepancies
+for _pm_match in re.finditer(r"(?i)\\b(p_analytic|p_quad|p_m|p_\\d+|prob_analytic|prob_quad)\\s*=\\s*(-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)", _out_txt):
+    try:
+        _pv = float(_pm_match.group(2))
+        if _pv < -1e-9 or _pv > 1.0 + 1e-6:
+            _INVARIANT_VIOLATIONS.append(f"STDOUT_PROBABILITY_OUT_OF_BOUNDS:{_pm_match.group(1)}={_pv:.6g}")
+            break
+    except Exception:
+        pass
+
+for _dm_match in re.finditer(r"(?i)(maximum\\s+absolute\\s+discrepancy|max_?diff|max_?disc|\\|disc\\|)\\s*[:=]\\s*(\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)", _out_txt):
+    try:
+        _dv = float(_dm_match.group(2))
+        if _dv > 1e-5:
+            _INVARIANT_VIOLATIONS.append(f"STDOUT_ANALYTIC_QUAD_DISCREPANCY:{_dm_match.group(1).strip()}={_dv:.6g}")
+            break
+    except Exception:
+        pass
+
 _envelope = {
     "astPassed": len(_VIOLATIONS) == 0,
     "astViolations": _VIOLATIONS,
