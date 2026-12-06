@@ -90,7 +90,8 @@ export const MORE_DOOR: { id: "more"; label: string; blurb: string; items: DoorI
   label: "More",
   blurb: "The rest of Noctis",
   items: [
-    { to: "/music", label: "Music", blurb: "Songs", icon: Music2 },
+    { to: "/music", label: "Music", blurb: "90+ global songs, hymns, afrobeat, jazz & classical", icon: Music2 },
+    { to: "/books", label: "Books", blurb: "60+ world books, textbooks & live Open Library", icon: BookOpen },
     { to: "/campus", label: "Knowledge", blurb: "Articles, facts, and sources", icon: BookMarked },
     { to: "/hub", label: "Hub", blurb: "Courses, range, and academies", icon: Library },
     { to: "/market", label: "Resources", blurb: "What you use to learn and certify", icon: Wrench },

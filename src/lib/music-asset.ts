@@ -32,7 +32,9 @@ export function isMusicPost(post: FeedPost) {
   if (NOT_A_SONG.has(post.id)) return false;
   if (hymnOfPost(post)) return true;
   if (!(post.id.startsWith("mu-") || post.id.startsWith("hymn-"))) return false;
-  return /#gospel|#hymn|#worship|#choir|#christian|#jazz|#soul/.test(post.hashtags.join(" ").toLowerCase());
+  return /#gospel|#hymn|#worship|#choir|#christian|#jazz|#blues|#soul|#afrobeat|#highlife|#hiplife|#africa|#classical|#piano|#reggae|#latin|#world|#india|#folk|#focus|#lofi/.test(
+    post.hashtags.join(" ").toLowerCase(),
+  );
 }
 
 export type MusicAsset = {

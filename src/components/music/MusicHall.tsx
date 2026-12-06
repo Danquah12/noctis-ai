@@ -44,23 +44,28 @@ const NOT_A_SONG = new Set([
   "mu-bobby",
 ]);
 
-/** Christian, jazz, and soul. Talks stay off this tab. */
-const SONG = /#gospel|#hymn|#worship|#choir|#christian|#jazz|#soul/;
+/** Global music lanes: Christian & Gospel, Afrobeat & Highlife, Jazz & Blues, Soul & R&B, Classical & Piano, World & Reggae, Study & Focus. */
+const SONG = /#gospel|#hymn|#worship|#choir|#christian|#jazz|#blues|#soul|#afrobeat|#highlife|#hiplife|#africa|#classical|#piano|#reggae|#latin|#world|#india|#folk|#focus|#lofi/;
 
-type Lane = "all" | "christian" | "jazz" | "soul";
+type Lane = "all" | "christian" | "afrobeat" | "jazz" | "soul" | "classical" | "world" | "focus";
 
-function laneOf(post: FeedPost): Lane | null {
+function lanesOf(post: FeedPost): Lane[] {
   const tags = post.hashtags.join(" ").toLowerCase();
-  if (/#jazz/.test(tags)) return "jazz";
-  if (/#soul/.test(tags)) return "soul";
-  if (/#gospel|#hymn|#worship|#choir|#christian/.test(tags) || post.id.startsWith("mu-hymn-") || post.id.startsWith("hymn-")) return "christian";
-  return null;
+  const matched: Lane[] = [];
+  if (/#gospel|#hymn|#worship|#choir|#christian/.test(tags) || post.id.startsWith("mu-hymn-") || post.id.startsWith("hymn-")) matched.push("christian");
+  if (/#afrobeat|#highlife|#hiplife|#ghana|#africa/.test(tags) && !/#gospel|#hymn|#worship/.test(tags)) matched.push("afrobeat");
+  if (/#jazz|#blues/.test(tags)) matched.push("jazz");
+  if (/#soul/.test(tags)) matched.push("soul");
+  if (/#classical|#piano/.test(tags)) matched.push("classical");
+  if (/#reggae|#latin|#world|#india|#folk/.test(tags)) matched.push("world");
+  if (/#focus|#lofi/.test(tags)) matched.push("focus");
+  return matched;
 }
 
 function isSong(post: FeedPost) {
   if (NOT_A_SONG.has(post.id)) return false;
   if (!(post.id.startsWith("mu-") || post.id.startsWith("hymn-"))) return false;
-  return laneOf(post) != null && (SONG.test(post.hashtags.join(" ").toLowerCase()) || post.id.startsWith("hymn-") || post.id.startsWith("mu-hymn-"));
+  return lanesOf(post).length > 0 && (SONG.test(post.hashtags.join(" ").toLowerCase()) || post.id.startsWith("hymn-") || post.id.startsWith("mu-hymn-"));
 }
 
 export function MusicHall() {
@@ -70,7 +75,7 @@ export function MusicHall() {
       <FeedPlaybackSync />
       <header className="px-1">
         <h1 className="font-display text-2xl font-semibold">Music</h1>
-        <p className="mt-1 text-sm text-muted">Christian, jazz, and soul.</p>
+        <p className="mt-1 text-sm text-muted">Christian &amp; Gospel, Afrobeat &amp; Highlife, Jazz &amp; Blues, Soul &amp; R&amp;B, Classical, World &amp; Reggae, and Study Focus.</p>
       </header>
       <Songs />
     </ClinicFrame>
@@ -83,20 +88,30 @@ function Songs() {
   const setPlayingId = useFeedStore((s) => s.setPlayingId);
   const playingId = useFeedStore((s) => s.playingId);
   const [lane, setLane] = useState<Lane>("all");
+  const [query, setQuery] = useState("");
   const [heard, setHeard] = useState("");
   const [salt, setSalt] = useState(() => (Math.random() * 0x7fffffff) ^ Date.now() ^ deckSeed);
   const [spin, setSpin] = useState<string[] | null>(null);
-  const pool = useMemo(() => {
-    const clips = posts.filter((p) => p.mediaType === "video" && p.mediaUrl && isSong(p) && (lane === "all" || laneOf(p) === lane));
+  const allSongs = useMemo(() => {
+    const clips = posts.filter((p) => p.mediaType === "video" && p.mediaUrl && isSong(p));
     const seen = new Set<string>();
-    const merged = clips.filter((p) => {
+    return clips.filter((p) => {
       const key = p.youtubeId || p.id;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-    return applySpin(leadNew(shuffleWith(merged, salt ^ 0x51ed)), spin);
-  }, [posts, salt, spin, lane]);
+  }, [posts]);
+  const pool = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = allSongs.filter((p) => {
+      if (lane !== "all" && !lanesOf(p).includes(lane)) return false;
+      if (!q) return true;
+      const hay = `${songName(p)} ${p.caption} ${p.author.name} ${p.hashtags.join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+    return applySpin(leadNew(shuffleWith(filtered, salt ^ 0x51ed)), spin);
+  }, [allSongs, salt, spin, lane, query]);
   const armed = useRef("");
 
   useEffect(() => {
@@ -147,28 +162,76 @@ function Songs() {
 
   return (
     <>
-      <div className="flex gap-2 overflow-x-auto px-1 pb-2 scrollbar-none">
-        {(
-          [
-            ["all", "All"],
-            ["christian", "Christian"],
-            ["jazz", "Jazz"],
-            ["soul", "Soul"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => {
-              setLane(id);
-              armed.current = "";
-            }}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${lane === id ? "bg-primary text-primary-fg" : "bg-surface text-muted shadow-border"}`}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="space-y-2.5 px-1 pb-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`Search ${allSongs.length} songs, artists, hymns, or genres…`}
+            className="min-h-10 flex-1 min-w-[200px] rounded-full border border-border bg-surface px-4 text-sm text-fg placeholder:text-subtle outline-none focus:border-primary"
+          />
+          <span className="shrink-0 rounded-full bg-surface px-3 py-1.5 text-xs font-semibold text-muted shadow-border">
+            {pool.length} {pool.length === 1 ? "track" : "tracks"}
+          </span>
+        </div>
+        <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+          {(
+            [
+              ["all", `All (${allSongs.length})`],
+              ["christian", "Christian & Gospel"],
+              ["afrobeat", "Afrobeat & Highlife"],
+              ["jazz", "Jazz & Blues"],
+              ["soul", "Soul & R&B"],
+              ["classical", "Classical & Piano"],
+              ["world", "World & Reggae"],
+              ["focus", "Study & Focus"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setLane(id);
+                armed.current = "";
+              }}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${lane === id ? "bg-primary text-primary-fg" : "bg-surface text-muted shadow-border hover:text-fg"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {pool.length > 1 ? (
+          <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none" aria-label="Quick track jump">
+            {pool.slice(0, 18).map((post) => {
+              const active = playingId === post.id;
+              return (
+                <button
+                  key={`jump-${post.id}`}
+                  type="button"
+                  onClick={() => {
+                    holdPlay(1200);
+                    setPlayingId(post.id);
+                    scrollClipToTop(post.id);
+                  }}
+                  className={`shrink-0 max-w-[210px] truncate rounded-xl px-2.5 py-1 text-[11px] font-medium transition ${
+                    active
+                      ? "bg-primary/20 text-primary ring-1 ring-primary/50"
+                      : "bg-elevated/80 text-muted hover:text-fg"
+                  }`}
+                >
+                  ♫ {songName(post)}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
+      {pool.length === 0 ? (
+        <div className="rounded-2xl bg-surface p-6 text-center text-sm text-muted shadow-border">
+          No tracks matched &ldquo;{query}&rdquo;. Clear the search or pick another genre lane.
+        </div>
+      ) : null}
       {pool.map((post) => (
         <article key={post.id} id={`post-${post.id}`} className="clinic-stage">
           <p className="mb-2 px-1 text-sm font-semibold">{songName(post)}</p>

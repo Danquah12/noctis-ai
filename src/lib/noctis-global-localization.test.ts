@@ -15,6 +15,7 @@ import {
 } from "./global-localization.ts";
 import { architectIntelligenceGadget } from "./noctis-architect-engine.ts";
 import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
+import { BOOKS_CATALOG, BOOK_CATEGORIES, buildBookStudyPrompt, countBooksByCategory } from "./books-catalog.ts";
 
 describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
   it("covers 195+ countries across all 7 regions and 105+ world languages with valid defaults and RTL flags", () => {
@@ -131,5 +132,19 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
       "Design a 4-bedroom modern house floor plan on a 70x130 ft lot with 3 bathrooms.",
     );
     assert.equal(realDesignRoute.routeId, "architect");
+  });
+
+  it("ships a richly populated, deduplicated global Books catalog across all 9 shelves with valid study prompts", () => {
+    assert.ok(BOOKS_CATALOG.length >= 60, `Expected >= 60 curated books, got ${BOOKS_CATALOG.length}`);
+    const ids = new Set(BOOKS_CATALOG.map((b) => b.id));
+    assert.equal(ids.size, BOOKS_CATALOG.length, "All book IDs must be unique");
+    const counts = countBooksByCategory();
+    for (const cat of BOOK_CATEGORIES) {
+      if (cat.id === "all" || cat.id === "saved") continue;
+      assert.ok(counts[cat.id] >= 5, `Expected >= 5 books in category ${cat.id}, got ${counts[cat.id]}`);
+    }
+    const sample = BOOKS_CATALOG[0]!;
+    assert.match(buildBookStudyPrompt(sample, "summary"), new RegExp(sample.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(buildBookStudyPrompt(sample, "quiz"), /5-question/i);
   });
 });

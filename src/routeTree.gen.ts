@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BattleRouteImport } from './routes/battle'
+import { Route as BooksRouteImport } from './routes/books'
 import { Route as CallsRouteImport } from './routes/calls'
 import { Route as CampusRouteImport } from './routes/campus'
 import { Route as ConnectRouteImport } from './routes/connect'
@@ -121,6 +122,11 @@ const IndexRoute = IndexRouteImport.update({
 const BattleRoute = BattleRouteImport.update({
   id: '/battle',
   path: '/battle',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BooksRoute = BooksRouteImport.update({
+  id: '/books',
+  path: '/books',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CallsRoute = CallsRouteImport.update({
@@ -638,6 +644,7 @@ const LearnJourneysJourneyIdModulesModuleIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/battle': typeof BattleRoute
+  '/books': typeof BooksRoute
   '/calls': typeof CallsRoute
   '/campus': typeof CampusRoute
   '/connect': typeof ConnectRoute
@@ -743,6 +750,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/battle': typeof BattleRoute
+  '/books': typeof BooksRoute
   '/calls': typeof CallsRoute
   '/campus': typeof CampusRoute
   '/connect': typeof ConnectRoute
@@ -845,6 +853,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/battle': typeof BattleRoute
+  '/books': typeof BooksRoute
   '/calls': typeof CallsRoute
   '/campus': typeof CampusRoute
   '/connect': typeof ConnectRoute
@@ -952,6 +961,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/battle'
+    | '/books'
     | '/calls'
     | '/campus'
     | '/connect'
@@ -1057,6 +1067,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/battle'
+    | '/books'
     | '/calls'
     | '/campus'
     | '/connect'
@@ -1158,6 +1169,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/battle'
+    | '/books'
     | '/calls'
     | '/campus'
     | '/connect'
@@ -1264,6 +1276,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BattleRoute: typeof BattleRoute
+  BooksRoute: typeof BooksRoute
   CallsRoute: typeof CallsRoute
   CampusRoute: typeof CampusRoute
   ConnectRoute: typeof ConnectRoute
@@ -1325,6 +1338,13 @@ declare module '@tanstack/react-router' {
       path: '/battle'
       fullPath: '/battle'
       preLoaderRoute: typeof BattleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/books': {
+      id: '/books'
+      path: '/books'
+      fullPath: '/books'
+      preLoaderRoute: typeof BooksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/calls': {
@@ -2205,6 +2225,7 @@ const ApiNoctisRouteWithChildren = ApiNoctisRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BattleRoute: BattleRoute,
+  BooksRoute: BooksRoute,
   CallsRoute: CallsRoute,
   CampusRoute: CampusRoute,
   ConnectRoute: ConnectRoute,

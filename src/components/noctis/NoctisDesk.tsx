@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, useState, lazy, Suspense, type ClipboardEvent, type ComponentType, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { MessageSquare } from "lucide-react";
-import { Activity, AlertCircle, AlertTriangle, Info, ArrowUp, Bot, Boxes, Brain, Calendar, Clock, Cpu, Crosshair, Download, EyeOff, Fingerprint, FileLock, Globe, Key, Layers, Lock, LogOut, MonitorUp, Network, Plug, Share2, Sparkles, Stethoscope, Swords, Target, ShieldAlert, Terminal, WifiOff, Zap, ChevronDown, ChevronLeft, Code2, Copy, CornerDownLeft, FileText, GraduationCap, Image, Library, Mail, Menu, Mic, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightOpen, Pencil, Phone, PhoneOff, Plus, Printer, RotateCcw, Search, Square, SquarePen, Trash2, Users2, Video, Volume2, VolumeX, Wrench, X, TrendingUp, Scale, Atom, Landmark, Building2, Server, Microscope, FileCheck, Shield, CheckCircle2 } from "lucide-react";
+import { Activity, AlertCircle, AlertTriangle, Info, ArrowUp, BookOpen, Bot, Boxes, Brain, Calendar, Clock, Cpu, Crosshair, Download, ExternalLink, EyeOff, Fingerprint, FileLock, Globe, Key, Layers, Lock, LogOut, MonitorUp, Music2, Network, Plug, Share2, Sparkles, Stethoscope, Swords, Target, ShieldAlert, Terminal, WifiOff, Zap, ChevronDown, ChevronLeft, Code2, Copy, CornerDownLeft, FileText, GraduationCap, Image, Library, Mail, Menu, Mic, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightOpen, Pencil, Phone, PhoneOff, Plus, Printer, RotateCcw, Search, Square, SquarePen, Trash2, Users2, Video, Volume2, VolumeX, Wrench, X, TrendingUp, Scale, Atom, Landmark, Building2, Server, Microscope, FileCheck, Shield, CheckCircle2 } from "lucide-react";
 import { SOVEREIGN_SYSTEMS_PORTFOLIO } from "@/lib/noctis-sovereign-factory";
 import { askNoctis, drawVibe, hearVibe, sayVibe, trainVibe } from "@/lib/noctis-api";
 import {
@@ -33,6 +33,8 @@ const NoctisEnterpriseCommandTab = lazyWithRetry(() => import("@/components/noct
 const NoctisNdkrsConsoleTab = lazyWithRetry(() => import("@/components/noctis/NoctisNdkrsConsoleTab").then((m) => ({ default: m.NoctisNdkrsConsoleTab })));
 const NoctisUniversalAssistantTab = lazyWithRetry(() => import("@/components/noctis/NoctisUniversalAssistantTab").then((m) => ({ default: m.NoctisUniversalAssistantTab })));
 const NoctisPluginExecutorModal = lazyWithRetry(() => import("@/components/noctis/NoctisPluginExecutorModal").then((m) => ({ default: m.NoctisPluginExecutorModal })));
+const MusicShelfPanel = lazyWithRetry(() => import("@/components/music/MusicShelfPanel").then((m) => ({ default: m.MusicShelfPanel })));
+const BooksShelfPanel = lazyWithRetry(() => import("@/components/books/BooksHall").then((m) => ({ default: m.BooksShelfPanel })));
 import { DISTRIBUTED_PLUGINS, getPluginsForShelf, type DistributedPluginItem } from "@/lib/noctis-distributed-plugins";
 import { NoctisCodeInterpreter } from "@/components/noctis/NoctisCodeInterpreter";
 import { NoctisThinkingAccordion, NoctisLiveThinkingPanel, CitationBadge } from "@/components/noctis/NoctisThinkingAccordion";
@@ -4739,7 +4741,7 @@ export function NoctisDesk() {
   const [brainModalOpen, setBrainModalOpen] = useState(false);
   const [suitesExpanded, setSuitesExpanded] = useState(false);
   const [consolesExpanded, setConsolesExpanded] = useState(false);
-  const [mediaExpanded, setMediaExpanded] = useState(false);
+  const [mediaExpanded, setMediaExpanded] = useState(true);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [threatRadarOpen, setThreatRadarOpen] = useState(false);
   const [studioMenuOpen, setStudioMenuOpen] = useState(false);
@@ -4827,7 +4829,7 @@ export function NoctisDesk() {
   const [think, setThink] = useState(true);
   const [filmAt, setFilmAt] = useState(0);
   const [code, setCode] = useState(false);
-  const [shelf, setShelf] = useState<"chats" | "pictures" | "library" | "tools" | "more">("chats");
+  const [shelf, setShelf] = useState<"chats" | "pictures" | "library" | "music" | "books" | "tools" | "more">("chats");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [more, setMore] = useState(false);
@@ -6814,7 +6816,7 @@ export function NoctisDesk() {
     row.turns.flatMap((turn) => (turn.images ?? []).map((src) => ({ src, id: row.id, title: row.title }))),
   );
 
-  function openShelf(next: "chats" | "pictures" | "library" | "tools" | "more") {
+  function openShelf(next: "chats" | "pictures" | "library" | "music" | "books" | "tools" | "more") {
     closeAllOverlays();
     setDesk("chat");
     setShelf(next);
@@ -6822,7 +6824,8 @@ export function NoctisDesk() {
     setSearching(false);
     setQuery("");
     if (next === "pictures") setSkill("draw");
-    else if (next === "library") setSkill("library");
+    else if (next === "library" || next === "books") setSkill("library");
+    else if (next === "music") setSkill("");
     else if (next === "tools") setSkill("search");
     else if (next === "more") setSkill("");
     else if (next === "chats") setSkill("");
@@ -8454,7 +8457,7 @@ export function NoctisDesk() {
   );
 
   const showConsoles = consolesExpanded || ["console", "frontier", "rmf", "dod-ic", "enterprise", "ndkrs"].includes(desk);
-  const showMedia = mediaExpanded || (desk === "chat" && ["pictures", "library", "tools", "more"].includes(shelf));
+  const showMedia = mediaExpanded || (desk === "chat" && ["music", "books", "pictures", "library", "tools", "more"].includes(shelf));
 
   const activeRoutes =
     desk === "study"
@@ -8633,11 +8636,21 @@ export function NoctisDesk() {
             onClick={() => setMediaExpanded((v) => !v)}
             className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200 transition"
           >
-            <span>Workspace & Media (4)</span>
+            <span>Workspace &amp; Media (6)</span>
             <ChevronDown className={cn("size-3 transition-transform", showMedia ? "" : "-rotate-90")} />
           </button>
           {showMedia ? (
             <div className="mt-0.5 space-y-0.5">
+              <button type="button" onClick={() => openShelf("music")} className={item(desk === "chat" && shelf === "music")}>
+                <Music2 className="size-4 shrink-0 text-[#e4b86a]" />
+                <span>Music</span>
+                <span className="ml-auto rounded-full bg-[#e4b86a]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#e4b86a]">90+</span>
+              </button>
+              <button type="button" onClick={() => openShelf("books")} className={item(desk === "chat" && shelf === "books")}>
+                <BookOpen className="size-4 shrink-0 text-emerald-400" />
+                <span>Books</span>
+                <span className="ml-auto rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">66+</span>
+              </button>
               <button type="button" onClick={() => openShelf("pictures")} className={item(desk === "chat" && shelf === "pictures")}>
                 <Image className="size-4 shrink-0" />
                 Pictures
@@ -10036,6 +10049,10 @@ export function NoctisDesk() {
                 <h1 className="shrink-0 text-center font-display text-[26px] font-medium tracking-tight text-zinc-50 sm:text-[32px]">
                 {shelf === "pictures"
                   ? "Pictures & Creative Studio"
+                  : shelf === "music"
+                  ? "Music Hall · Global Songs & Hymns"
+                  : shelf === "books"
+                  ? "Books · World Library & Open Textbooks"
                   : shelf === "library"
                   ? "Library & Knowledge"
                   : shelf === "tools"
@@ -10045,7 +10062,40 @@ export function NoctisDesk() {
                   : "What's on your mind?"}
               </h1>
               )}
-              {shelf === "pictures" ? (
+              {shelf === "music" ? (
+                <div className="w-full max-w-5xl pb-6">
+                  <Suspense fallback={<div className="py-8 text-center text-sm text-zinc-400">Loading Music Hall…</div>}>
+                    <MusicShelfPanel
+                      onAskSong={(prompt) => {
+                        openShelf("chats");
+                        void send(prompt);
+                      }}
+                    />
+                  </Suspense>
+                </div>
+              ) : shelf === "books" ? (
+                <div className="w-full max-w-5xl space-y-3 pb-6">
+                  <div className="flex items-center justify-end">
+                    <Link
+                      to="/books"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-zinc-100 hover:bg-white/15"
+                    >
+                      <BookOpen className="size-3.5 text-emerald-400" />
+                      Open Full Books Hall
+                      <ExternalLink className="size-3" />
+                    </Link>
+                  </div>
+                  <Suspense fallback={<div className="py-8 text-center text-sm text-zinc-400">Loading World Books…</div>}>
+                    <BooksShelfPanel
+                      compact
+                      onAskBook={(prompt) => {
+                        openShelf("chats");
+                        void send(prompt, "library");
+                      }}
+                    />
+                  </Suspense>
+                </div>
+              ) : shelf === "pictures" ? (
                 <div className="w-full max-w-3xl space-y-4">
                   {shots.length ? (
                     <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">

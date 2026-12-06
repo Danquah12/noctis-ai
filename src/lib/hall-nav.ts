@@ -22,6 +22,7 @@ export type HallTo =
   | "/learn"
   | "/reels"
   | "/music"
+  | "/books"
   | "/news"
   | "/study"
   | "/hub"
@@ -82,7 +83,8 @@ export const HALL_AREAS: HallArea[] = [
       { to: "/", label: "Academy", blurb: "Discover, practice, and apply. Hall holds the films. Classroom is the practice.", icon: GraduationCap },
       { to: "/reels", label: "Reels", blurb: "Short clips by hall", icon: Clapperboard },
       { to: "/news", label: "News & Analysis", blurb: "The story, why it matters, and what to study next", icon: Radio },
-      { to: "/music", label: "Music", blurb: "Songs", icon: Music2 },
+      { to: "/music", label: "Music", blurb: "90+ global songs, gospel, afrobeat, jazz, soul, classical & study focus", icon: Music2 },
+      { to: "/books", label: "Books", blurb: "60+ curated world books, open textbooks & live Open Library search", icon: BookOpen },
     ],
   },
   {
@@ -145,7 +147,7 @@ export function areaFor(path: string) {
 export function areaIsActive(path: string, id: HallArea["id"]) {
   if (id === "home") return path === "/home" || path === "/start";
   if (id === "vibe" || id === "noctis") return path === "/noctis" || path.startsWith("/noctis/");
-  if (id === "discover") return path === "/" || path === "/reels" || path.startsWith("/reels/") || path === "/news" || path.startsWith("/news/") || path === "/music" || path.startsWith("/music/");
+  if (id === "discover") return path === "/" || path === "/reels" || path.startsWith("/reels/") || path === "/news" || path.startsWith("/news/") || path === "/music" || path.startsWith("/music/") || path === "/books" || path.startsWith("/books/");
   if (id === "learn") {
     return (
       path === "/learn" ||
