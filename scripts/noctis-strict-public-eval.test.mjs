@@ -37,7 +37,7 @@ globalThis.fetch = async (input, opts) => {
   if (inference === 2) return Response.json({error: "backend failed"}, {status: 502});
   if (inference === 3) return Response.json({error: "backend failed"});
   if (inference === 4) return new Response("not json");
-  return Response.json({status:"success", cleanText: prompt.includes("MATH ") ? "Final Answer: 12" : "Final Answer: (B)"});
+  return Response.json({status:"success", cleanText: prompt.includes("MATH ") ? "Final Answer: 24/2" : "Final Answer: (B)"});
 };
 `;
 
@@ -110,6 +110,8 @@ test("mocked route grades final answers, records errors and never claims overall
   assert.equal(files.length, 1);
   const report = JSON.parse(fs.readFileSync(path.join(cwd,"data",files[0]),"utf8"));
   assert.equal(report.total, 40);
+  assert.equal(report.grading, "exact_final_answer_or_bounded_rational_equivalence_not_general_symbolic");
+  assert.equal(report.records.find(r => r.id === "MATH500-5").outcome, "pass");
   assert.equal(report.measured, 27);
   assert.equal(report.passed, 26);
   assert.equal(report.unmeasured, 13);
@@ -124,7 +126,7 @@ test("mocked route grades final answers, records errors and never claims overall
   assert.equal(report.records.find(r => r.id === "MATH500-3").reason, "invalid_application_response");
   assert.equal(report.records.find(r => r.id === "MATH500-4").reason, "invalid_json");
   assert.match(report.records.find(r => r.id === "MATH500-1").responseSha256, /^[0-9a-f]{64}$/);
-  assert.equal(report.schema, "NOCTIS-STRICT-PUBLIC-EVAL-v2");
+  assert.equal(report.schema, "NOCTIS-STRICT-PUBLIC-EVAL-v3");
   assert.equal(report.datasets.every(d => d.sourceRevisionPinned === false && d.snapshotPinMatched === true && d.approvedSnapshotSha256 === JSON.parse(fixturePins)[d.dataset] && d.rowSnapshotSha256 === d.approvedSnapshotSha256), true);
   assert.doesNotMatch(JSON.stringify(report), /claimed-owned-model|NEVER EXECUTE/);
 });

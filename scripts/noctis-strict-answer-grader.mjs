@@ -24,6 +24,42 @@ export function gradeMath(reply, accepted) {
   return accepted.some(a => a.trim() === answer) ? "pass" : "no_match";
 }
 
+// Bounded literal grammar only: integers, terminating decimals, and integer
+// fractions (plain or LaTeX). Never evaluate generated expressions or use floats.
+function exactRational(value) {
+  if (typeof value !== "string" || value.length > 128) return null;
+  const s = value.trim();
+  let match = /^([+-]?[0-9]+)\s*\/\s*([+-]?[0-9]+)$/.exec(s);
+  if (match) {
+    const n = BigInt(match[1]), d = BigInt(match[2]);
+    return d === 0n ? null : [n, d];
+  }
+  match = /^([+-]?)\\(?:d?frac)\{([+-]?[0-9]+)\}\{([+-]?[0-9]+)\}$/.exec(s);
+  if (match) {
+    const n = BigInt(match[2]) * (match[1] === "-" ? -1n : 1n);
+    const d = BigInt(match[3]);
+    return d === 0n ? null : [n, d];
+  }
+  match = /^([+-]?)(?:([0-9]+)(?:\.([0-9]+))?|\.([0-9]+))$/.exec(s);
+  if (!match) return null;
+  const fractional = match[3] ?? match[4] ?? "";
+  const n = BigInt((match[2] ?? "0") + fractional) * (match[1] === "-" ? -1n : 1n);
+  return [n, 10n ** BigInt(fractional.length)];
+}
+
+// Existing exact-text matches remain valid; only extend equivalence for the
+// bounded rational grammar. Unsupported expressions get no new credit.
+export function gradeMathRational(reply, accepted) {
+  const strict = gradeMath(reply, accepted);
+  if (strict !== "no_match") return strict;
+  const candidate = exactRational(finalAnswer(reply));
+  if (!candidate) return strict;
+  return accepted.some(reference => {
+    const gold = exactRational(reference);
+    return gold !== null && candidate[0] * gold[1] === gold[0] * candidate[1];
+  }) ? "pass" : "no_match";
+}
+
 export function gradeChoice(reply, labels, expected) {
   if (!Array.isArray(labels) || labels.length < 2 ||
       labels.some(l => typeof l !== "string" || !/^[A-Z0-9]+$/.test(l)) ||

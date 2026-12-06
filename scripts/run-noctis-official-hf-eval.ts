@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { gradeMath, gradeChoice, summarizeGrades } from "./noctis-strict-answer-grader.mjs";
+import { gradeMathRational, gradeChoice, summarizeGrades } from "./noctis-strict-answer-grader.mjs";
 
 const HF_BASE = "https://datasets-server.huggingface.co/rows";
 const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -123,9 +123,9 @@ async function main() {
   const records: RecordResult[] = [];
   const mathTasks = mathRows.map((row, i) => {
     if (typeof row.problem !== "string" || !row.problem.trim()) throw new Error("Invalid math problem");
-    gradeMath("", [row.answer]); // Validate gold reference before any inference.
+    gradeMathRational("", [row.answer]); // Validate gold reference before any inference.
     return { id: "MATH500-" + (i + 1), prompt: "Solve accurately. End with exactly one plain-text line, Final Answer: <exact answer>. Use exact mathematical notation.\n\n" + row.problem,
-      grader: (reply: string) => gradeMath(reply, [row.answer]) as Outcome };
+      grader: (reply: string) => gradeMathRational(reply, [row.answer]) as Outcome };
   });
   const arcTasks = arcRows.map((row, i) => {
     const labels = row.choices?.label;
@@ -154,7 +154,7 @@ async function main() {
   for (const task of arcTasks) records.push(await gradeLive(endpoint, task.id, suites[2].name, task.prompt, task.grader));
 
   const summary = {
-    schema: "NOCTIS-STRICT-PUBLIC-EVAL-v2",
+    schema: "NOCTIS-STRICT-PUBLIC-EVAL-v3",
     executedAt: new Date().toISOString(),
     endpoint,
     attribution: "application_route_only_actual_model_unverified",
@@ -167,7 +167,7 @@ async function main() {
       snapshotPinMatched: true,
       sourceRevisionPinned: false,
     })),
-    grading: "exact_final_answer_format_not_symbolic_equivalence",
+    grading: "exact_final_answer_or_bounded_rational_equivalence_not_general_symbolic",
     ...summarizeGrades(records),
     records,
   };
