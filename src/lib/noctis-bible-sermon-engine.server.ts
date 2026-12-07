@@ -611,12 +611,20 @@ export async function generateDedicatedSermon(params: {
     .filter(Boolean)
     .join("\n");
 
-  const llm = await callNoctisActiveLlm(commonRules, userPrompt, {
+  let llm = await callNoctisActiveLlm(commonRules, userPrompt, {
     tier: "reasoning",
     temperature: 0.35,
     maxTokens: 3200,
-    timeoutMs: spec.isStandaloneSermon ? 42_000 : 34_000,
+    timeoutMs: 42_000,
   });
+  if (!llm?.content) {
+    llm = await callNoctisActiveLlm(commonRules, userPrompt, {
+      tier: "fast",
+      temperature: 0.35,
+      maxTokens: 3000,
+      timeoutMs: 26_000,
+    });
+  }
 
   const cleaned = llm?.content ? sanitizeLeakedInternalDiagnostics(llm.content.trim(), "") : "";
   const evaluation = evaluateSermonQuality(cleaned, spec);
