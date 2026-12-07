@@ -2797,10 +2797,25 @@ export function detectRequestedTranslations(question: string): {
     }
   }
 
-  const wantsComparison =
-    /\b(compare|comparison|side[-\s]by[-\s]side|three\s+translations|multiple\s+translations|different\s+translations|in\s+(?:2|3|two|three)\s+translations)\b/i.test(
+  const hasExplicitTranslationWord =
+    /\b(translations?|versions?|renderings?|three\s+translations|multiple\s+translations|different\s+translations|in\s+(?:2|3|two|three)\s+translations)\b/i.test(
       question,
-    ) || requestedPublic.length >= 2;
+    );
+  const allRefs = extractAllBibleReferences(question).filter((r) => r.valid);
+  const hasCrossPassageIntent =
+    allRefs.length >= 2 ||
+    /\b(old\s+testament\s+(?:passage|source|quotation|quote|prophecy)|new\s+testament\s+(?:passage|quotation|fulfillment)|compare\s+(?:the\s+)?(?:two|both|these)\s+passages?|compare\s+(?:it|this|that)\s+with)\b/i.test(
+      question,
+    );
+
+  const wantsComparison =
+    !hasCrossPassageIntent &&
+    (requestedPublic.length >= 2 ||
+      requestedPublic.length + requestedRestricted.length >= 2 ||
+      (hasExplicitTranslationWord &&
+        /\b(compare|comparison|contrast|side[-\s]by[-\s]side|three\s+translations|multiple\s+translations|different\s+translations|in\s+(?:2|3|two|three)\s+translations)\b/i.test(
+          question,
+        )));
 
   return { requestedPublic, requestedRestricted, wantsComparison };
 }

@@ -1978,10 +1978,17 @@ export function inferNaturalLanguage200Domains(
         rawScore += kwLower.length >= 6 ? 7.5 : 5.0;
         if (!matchedNaturalTerms.includes(kw)) matchedNaturalTerms.push(kw);
       } else if (
-        kwLower.length >= 6 &&
-        tokens.some((t) => t.length >= 6 && (t.startsWith(kwLower.slice(0, 6)) || kwLower.startsWith(t.slice(0, 6))))
+        kwLower.length >= 5 &&
+        tokens.some(
+          (t) =>
+            t === `${kwLower}s` ||
+            t === `${kwLower}es` ||
+            t === `${kwLower}ed` ||
+            t === `${kwLower}ing` ||
+            (t.length >= 5 && kwLower === `${t}s`),
+        )
       ) {
-        rawScore += 3.0;
+        rawScore += 3.5;
         if (!matchedNaturalTerms.includes(kw)) matchedNaturalTerms.push(kw);
       }
     }
@@ -2005,7 +2012,24 @@ export function inferNaturalLanguage200Domains(
 
   scored.sort((a, b) => b.rawScore - a.rawScore || a.step - b.step);
 
-  const topMatches: InferredTrainingDomainMatch[] = scored.slice(0, limit).map(
+  // Strict domain isolation: never allow weak incidental keyword bleed (e.g. STEP 034 / STEP 133)
+  // into dedicated specialist routes like Bible, or into Quranic queries.
+  const isQuranPrompt = /\b(qur'?an|surah|sura\b|ayah|ayat|tafsir|tafseer|hadith|sunnah)\b/i.test(clean);
+  const filteredScored = scored.filter((item) => {
+    if (currentRouteId === "bible") {
+      return item.routeId === "bible";
+    }
+    if (isQuranPrompt) {
+      return item.routeId === "general_chat" && /\b(RELIGION|THEOLOGY|HISTORY|PHILOSOPHY|LANGUAGE|HUMANITIES)\b/i.test(item.domain);
+    }
+    if (currentRouteId !== "general_chat") {
+      // Keep entries belonging to the active specialist route, or genuinely strong explicit cross-domain phrases
+      return item.routeId === currentRouteId || item.rawScore >= 36;
+    }
+    return item.rawScore >= 7.5;
+  });
+
+  const topMatches: InferredTrainingDomainMatch[] = filteredScored.slice(0, limit).map(
     ({ rawScore: _r, promote: _p, ...rest }) => rest,
   );
 

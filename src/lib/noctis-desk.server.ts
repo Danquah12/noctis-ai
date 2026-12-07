@@ -4086,6 +4086,8 @@ async function composeVibeReply(
     return { text: await seal("Not in the record. No source was opened, so this was not guessed.") };
   }
   const persistedRules = storedRulesBlock();
+  const { classifyQuranCrossTextualOperation } = await import("./noctis-bible-operations.ts");
+  const quranCrossTextual = classifyQuranCrossTextualOperation(question);
   const natural200dGrounding = inferNaturalLanguage200Domains(
     retrievalQuery,
     intentRoute || "general_chat",
@@ -4108,6 +4110,9 @@ async function composeVibeReply(
     const taught: ChatMessage[] = [
       { role: "system", content: TEACH },
       { role: "system", content: `Active Engine Profile: ${activeEngine.name}.` },
+      ...(quranCrossTextual.systemGuidance
+        ? [{ role: "system" as const, content: quranCrossTextual.systemGuidance }]
+        : []),
       ...(natural200dGrounding.groundingSystemBlock
         ? [{ role: "system" as const, content: natural200dGrounding.groundingSystemBlock }]
         : []),

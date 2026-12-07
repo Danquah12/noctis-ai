@@ -1,0 +1,544 @@
+/**
+ * Noctis Operation-Aware Biblical Intent & Multi-Operation Request Decomposer
+ * Component ID: NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001
+ *
+ * Strictly distinguishes:
+ *   - TRANSLATION_COMPARISON      (comparing KJV/ASV/WEB/NIV/ESV renderings of a passage)
+ *   - CROSS_SCRIPTURE_COMPARISON  (comparing 2+ biblical passages, or an NT passage with its OT source)
+ *   - PROPHECY_FULFILLMENT        (OT prophecy <-> NT fulfillment / quotation identification)
+ *   - TEXTUAL_VARIANT_ANALYSIS    (Hebrew MT vs Greek Septuagint LXX / manuscript differences)
+ *   - ORIGINAL_LANGUAGE_ANALYSIS  (Hebrew, Greek, and Aramaic lexical comparison)
+ *   - PARALLEL_PASSAGE_ANALYSIS   (parallel biblical accounts / typology / synoptic parallels)
+ *   - THEOLOGICAL_COMPARISON      (comparing doctrines across Scripture)
+ *   - HISTORICAL_COMPARISON       (comparing historical eras/events)
+ *   - COVENANT_COMPARISON         (comparing Old & New Covenants)
+ *   - DENOMINATIONAL_COMPARISON   (comparing Christian traditions)
+ *   - EXACT_QUOTATION             (pure verbatim reading of a passage)
+ *   - EXEGESIS_STUDY_OR_SERMON    (deep 7-layer study, commentary, or sermon)
+ *   - FALSE_QUOTATION_ANALYSIS    (verifying non-canonical sayings / misattributions)
+ *
+ * Also provides equivalent operation classification for cross-textual Quranic queries.
+ */
+
+import {
+  extractAllBibleReferences,
+  extractPrimaryBibleReference,
+  validateParsedReference,
+  type ParsedBibleReference,
+} from "./noctis-bible-canon.ts";
+
+export type BibleOperationType =
+  | "EXACT_QUOTATION"
+  | "TRANSLATION_COMPARISON"
+  | "CROSS_SCRIPTURE_COMPARISON"
+  | "PROPHECY_FULFILLMENT"
+  | "TEXTUAL_VARIANT_ANALYSIS"
+  | "ORIGINAL_LANGUAGE_ANALYSIS"
+  | "PARALLEL_PASSAGE_ANALYSIS"
+  | "THEOLOGICAL_COMPARISON"
+  | "HISTORICAL_COMPARISON"
+  | "COVENANT_COMPARISON"
+  | "DENOMINATIONAL_COMPARISON"
+  | "EXEGESIS_STUDY_OR_SERMON"
+  | "FALSE_QUOTATION_ANALYSIS";
+
+export type BibleTaskRequirementId =
+  | "IDENTIFY_CONNECTED_SOURCE"
+  | "QUOTE_ALL_PASSAGES"
+  | "SIDE_BY_SIDE_TABLE"
+  | "ANALYZE_DIFFERENCES_AND_OMISSIONS"
+  | "HISTORICAL_CONTEXT"
+  | "THEOLOGICAL_RELATIONSHIP"
+  | "ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS"
+  | "EVIDENCE_VS_INTERPRETATION";
+
+export interface BibleRequestDecomposition {
+  primaryOperation: BibleOperationType;
+  operations: BibleOperationType[];
+  explicitRefs: ParsedBibleReference[];
+  implicitNarrativeRefs: ParsedBibleReference[];
+  allAnchorRefs: ParsedBibleReference[];
+  isCrossScriptural: boolean;
+  isTranslationComparisonOnly: boolean;
+  wantsOtSourceLookup: boolean;
+  wantsNtFulfillmentLookup: boolean;
+  wantsSideBySideComparison: boolean;
+  wantsTextualVariants: boolean;
+  wantsOriginalLanguage: boolean;
+  wantsHistoricalContext: boolean;
+  wantsTheologicalExplanation: boolean;
+  requiredTasks: BibleTaskRequirementId[];
+}
+
+export interface BibleTaskValidationResult {
+  complete: boolean;
+  passedCount: number;
+  totalCount: number;
+  passedTasks: BibleTaskRequirementId[];
+  missingTasks: BibleTaskRequirementId[];
+  repairDirective: string;
+}
+
+const EXPLICIT_TRANSLATION_WORDS_RE =
+  /\b(translations?|versions?|renderings?|kjv|asv|web|niv|esv|nkjv|nlt|nasb|rsv|nrsv|king\s+james|american\s+standard|world\s+english\s+bible|septuagint\s+vs\s+masoretic)\b/i;
+
+const MULTI_TRANSLATION_PAIR_RE =
+  /\b(kjv|asv|web|niv|esv|nkjv|nlt|nasb|rsv|nrsv)\b[\s\S]{0,30}\b(kjv|asv|web|niv|esv|nkjv|nlt|nasb|rsv|nrsv)\b/i;
+
+const TRANSLATION_COMPARE_EXPLICIT_RE =
+  /\b((?:compare|comparison|contrast|differences?\s+(?:between|across)|side[-\s]by[-\s]side)\s+(?:the\s+)?(?:(?:different|multiple|three|two|english|bible|major)\s+){0,3}(?:translations?|versions?|renderings?)|in\s+(?:2|3|two|three|multiple|different)\s+(?:(?:english|bible)\s+)?(?:translations?|versions?)|three\s+(?:bible\s+)?translations|multiple\s+(?:bible\s+)?translations)\b/i;
+
+const CROSS_PASSAGE_SIGNAL_RE =
+  /\b(old\s+testament\s+(?:passage|source|quotation|quote|prophecy|text|background|scroll|scripture)|new\s+testament\s+(?:passage|quotation|quote|fulfillment|use|text|scripture)|which\s+(?:old\s+testament\s+)?(?:passage|scripture|prophecy|verse)\s+(?:was|did|is)\s+(?:jesus|paul|peter|philip|matthew|luke|mark|john|stephen|hebrews)|what\s+(?:old\s+testament\s+)?(?:passage|scripture|prophecy|verse)\s+(?:was|did|is)\s+(?:jesus|paul|peter|philip|matthew|luke|mark|john)|identify\s+the\s+(?:old\s+testament|ot|scripture|prophetic)\s+(?:passage|source|text|prophecy)|compare\s+(?:the\s+)?(?:two|both|these|those|old\s+and\s+new\s+testament)\s+(?:passages?|texts?|scriptures?|accounts?|verses?)|compare\s+(?:it|this|that)\s+(?:with|to|against)|relationship\s+between|connect(?:ion|ing)?\s+between|how\s+does\s+(?:matthew|mark|luke|john|paul|peter|philip|hebrews|james|acts|romans|galatians)\s+(?:use|quote|cite|interpret|apply|fulfill))\b/i;
+
+const PROPHECY_FULFILLMENT_RE =
+  /\b(prophec(?:y|ies|ied)|fulfill(?:ed|ment|s)?|messianic\s+(?:fulfillment|prophecy)|old\s+testament\s+(?:passage|source|prophecy|quote|quotation)|reading\s+from|read\s+in\s+(?:the\s+synagogue|luke\s*4)|quoted\s+(?:in|by|from)|quotes?\s+from|quoting\s+from)\b/i;
+
+const TEXTUAL_VARIANT_RE =
+  /\b(textual\s+(?:differences?|variants?|criticism)|manuscript\s+(?:differences?|variants?)|septuagint|lxx|masoretic|omitted|omission|left\s+out|stopped\s+reading|wording\s+differences?)\b/i;
+
+const ORIGINAL_LANGUAGE_RE =
+  /\b(hebrew|greek|aramaic|original\s+language|terminology|lexicon|strong'?s|mashach|chrio|almah|parthenos|aphesis|deror|septuagint|lxx|masoretic)\b/i;
+
+const COVENANT_COMPARE_RE =
+  /\b(old\s+covenant\s+(?:and|vs\.?|versus|with)\s+new\s+covenant|compare\s+(?:the\s+)?covenants?|abrahamic\s+(?:and|vs\.?)\s+mosaic|new\s+covenant\s+in\s+jeremiah|jeremiah\s+31\s*:\s*31|hebrews\s+8\s*:\s*8)\b/i;
+
+const DENOMINATIONAL_COMPARE_RE =
+  /\b(catholic\s+(?:and|vs\.?|versus)\s+protestant|reformed\s+(?:and|vs\.?|versus)\s+arminian|calvinis[mt]\s+(?:and|vs\.?|versus)\s+arminianis[mt]|orthodox\s+(?:and|vs\.?|versus)|denominational\s+(?:views?|differences?|comparison)|traditions?\s+(?:compare|differ))\b/i;
+
+const THEOLOGICAL_COMPARE_RE =
+  /\b(difference\s+between\s+(?:grace|mercy|justification|sanctification|law|gospel|faith|works|rapture|tribulation|old\s+and\s+new)|compare\s+(?:the\s+)?doctrines?|faith\s+and\s+works|interpretive\s+relationship|theological\s+(?:relationship|comparison|significance)|explain\s+(?:philip'?s|peter'?s|paul'?s|jesus'?s?|matthew'?s|luke'?s)\s+interpretation)\b/i;
+
+const PARALLEL_ACCOUNT_RE =
+  /\b(parallel\s+(?:passages?|accounts?|gospels?)|synoptic\s+parallels?|jonah'?s\s+experience|sign\s+of\s+jonah|bronze\s+serpent|passover\s+lamb|compare\s+[\w']+\s+experience\s+with)\b/i;
+
+const FALSE_QUOTE_SIGNAL_RE =
+  /\b(cleanliness\s+is\s+next\s+to\s+godliness|god\s+helps\s+those\s+who\s+help\s+themselves|money\s+is\s+the\s+root\s+of\s+all\s+evil|is\s+money\s+the\s+root\s+of\s+all\s+evil|did\s+adam\s+and\s+eve\s+eat\s+an\s+apple|spare\s+the\s+rod|hate\s+the\s+sin|this\s+too\s+shall\s+pass|where\s+(?:does|did)\s+(?:jesus|god|paul|the\s+bible)\s+say\s*["“']|quote\s+the\s+verse\s+where\s+(?:jesus|god|paul|peter|moses|david)\s+says?\s*["“'])\b/i;
+
+const IMPLICIT_NARRATIVE_PATTERNS: Array<{ re: RegExp; refs: string[] }> = [
+  { re: /\bjonah(?:'s)?\s+(?:experience|story|three\s+days|fish|whale|belly|sign)\b/i, refs: ["Jonah 1:17", "Jonah 2:1-10"] },
+  { re: /\bbronze\s+serpent\b|\bbrazen\s+serpent\b|\bfiery\s+serpents?\b/i, refs: ["Numbers 21:4-9"] },
+  { re: /\bpassover\s+lamb\b/i, refs: ["Exodus 12:1-13"] },
+  { re: /\bday\s+of\s+atonement\b|\byom\s+kippur\b/i, refs: ["Leviticus 16:1-34"] },
+  { re: /\bsuffering\s+servant\b/i, refs: ["Isaiah 53:1-12"] },
+  { re: /\byear\s+of\s+jubilee\b|\bjubilee\s+year\b/i, refs: ["Leviticus 25:8-13"] },
+  { re: /\bmelchizedek\b/i, refs: ["Genesis 14:18-20", "Psalm 110:4"] },
+  { re: /\bmanna\s+in\s+the\s+wilderness\b/i, refs: ["Exodus 16:4-15"] },
+];
+
+/**
+ * Determine whether a prompt is asking specifically for a multi-translation comparison
+ * (e.g. "Compare John 3:16 in KJV, ASV, and WEB") rather than a cross-Scriptural passage comparison.
+ */
+export function isExplicitTranslationComparisonRequest(question: string): boolean {
+  const q = question.trim();
+  const explicitRefs = extractAllBibleReferences(q);
+  const validRefs = explicitRefs.filter((r) => r.valid);
+
+  // If the user explicitly gave 2+ distinct biblical passages, they want cross-Scriptural comparison, not translation-only!
+  if (validRefs.length >= 2) return false;
+  // If the user explicitly asks about an OT source / NT fulfillment / comparing two passages, NOT translation-only!
+  if (CROSS_PASSAGE_SIGNAL_RE.test(q)) return false;
+
+  if (TRANSLATION_COMPARE_EXPLICIT_RE.test(q)) return true;
+  if (MULTI_TRANSLATION_PAIR_RE.test(q) && /\b(compare|comparison|contrast|vs\.?|versus|side[-\s]by[-\s]side|differences?)\b/i.test(q)) {
+    return true;
+  }
+  if (MULTI_TRANSLATION_PAIR_RE.test(q) && validRefs.length === 1) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Decompose any biblical query into its exact operation(s), explicit & implicit references,
+ * and mandatory completion checklist.
+ */
+export function decomposeBibleRequest(question: string): BibleRequestDecomposition {
+  const q = question.trim();
+  const explicitRefs = extractAllBibleReferences(q);
+  const primarySingle = extractPrimaryBibleReference(q);
+  if (primarySingle && !explicitRefs.some((r) => r.canonicalRef === primarySingle.canonicalRef)) {
+    explicitRefs.unshift(primarySingle);
+  }
+
+  // Extract implicit narrative Scripture references (e.g. "Jonah's experience" -> Jonah 1:17, Jonah 2:1-10)
+  const implicitNarrativeRefs: ParsedBibleReference[] = [];
+  const existingBooks = new Set(explicitRefs.map((r) => r.book?.code).filter(Boolean));
+  for (const pat of IMPLICIT_NARRATIVE_PATTERNS) {
+    if (!pat.re.test(q)) continue;
+    for (const refStr of pat.refs) {
+      const parsed = extractPrimaryBibleReference(refStr);
+      if (parsed && parsed.valid && parsed.book && !existingBooks.has(parsed.book.code)) {
+        implicitNarrativeRefs.push(parsed);
+      }
+    }
+  }
+
+  // Deduplicate anchor refs while preserving order
+  const seenKeys = new Set<string>();
+  const allAnchorRefs: ParsedBibleReference[] = [];
+  for (const ref of [...explicitRefs, ...implicitNarrativeRefs]) {
+    const key = ref.canonicalRef.toLowerCase();
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      allAnchorRefs.push(ref);
+    }
+  }
+
+  const validAnchorRefs = allAnchorRefs.filter((r) => r.valid);
+  const hasMultiplePassages = validAnchorRefs.length >= 2;
+  const hasCrossPassageCue = CROSS_PASSAGE_SIGNAL_RE.test(q);
+  const hasCompareWord = /\b(compare|comparison|contrast|versus|vs\.?|parallel|side[-\s]by[-\s]side|relationship\s+between)\b/i.test(q);
+  const isTranslationComp = isExplicitTranslationComparisonRequest(q);
+
+  const wantsOtSourceLookup =
+    /\b(old\s+testament\s+(?:passage|source|quotation|quote|prophecy|text|scroll|scripture|verse)|ot\s+(?:passage|source|quotation|quote|scripture|verse)|which\s+(?:old\s+testament\s+)?(?:passage|scripture|prophecy|verse)\s+(?:was|did)\s+(?:jesus|paul|peter|philip|matthew|luke|stephen)\s+(?:read|reading|quote|cite)|what\s+(?:old\s+testament\s+)?(?:passage|scripture|prophecy|verse)\s+(?:was|did)\s+(?:jesus|paul|peter|philip)\s+(?:read|reading|quote|cite)|identify\s+the\s+old\s+testament)\b/i.test(
+      q,
+    ) ||
+    (validAnchorRefs.length === 1 &&
+      validAnchorRefs[0]?.book?.testament === "New Testament" &&
+      hasCrossPassageCue);
+
+  const wantsNtFulfillmentLookup =
+    /\b(new\s+testament\s+(?:fulfillment|quotation|quote|passage|use)|how\s+(?:is|was)\s+[\w\s:]+\s+fulfilled\s+in\s+the\s+new\s+testament|where\s+is\s+[\w\s:]+\s+quoted\s+in\s+the\s+new\s+testament)\b/i.test(
+      q,
+    ) ||
+    (validAnchorRefs.length === 1 &&
+      validAnchorRefs[0]?.book?.testament === "Old Testament" &&
+      /\b(fulfill|new\s+testament|quoted\s+in)\b/i.test(q));
+
+  const wantsTextualVariants = TEXTUAL_VARIANT_RE.test(q);
+  const wantsOriginalLanguage = ORIGINAL_LANGUAGE_RE.test(q);
+  const wantsHistoricalContext =
+    /\b(histor(?:y|ical)|context|background|setting|synagogue|exile|jubilee|first[-\s]century)\b/i.test(q) ||
+    hasMultiplePassages ||
+    wantsOtSourceLookup;
+  const wantsTheologicalExplanation =
+    /\b(explain|meaning|theolog|interpret|relationship|significance|why|how|fulfill|application|sermon|study)\b/i.test(q) ||
+    hasMultiplePassages ||
+    wantsOtSourceLookup;
+
+  const operations: BibleOperationType[] = [];
+
+  const isCrossScriptural =
+    !isTranslationComp &&
+    (hasMultiplePassages ||
+      wantsOtSourceLookup ||
+      wantsNtFulfillmentLookup ||
+      (validAnchorRefs.length >= 1 && hasCrossPassageCue));
+
+  if (FALSE_QUOTE_SIGNAL_RE.test(q) && validAnchorRefs.length === 0) {
+    operations.push("FALSE_QUOTATION_ANALYSIS");
+  }
+  if (isCrossScriptural) {
+    operations.push("CROSS_SCRIPTURE_COMPARISON");
+  }
+  if (PROPHECY_FULFILLMENT_RE.test(q) || wantsOtSourceLookup || wantsNtFulfillmentLookup) {
+    operations.push("PROPHECY_FULFILLMENT");
+  }
+  if (wantsTextualVariants) {
+    operations.push("TEXTUAL_VARIANT_ANALYSIS");
+  }
+  if (wantsOriginalLanguage) {
+    operations.push("ORIGINAL_LANGUAGE_ANALYSIS");
+  }
+  if (PARALLEL_ACCOUNT_RE.test(q) || implicitNarrativeRefs.length > 0) {
+    operations.push("PARALLEL_PASSAGE_ANALYSIS");
+  }
+  if (COVENANT_COMPARE_RE.test(q)) {
+    operations.push("COVENANT_COMPARISON");
+  }
+  if (DENOMINATIONAL_COMPARE_RE.test(q)) {
+    operations.push("DENOMINATIONAL_COMPARISON");
+  }
+  if (THEOLOGICAL_COMPARE_RE.test(q)) {
+    operations.push("THEOLOGICAL_COMPARISON");
+  }
+  if (/\b(compare\s+(?:the\s+)?historical|historical\s+comparison)\b/i.test(q)) {
+    operations.push("HISTORICAL_COMPARISON");
+  }
+  if (isTranslationComp) {
+    operations.push("TRANSLATION_COMPARISON");
+  }
+
+  const isPureQuote =
+    !isCrossScriptural &&
+    !isTranslationComp &&
+    validAnchorRefs.length === 1 &&
+    /^\s*(?:please\s+)?(?:quote|read|give\s+me|show\s+me|recite)\b/i.test(q) &&
+    !/\b(explain|meaning|sermon|study|commentary|why|how|context|exegesis|layers?|apply|application|compare|contrast|old\s+testament|new\s+testament|fulfill)\b/i.test(q);
+
+  if (operations.length === 0) {
+    if (isPureQuote) {
+      operations.push("EXACT_QUOTATION");
+    } else if (validAnchorRefs.length > 0 || /\b(sermon|study|exegesis|explain|meaning)\b/i.test(q)) {
+      operations.push("EXEGESIS_STUDY_OR_SERMON");
+    } else {
+      operations.push("THEOLOGICAL_COMPARISON");
+    }
+  }
+
+  // Deduplicate while keeping priority order
+  const uniqueOps = Array.from(new Set(operations));
+  const primaryOperation = uniqueOps[0]!;
+
+  const isTranslationComparisonOnly =
+    primaryOperation === "TRANSLATION_COMPARISON" &&
+    !isCrossScriptural &&
+    !/\b(sermon|study|explain|why|meaning|7[- ]layer|theolog|interpret|histor)\b/i.test(q);
+
+  const wantsSideBySideComparison =
+    isCrossScriptural &&
+    (hasCompareWord || hasMultiplePassages || wantsOtSourceLookup || wantsNtFulfillmentLookup);
+
+  // Build mandatory task checklist for the Request Completion Validator
+  const requiredTasks: BibleTaskRequirementId[] = [];
+  if (isCrossScriptural) {
+    if (wantsOtSourceLookup || wantsNtFulfillmentLookup) {
+      requiredTasks.push("IDENTIFY_CONNECTED_SOURCE");
+    }
+    requiredTasks.push(
+      "QUOTE_ALL_PASSAGES",
+      "SIDE_BY_SIDE_TABLE",
+      "ANALYZE_DIFFERENCES_AND_OMISSIONS",
+      "HISTORICAL_CONTEXT",
+      "THEOLOGICAL_RELATIONSHIP",
+      "EVIDENCE_VS_INTERPRETATION",
+    );
+    if (wantsOriginalLanguage || wantsTextualVariants || wantsOtSourceLookup || hasMultiplePassages) {
+      requiredTasks.push("ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS");
+    }
+  } else if (primaryOperation === "EXACT_QUOTATION" || primaryOperation === "TRANSLATION_COMPARISON") {
+    requiredTasks.push("QUOTE_ALL_PASSAGES");
+  }
+
+  return {
+    primaryOperation,
+    operations: uniqueOps,
+    explicitRefs,
+    implicitNarrativeRefs,
+    allAnchorRefs,
+    isCrossScriptural,
+    isTranslationComparisonOnly,
+    wantsOtSourceLookup,
+    wantsNtFulfillmentLookup,
+    wantsSideBySideComparison,
+    wantsTextualVariants,
+    wantsOriginalLanguage,
+    wantsHistoricalContext,
+    wantsTheologicalExplanation,
+    requiredTasks,
+  };
+}
+
+/**
+ * Deterministic Request Completion Validator for Cross-Scriptural & Multi-Operation responses.
+ * Checks actual generated markdown against EVERY required task before returning to the user.
+ */
+export function validateBibleTaskCompletion(params: {
+  decomposition: BibleRequestDecomposition;
+  responseMarkdown: string;
+  requiredCanonicalRefs: string[];
+}): BibleTaskValidationResult {
+  const { decomposition, responseMarkdown, requiredCanonicalRefs } = params;
+  const text = responseMarkdown || "";
+  const lower = text.toLowerCase();
+
+  const passedTasks: BibleTaskRequirementId[] = [];
+  const missingTasks: BibleTaskRequirementId[] = [];
+
+  for (const task of decomposition.requiredTasks) {
+    let ok = false;
+    switch (task) {
+      case "IDENTIFY_CONNECTED_SOURCE": {
+        // Must explicitly cite at least 2 distinct canonical books or OT+NT references
+        const citedRefs = extractAllBibleReferences(text).filter((r) => r.valid);
+        const books = new Set(citedRefs.map((r) => r.book?.code).filter(Boolean));
+        ok = books.size >= 2;
+        break;
+      }
+      case "QUOTE_ALL_PASSAGES": {
+        // Every required canonical passage's book + chapter must appear in the response with quotation blocks
+        if (requiredCanonicalRefs.length === 0) {
+          ok = true;
+        } else {
+          const allPresent = requiredCanonicalRefs.every((refStr) => {
+            const parsed = extractPrimaryBibleReference(refStr);
+            if (!parsed || !parsed.book || parsed.chapter === null) return true;
+            const bookRe = new RegExp(`\\b${parsed.book.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+${parsed.chapter}\\b`, "i");
+            return bookRe.test(text);
+          });
+          const hasQuoteBlock = /(^|\n)>\s+/m.test(text) || /“[^”]{15,}”|"[^"]{15,}"/.test(text);
+          ok = allPresent && hasQuoteBlock;
+        }
+        break;
+      }
+      case "SIDE_BY_SIDE_TABLE": {
+        // Must contain a genuine Markdown comparison table (header + separator + >=2 data rows)
+        const tableLines = text.split(/\r?\n/).filter((l) => /^\s*\|.+\|\s*$/.test(l));
+        const hasSep = tableLines.some((l) => /^\s*\|[\s:|-]+\|\s*$/.test(l));
+        ok = hasSep && tableLines.length >= 4;
+        break;
+      }
+      case "ANALYZE_DIFFERENCES_AND_OMISSIONS": {
+        ok =
+          /\b(differ(?:ence|ences|s|ing)|omit(?:ted|s|ting)?|omission|not\s+quoted|leaves?\s+out|stops?\s+(?:before|at)|wording|variation|addition|composite|septuagint|lxx|masoretic|paraphras|shift(?:s|ed)?|contrasts?)\b/i.test(
+            lower,
+          );
+        break;
+      }
+      case "HISTORICAL_CONTEXT": {
+        ok =
+          /\b(histor(?:y|ical)|context|exile|post-exilic|synagogue|first[-\s]century|century|jubilee|israel|judah|assyria|babylon|passover|wilderness|pentecost|covenant|temple|jerusalem|nazareth|galilee|moses|david|prophetic\s+setting|audience)\b/i.test(
+            lower,
+          );
+        break;
+      }
+      case "THEOLOGICAL_RELATIONSHIP": {
+        ok =
+          /\b(theolog(?:y|ical)|fulfill(?:ed|ment|s)?|messianic|typolog(?:y|ical)|redempt(?:ion|ive)|salvation|grace|kingdom|covenant|justification|atonement|christolog(?:y|ical)|significance|mission|ministry)\b/i.test(
+            lower,
+          );
+        break;
+      }
+      case "ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS": {
+        ok =
+          /\b(hebrew|greek|aramaic|septuagint|lxx|masoretic|manuscript|transliteration|strong'?s|lexical|terminology|word\s+study)\b/i.test(
+            lower,
+          );
+        break;
+      }
+      case "EVIDENCE_VS_INTERPRETATION": {
+        ok =
+          /\b(textual\s+evidence|textual\s+observation|scholarly\s+interpretation|christian\s+interpretation|interpreters?\s+(?:note|view|connect|understand)|tradition|does\s+not\s+explicitly\s+explain|distinguish|while\s+the\s+text)\b/i.test(
+            lower,
+          );
+        break;
+      }
+    }
+
+    if (ok) {
+      passedTasks.push(task);
+    } else {
+      missingTasks.push(task);
+    }
+  }
+
+  const totalCount = decomposition.requiredTasks.length;
+  const passedCount = passedTasks.length;
+  const complete = missingTasks.length === 0;
+
+  const repairHints: Record<BibleTaskRequirementId, string> = {
+    IDENTIFY_CONNECTED_SOURCE: "Explicitly identify all primary and supporting Old Testament / New Testament source passages.",
+    QUOTE_ALL_PASSAGES: `Quote EVERY required passage verbatim from the supplied PostgreSQL Scripture text (${requiredCanonicalRefs.join(", ")}) using Markdown blockquotes.`,
+    SIDE_BY_SIDE_TABLE: "Include a clear side-by-side Markdown comparison table aligning clauses from both/all passages and explaining their significance.",
+    ANALYZE_DIFFERENCES_AND_OMISSIONS: "Explicitly identify wording differences, additions, omissions, or composite quotation shifts between the passages.",
+    HISTORICAL_CONTEXT: "Explain the original historical and literary context of each passage.",
+    THEOLOGICAL_RELATIONSHIP: "Explain the theological, covenantal, typological, or prophetic-fulfillment relationship between the passages.",
+    ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS: "Include original-language Hebrew/Greek terminology and Hebrew Masoretic vs. Greek Septuagint (LXX) / manuscript notes.",
+    EVIDENCE_VS_INTERPRETATION: "Explicitly distinguish established textual evidence from scholarly or theological interpretation.",
+  };
+
+  const repairDirective = complete
+    ? ""
+    : `Your previous draft was INCOMPLETE (${passedCount}/${totalCount} required tasks satisfied). You MUST fix these missing elements:\n${missingTasks.map((t) => `- ${t}: ${repairHints[t]}`).join("\n")}`;
+
+  return {
+    complete,
+    passedCount,
+    totalCount,
+    passedTasks,
+    missingTasks,
+    repairDirective,
+  };
+}
+
+/**
+ * Equivalent cross-textual operation classifier for Quranic queries (Audit Action #24).
+ */
+export interface QuranCrossTextualClassification {
+  isQuranQuery: boolean;
+  isCrossTextualComparison: boolean;
+  detectedSurahRefs: string[];
+  operations: string[];
+  systemGuidance: string;
+}
+
+const QURAN_SURAH_REF_RE = /\b(?:surah|sura|al-[a-z'-]+|qur'?an)\s+(?:[a-z'-]+\s+)?(\d{1,3})\s*:\s*(\d{1,3})(?:\s*[–—-]\s*(\d{1,3}))?\b/gi;
+const QURAN_NAMED_SURAH_RE = /\bsurah\s+(?:al-|an-|ar-|as-|at-|az-|ash-)?[a-z'-]+(?:\s*\(\d{1,3}\))?/gi;
+
+export function classifyQuranCrossTextualOperation(question: string): QuranCrossTextualClassification {
+  const q = question.trim();
+  const isQuranQuery = /\b(qur'?an|surah|sura\b|ayah|ayat|tafsir|tafseer|hadith|sunnah|meccan|medinan)\b/i.test(q);
+  if (!isQuranQuery) {
+    return {
+      isQuranQuery: false,
+      isCrossTextualComparison: false,
+      detectedSurahRefs: [],
+      operations: [],
+      systemGuidance: "",
+    };
+  }
+
+  const refs = new Set<string>();
+  let m: RegExpExecArray | null;
+  const refRe = new RegExp(QURAN_SURAH_REF_RE.source, "gi");
+  while ((m = refRe.exec(q)) !== null) refs.add(m[0].trim());
+  const namedRe = new RegExp(QURAN_NAMED_SURAH_RE.source, "gi");
+  while ((m = namedRe.exec(q)) !== null) refs.add(m[0].trim());
+
+  const detectedSurahRefs = Array.from(refs);
+  const hasCompare = /\b(compare|comparison|contrast|parallel|relationship|differences?|vs\.?|versus|side[-\s]by[-\s]side)\b/i.test(q);
+  const isTranslationOnly = /\b(compare|contrast)\s+(?:the\s+)?(?:english\s+)?translations?\b/i.test(q) && detectedSurahRefs.length <= 1;
+  const isCrossTextualComparison = !isTranslationOnly && (detectedSurahRefs.length >= 2 || (hasCompare && detectedSurahRefs.length >= 1));
+
+  const operations: string[] = [];
+  if (isCrossTextualComparison) operations.push("CROSS_SURAH_COMPARISON");
+  if (isTranslationOnly) operations.push("TRANSLATION_COMPARISON");
+  if (/\b(arabic|root|triliteral|lexical|terminology|qira'?at)\b/i.test(q)) operations.push("ORIGINAL_LANGUAGE_ANALYSIS");
+  if (/\b(asbab|revelation|meccan|medinan|historical|context)\b/i.test(q)) operations.push("HISTORICAL_CONTEXT_ANALYSIS");
+  if (/\b(tafsir|tafseer|ibn\s+kathir|tabari|qurtubi|scholar|madhhab)\b/i.test(q)) operations.push("TAFSIR_TRADITION_COMPARISON");
+  if (operations.length === 0) operations.push("QURANIC_EXEGESIS");
+
+  const systemGuidance = isCrossTextualComparison
+    ? [
+        "NOCTIS QURANIC CROSS-TEXTUAL REASONING PROTOCOL (Equivalent to NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001):",
+        `Active Operations: ${operations.join(", ")}`,
+        `Detected Surah/Ayah References: ${detectedSurahRefs.join(", ") || "Identify all relevant Surahs/Ayahs"}`,
+        "1. Do NOT reduce a cross-Surah comparison into a single-verse translation comparison.",
+        "2. Present each Surah/Ayah clearly with accurate Surah numbers and Ayah ranges (never fabricate Ayah text or numbers).",
+        "3. Provide a side-by-side Markdown comparison table aligning wording, themes, Meccan/Medinan context, and emphases.",
+        "4. Analyze key Arabic root terminology where relevant.",
+        "5. Strictly separate established Quranic text from classical Tafsir (e.g., Ibn Kathir, Al-Tabari, Al-Qurtubi) and scholarly interpretation.",
+      ].join("\n")
+    : "";
+
+  return {
+    isQuranQuery: true,
+    isCrossTextualComparison,
+    detectedSurahRefs,
+    operations,
+    systemGuidance,
+  };
+}
+
+/**
+ * Helper to validate a single string ref safely without throwing.
+ */
+export function parseSafeCanonicalRef(refStr: string): ParsedBibleReference | null {
+  const parsed = extractPrimaryBibleReference(refStr);
+  if (parsed && parsed.valid) return parsed;
+  const compactMatch = refStr.trim().match(/^([1-3]?\s*[A-Za-z]+(?:\s+of\s+[A-Za-z]+)?)\s+(\d+)(?:\s*:\s*(\d+)(?:\s*[–—-]\s*(\d+))?)?$/);
+  if (!compactMatch) return null;
+  const v = validateParsedReference(
+    compactMatch[1]!,
+    parseInt(compactMatch[2]!, 10),
+    compactMatch[3] ? parseInt(compactMatch[3], 10) : null,
+    compactMatch[4] ? parseInt(compactMatch[4], 10) : null,
+    false,
+  );
+  return v.valid ? v : null;
+}
+
+export { EXPLICIT_TRANSLATION_WORDS_RE };

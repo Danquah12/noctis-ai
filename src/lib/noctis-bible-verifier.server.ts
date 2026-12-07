@@ -20,6 +20,9 @@ import type { BibleRetrievalStatus } from "./noctis-bible-misattributions.ts";
 export interface ScriptureVerificationReport {
   status: "VERIFIED" | "REJECTED_INVALID_REFERENCE" | "WARNING_UNVERIFIED_CITATION";
   retrievalStatus: BibleRetrievalStatus;
+  operationsExecuted?: string[];
+  passagesRetrieved?: string[];
+  taskCompletionSummary?: string;
   referencesChecked: number;
   validReferences: string[];
   invalidReferences: Array<{ raw: string; reason: string }>;
@@ -45,6 +48,9 @@ export function verifyScriptureResponse(params: {
   crossRefsCount?: number;
   databaseBacked?: boolean;
   retrievalStatus?: BibleRetrievalStatus;
+  operationsExecuted?: string[];
+  passagesRetrieved?: string[];
+  taskCompletionSummary?: string;
 }): ScriptureVerificationReport {
   const {
     responseMarkdown,
@@ -53,6 +59,9 @@ export function verifyScriptureResponse(params: {
     crossRefsCount = 0,
     databaseBacked = false,
     retrievalStatus: explicitStatus,
+    operationsExecuted,
+    passagesRetrieved,
+    taskCompletionSummary,
   } = params;
 
   const allRefs = extractAllBibleReferences(responseMarkdown);
@@ -122,6 +131,9 @@ export function verifyScriptureResponse(params: {
   return {
     status,
     retrievalStatus,
+    operationsExecuted,
+    passagesRetrieved,
+    taskCompletionSummary,
     referencesChecked: allRefs.length + (primaryReference && !primaryReference.valid ? 1 : 0),
     validReferences: Array.from(new Set(validReferences)),
     invalidReferences,
@@ -158,18 +170,29 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
       ? "NONE DETECTED"
       : `${report.fabricatedVersesDetected} FLAGGED (${report.invalidReferences.map((x) => x.raw).join(", ")})`;
 
-  return [
+  const rows = [
     "",
     "---",
     "### Scripture Verification Report (`NOCTIS-BIBLE-VERIFIER-001`)",
     `| Check | Verified Result |`,
     `| :--- | :--- |`,
+    report.operationsExecuted && report.operationsExecuted.length > 0
+      ? `| **Operation(s) Executed** | \`${report.operationsExecuted.join(" · ")}\` |`
+      : "",
     `| **Retrieval Status** | \`${report.retrievalStatus}\` |`,
+    report.passagesRetrieved && report.passagesRetrieved.length > 0
+      ? `| **Passages Retrieved** | ${report.passagesRetrieved.map((p) => `\`${p}\``).join(" · ")} |`
+      : "",
     `| **Scripture Reference** | ${refBadge} |`,
     `| **Quotation Accuracy** | ${quoteBadge} |`,
     `| **Translation(s)** | ${transLabel} |`,
     `| **Cross-References** | ${report.crossReferencesValidated > 0 ? `VALIDATED (${report.crossReferencesValidated} TSK / Knowledge Graph links)` : "CANONICAL BOUNDS CHECKED"} |`,
+    report.taskCompletionSummary
+      ? `| **Task Completion** | ${report.taskCompletionSummary} |`
+      : "",
     `| **Fabricated Verses** | ${fabricatedLabel} |`,
-    `| **Interpretation** | CONTEXTUAL ANALYSIS (Scripture separated from tradition & commentary) |`,
-  ].join("\n");
+    `| **Interpretation** | CONTEXTUAL ANALYSIS (Established textual evidence separated from scholarly interpretation) |`,
+  ].filter(Boolean);
+
+  return rows.join("\n");
 }
