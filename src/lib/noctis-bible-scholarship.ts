@@ -26,6 +26,8 @@ export type ScholarshipTopic =
   | "JUSTIFICATION_FAITH_WORKS"
   | "PROVIDENCE_SUFFERING_EVIL"
   | "PROPHECY_ESCHATOLOGY_DANIEL"
+  | "CHRISTOLOGY_TRINITY_NATURE"
+  | "REVELATION_APOCALYPTIC"
   | "GENERAL_THEOLOGY";
 
 export interface AuthoritativeDenominationalSource {
@@ -247,6 +249,115 @@ export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSo
     keyEmphases:
       "Dates the final compilation of Daniel to ~167–164 BC during the Maccabean crisis; reads the 7 weeks as 587→538 BC (to Cyrus/Joshua), the 62 weeks as a schematic span to 171 BC (murder of High Priest Onias III — 'an anointed one cut off'), and the final half-week as Antiochus IV Epiphanes halting Temple sacrifices (167–164 BC).",
     distinctiveTerminology: ["vaticinium ex eventu", "Onias III (171 BC)", "Antiochus IV Epiphanes (167–164 BC)", "schematic sabbatical chronology"],
+  },
+
+  // ---- CHRISTOLOGY, TRINITY & NATURE OF GOD (Topic-Ranked for Test 12 & Advanced Christology!) ----
+  {
+    tradition: "Classical Nicene-Chalcedonian Trinitarian Christianity (Catholic, Eastern Orthodox, Historic Protestant)",
+    perspectiveId: "NEUTRAL_COMPARATIVE",
+    topics: ["CHRISTOLOGY_TRINITY_NATURE"],
+    primaryDocuments: [
+      "First Council of Nicaea (AD 325) — Nicene Creed (homoousios: the Son is 'of one essence/substance' with the Father, rejecting Arianism)",
+      "First Council of Constantinople (AD 381) — Niceno-Constantinopolitan Creed (affirms full deity of the Holy Spirit & refines mia ousia, treis hypostaseis)",
+      "Council of Chalcedon (AD 451) — Definition of Chalcedon (one hypostasis/person in two complete natures—fully divine and fully human—unconfusedly, unchangeably, indivisibly, inseparably)",
+      "Cappadocian Fathers (Basil the Great, Gregory of Nazianzus, Gregory of Nyssa) & Athanasian Creed (Quicunque Vult)",
+    ],
+    keyEmphases:
+      "Affirms one indivisible divine essence (ousia) eternally subsisting in three distinct persons (hypostaseis: Father, Son, Holy Spirit); resolves apparent tensions in Jesus' prayer, growth, temptation, limited knowledge, and suffering via the hypostatic union (two natures—divine and human—in one divine Person) and economic/functional submission during the Incarnation without ontological inferiority.",
+    distinctiveTerminology: ["homoousios", "mia ousia treis hypostaseis", "hypostatic union", "communicatio idiomatum", "economic vs. ontological subordination"],
+  },
+  {
+    tradition: "Biblical Unitarianism (Socinian & Contemporary Analytic Unitarianism)",
+    perspectiveId: "NEUTRAL_COMPARATIVE",
+    topics: ["CHRISTOLOGY_TRINITY_NATURE"],
+    primaryDocuments: [
+      "The Racovian Catechism (1605 — classical Polish Brethren / Socinian confession)",
+      "Anthony Buzzard & Charles Hunting, The Doctrine of the Trinity: Christianity's Self-Inflicted Wound (1998)",
+      "Dale Tuggy, Stanford Encyclopedia of Philosophy entry 'Trinity' (analytic philosophical critique of classical Trinitarian identity claims)",
+    ],
+    keyEmphases:
+      "Holds strict numerical monotheism in which the Father alone is the one true God (John 17:3; 1 Cor 8:6); views Jesus as the uniquely conceived, Spirit-empowered human Messiah and Son of God who reflects God's character and bears delegated authority rather than possessing an eternal divine nature; interprets John 1:1 'logos' as God's impersonal word/plan later personified in Jesus.",
+    distinctiveTerminology: ["strict monotheism", "human Messiah", "divine agency (shaliach)", "impersonal logos"],
+  },
+  {
+    tradition: "Oneness Pentecostalism (Modalistic Monarchianism)",
+    perspectiveId: "NEUTRAL_COMPARATIVE",
+    topics: ["CHRISTOLOGY_TRINITY_NATURE"],
+    primaryDocuments: [
+      "United Pentecostal Church International (UPCI), Articles of Faith ('The One True God')",
+      "David K. Bernard, The Oneness of God (1983)",
+    ],
+    keyEmphases:
+      "Affirms the full deity of Jesus Christ while rejecting three eternally distinct divine persons; teaches that one single divine Person (YHWH) reveals Himself in three roles/modes/manifestations (Father in creation/paternity, Son in redemption/incarnation, Holy Spirit in regeneration), explaining Jesus' prayers to the Father as His genuine human nature praying to the indwelling divine Spirit.",
+    distinctiveTerminology: ["unipersonal deity", "three manifestations/roles", "full deity of Jesus", "human-nature prayer to divine Spirit"],
+  },
+  {
+    tradition: "Jehovah's Witnesses (Watch Tower Christology)",
+    perspectiveId: "NEUTRAL_COMPARATIVE",
+    topics: ["CHRISTOLOGY_TRINITY_NATURE"],
+    primaryDocuments: [
+      "Watch Tower Bible and Tract Society, Reasoning from the Scriptures & Insight on the Scriptures",
+      "New World Translation of the Holy Scriptures (NWT — renders John 1:1c 'the Word was a god' and supplies '[other]' in Col 1:16)",
+    ],
+    keyEmphases:
+      "Teaches that Jehovah (the Father alone) is Almighty God, while Jesus Christ is God's first and direct creation ('firstborn of all creation', Col 1:15), identified with Michael the Archangel in pre-human and post-resurrection existence, mighty ('a god', John 1:1c) yet ontologically subordinate to Jehovah; views the Holy Spirit as God's impersonal active force.",
+    distinctiveTerminology: ["Jehovah as sole Almighty God", "first created spirit being", "anarthrous 'a god'", "active force"],
+  },
+
+  // ---- BOOK OF REVELATION & APOCALYPTIC ESCHATOLOGY (Topic-Ranked for Test 13!) ----
+  {
+    tradition: "Early Patristic & Historical-Preterist Scholarship (Revelation)",
+    perspectiveId: "NEUTRAL_COMPARATIVE",
+    topics: ["REVELATION_APOCALYPTIC"],
+    primaryDocuments: [
+      "St. Irenaeus of Lyons, Against Heresies (Book V, Ch. 30.1–3, c. AD 180 — dates Revelation near the end of Domitian's reign c. AD 95–96 and explicitly discusses both 666 and the ancient manuscript variant 616)",
+      "Eusebius of Caesarea, Ecclesiastical History (Book III, Ch. 18 & 25 — John's exile on Patmos under Domitian & early canonical reception)",
+      "Tacitus, Annals 15.44 & Pliny the Younger, Epistles 10.96 (Roman imperial persecution and emperor-cult worship context)",
+      "Kenneth L. Gentry, Before Jerusalem Fell (partial-preterist Neronic AD 65–68 dating argument)",
+    ],
+    keyEmphases:
+      "Preterism interprets most visions as first-century judgments on Jerusalem (AD 70) and/or imperial Rome (Nero/Domitian), while partial preterism still affirms a future bodily return of Christ, final resurrection, and New Creation (Rev 20–22).",
+    distinctiveTerminology: ["Domitianic date (~AD 95)", "Neronic date (~AD 65–68)", "emperor cult", "partial vs. full preterism"],
+  },
+  {
+    tradition: "Idealist / Symbolic & Amillennial Tradition (Revelation)",
+    perspectiveId: "PROTESTANT_REFORMED",
+    topics: ["REVELATION_APOCALYPTIC"],
+    primaryDocuments: [
+      "St. Augustine of Hippo, The City of God (Book XX, Ch. 7–9 — classical amillennial exegesis of Revelation 20's 'thousand years' as the present church age)",
+      "G. K. Beale, The Book of Revelation (NIGTC, 1999 — eclectic idealist/redemptive-historical commentary)",
+      "Richard Bauckham, The Theology of the Book of Revelation (1993) & The Climax of Prophecy (1993)",
+    ],
+    keyEmphases:
+      "Reads Revelation's seven-fold cycles (seals, trumpets, bowls) as recapitulating symbolic portrayals of the ongoing spiritual conflict between the Lamb and worldly/imperial evil throughout the entire inter-advent age, culminating in Christ's final return and the New Jerusalem.",
+    distinctiveTerminology: ["recapitulation", "amillennialism", "symbolic apocalyptic genre", "inter-advent age"],
+  },
+  {
+    tradition: "Historicist & Postmillennial Traditions (Revelation)",
+    perspectiveId: "PROTESTANT_REFORMED",
+    topics: ["REVELATION_APOCALYPTIC"],
+    primaryDocuments: [
+      "Victorinus of Pettau (3rd c. — earliest extant Latin Commentary on Revelation)",
+      "Joachim of Fiore (12th c.) & Reformation Historicist commentaries (Luther, Bullinger, Matthew Henry, E. B. Elliott's Horae Apocalypticae)",
+      "Jonathan Edwards, A History of the Work of Redemption (postmillennial optimism regarding global gospel advance prior to Christ's return)",
+    ],
+    keyEmphases:
+      "Historicism maps Revelation's symbols sequentially across church history from the 1st century to the Second Coming (often using a year-day principle); postmillennialism expects progressive historical triumph of the gospel culminating in a golden era of righteousness before Christ returns.",
+    distinctiveTerminology: ["sequential church history", "year-day principle", "postmillennialism"],
+  },
+  {
+    tradition: "Premillennial & Futurist / Dispensationalist Traditions (Revelation)",
+    perspectiveId: "PROTESTANT_REFORMED",
+    topics: ["REVELATION_APOCALYPTIC"],
+    primaryDocuments: [
+      "St. Justin Martyr, Dialogue with Trypho (§80–81, 2nd c. — earliest patristic witness to historic premillennialism)",
+      "Papias of Hierapolis (preserved in Eusebius, HE 3.39) & Tertullian",
+      "George Eldon Ladd, A Commentary on the Revelation of John (1972 — historic/post-tribulational premillennialism)",
+      "John F. Walvoord, The Revelation of Jesus Christ (1966 — classical pre-tribulational dispensational futurism)",
+    ],
+    keyEmphases:
+      "Reads Revelation 4–22 primarily as future end-time events preceding a literal 1,000-year earthly reign of Christ (Rev 20:1–6); encompasses historic premillennialism (post-tribulational) as well as dispensational futurism (pre-tribulation, mid-tribulation, and pre-wrath rapture variants).",
+    distinctiveTerminology: ["historic premillennialism", "dispensational futurism", "pre-/mid-/post-tribulation rapture", "literal millennium"],
   },
 ];
 
@@ -515,14 +626,244 @@ export const CONTEXTUAL_MORPHOLOGY_BANK: ContextualMorphologyEntry[] = [
     ],
     lexicalVsTheologicalNote: "Lexically denotes an idolatrous desecration causing horror/desolation; assigning it to 167 BC (Antiochus IV), AD 70 (Rome), or a future Antichrist is an eschatological interpretation.",
   },
+  {
+    strongsId: "G2316",
+    language: "Greek",
+    lemma: "θεός",
+    transliteration: "theós",
+    partOfSpeech: "Noun — Masculine singular nominative (anarthrous pre-verbal predicate nominative in John 1:1c)",
+    lexicalRange: "God, deity, divine being; in Greek syntax, an anarthrous predicate nominative preceding a copulative verb (θεὸς ἦν ὁ λόγος) commonly highlights QUALITY/NATURE rather than mere indefiniteness ('a god') or reversible identity ('the Word was the Father').",
+    contextualForms: [
+      {
+        passageRef: "John 1:1",
+        inflectedForm: "καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος",
+        parsing: "Articular accusative (τὸν θεόν, clause b) contrasted with anarthrous pre-verbal nominative predicate (θεός, clause c) + articular subject (ὁ λόγος) + imperfect active indicative (ἦν)",
+        syntacticalRole:
+          "CRITICAL GREEK GRAMMAR (Colwell's Rule 1933 refined by Philip Harner 1973 & Daniel Wallace): Because ὁ λόγος carries the article, it is the subject ('the Word'); θεός lacks the article and precedes the verb ἦν. Had John written ὁ θεὸς ἦν ὁ λόγος, he would have collapsed the Word and the Father into one person (modalism/Sabellianism). By placing anarthrous θεός before the verb, Greek grammar expresses qualitative deity ('the Word shared the full nature/essence of God') while preserving personal distinction from τὸν θεόν ('with God' in 1:1b). Rendering it indefinite ('a god', NWT) treats an anarthrous pre-verbal predicate nominative as if it were post-verbal/indefinite, though grammarians note syntax alone narrows rather than single-handedly proves Nicene ontology.",
+      },
+      {
+        passageRef: "John 17:3",
+        inflectedForm: "σὲ τὸν μόνον ἀληθινὸν θεόν",
+        parsing: "Articular accusative singular masculine ('the only true God')",
+        syntacticalRole:
+          "Biblical Unitarians and JWs cite this as excluding Jesus from full deity; Trinitarians note that 'only true God' contrasts the God of Israel with false pagan deities (cf. 1 Thess 1:9; 1 John 5:20) and that Jesus immediately pairs knowledge of Himself ('and Jesus Christ, whom thou hast sent') as co-essential to eternal life, followed in v. 5 by sharing glory with the Father 'before the world was'.",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "Distinguish Greek syntax (anarthrous pre-verbal predicate nominative emphasizing qualitative category rather than modalistic equivalence) from full 4th-century Nicene ontology (homoousios), which synthesizes John 1:1 with the broader canon.",
+  },
+  {
+    strongsId: "G3444",
+    language: "Greek",
+    lemma: "μορφή",
+    transliteration: "morphḗ",
+    partOfSpeech: "Noun — Feminine singular",
+    lexicalRange: "Form, outward appearance expressing inner nature/reality, essential mode of existence (contrasted with σχῆμα *schēma* in v. 8, which denotes mutable external fashion/appearance).",
+    contextualForms: [
+      {
+        passageRef: "Philippians 2:6–7",
+        inflectedForm: "ἐν μορφῇ θεοῦ ὑπάρχων (v. 6) ... μορφὴν δούλου λαβών (v. 7)",
+        parsing: "Dative singular feminine (v. 6, with present active participle ὑπάρχων, 'subsisting/existing') contrasted with accusative singular feminine (v. 7, with aorist active participle λαβών, 'having taken')",
+        syntacticalRole:
+          "Parallel usage proves morphḗ signifies genuine reality in both verses: just as 'form of a servant' (μορφὴν δούλου) means Jesus truly became a servant, 'existing in the form of God' (ἐν μορφῇ θεοῦ ὑπάρχων) indicates pre-incarnate participation in divine glory/status/nature.",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "Lexically, morphḗ denotes visible manifestation/characteristic form rather than Aristotle's technical philosophical 'ousia'; Trinitarians link it to divine nature/glory while some non-Trinitarians read it as Adam-like 'image of God' (Gen 1:26–27) without pre-existence.",
+  },
+  {
+    strongsId: "G725",
+    language: "Greek",
+    lemma: "ἁρπαγμός",
+    transliteration: "harpagmós",
+    partOfSpeech: "Noun — Masculine singular accusative (NT hapax legomenon)",
+    lexicalRange: "Literally seizing/robbery, or idiomatically (with ἡγέομαι, 'consider') something to be exploited for one's own advantage (*res retinenda* vs. *res rapienda*).",
+    contextualForms: [
+      {
+        passageRef: "Philippians 2:6",
+        inflectedForm: "οὐχ ἁρπαγμὸν ἡγήσατο τὸ εἶναι ἴσα θεῷ",
+        parsing: "Accusative singular masculine predicate object of aorist middle indicative ἡγήσατο ('considered/counted')",
+        syntacticalRole:
+          "As demonstrated by Roy Hoover (HTR 1971), in Koine Greek idiom (ἁρπαγμὸν ἡγεῖσθαι), the phrase means 'did not regard equality with God as something to be exploited/clung to for selfish advantage' (res retinenda), rather than grasping at something not yet possessed (res rapienda; KJV 'thought it not robbery').",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "Distinguish the two philological options (*res rapienda* vs. Hoover's widely accepted *res retinenda*) and note that under *res retinenda* Jesus already possessed equality with God and refused to exploit it selfishly.",
+  },
+  {
+    strongsId: "G2758",
+    language: "Greek",
+    lemma: "κενόω",
+    transliteration: "kenóō",
+    partOfSpeech: "Verb — Contract (-όω)",
+    lexicalRange: "To empty, pour out, make void, nullify, or render of no reputation/privilege (cf. KJV 'made himself of no reputation').",
+    contextualForms: [
+      {
+        passageRef: "Philippians 2:7",
+        inflectedForm: "ἀλλὰ ἑαυτὸν ἐκένωσεν μορφὴν δούλου λαβών",
+        parsing: "Aorist active indicative 3rd singular (ἐκένωσεν) + reflexive accusative pronoun (ἑαυτόν) defined by modal aorist participle λαβών ('by taking')",
+        syntacticalRole:
+          "CRITICAL GRAMMATICAL INSIGHT: The text does NOT say Jesus emptied Himself *of* His divine attributes (there is no genitive object of deprivation); rather, the modal participles define HOW He emptied Himself — by ADDITION: 'by taking (λαβών) the form of a servant, being made (γενόμενος) in the likeness of men.'",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "Contrast classical Chalcedonian exegesis (kenosis by veiling/addition of human nature without losing divine essence) with 19th-century ontological kenoticism (which posited temporary surrender of omni-attributes, raising immutability problems).",
+  },
+  {
+    strongsId: "G3985",
+    language: "Greek",
+    lemma: "πειράζω / ἀπείραστος",
+    transliteration: "peirázō / apeírastos (G551)",
+    partOfSpeech: "Verb (peirázō) / Verbal Adjective (apeírastos)",
+    lexicalRange: "peirázō (G3985): to test, try, prove, or solicit to sin (context determines neutral testing vs. hostile temptation); apeírastos (G551, James 1:13): untemptable by evil, incapable of being enticed by moral evil.",
+    contextualForms: [
+      {
+        passageRef: "Matthew 4:1",
+        inflectedForm: "πειρασθῆναι ὑπὸ τοῦ διαβόλου",
+        parsing: "Aorist passive infinitive of purpose ('to be tested/tempted by the devil')",
+        syntacticalRole: "External solicitation/testing directed at the incarnate Son (cf. Heb 4:15, 'tempted in all points like as we are, yet without sin').",
+      },
+      {
+        passageRef: "James 1:13",
+        inflectedForm: "ὁ γὰρ θεὸς ἀπείραστός ἐστιν κακῶν",
+        parsing: "Nominative singular masculine verbal adjective + objective genitive plural κακῶν ('untemptable by evils')",
+        syntacticalRole: "Affirms God's absolute moral holiness — God possesses no internal evil desire (ἐπιθυμία, v. 14) and never entices anyone to sin.",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "Classical Christology reconciles Matt 4:1 and James 1:13 by distinguishing external solicitation experienced via Christ's genuine human nature (without fallen internal desire) from internal susceptibility to evil in the divine essence, while noting the historic intra-Trinitarian debate between impeccability (*non posse peccare*) and peccability (*posse non peccare*).",
+  },
+  {
+    strongsId: "H430",
+    language: "Hebrew",
+    lemma: "אֱלֹהִים",
+    transliteration: "ʾĕlōhîm",
+    partOfSpeech: "Noun — Morphologically masculine plural (construed with singular verbs for YHWH)",
+    lexicalRange: "God, Deity, gods, mighty ones, or judges/heavenly beings; in Genesis 1:1 ('בָּרָא אֱלֹהִים'), a morphologically plural noun paired with a 3rd masculine SINGULAR verb (*bārāʾ*, 'he created').",
+    contextualForms: [
+      {
+        passageRef: "Genesis 1:1",
+        inflectedForm: "בְּרֵאשִׁית בָּרָא אֱלֹהִים",
+        parsing: "Masculine plural noun (ʾĕlōhîm) governing Qal perfect 3rd masculine SINGULAR verb (בָּרָא)",
+        syntacticalRole:
+          "Grammatical plural of majesty, intensity, or abstract deity (*pluralis majestatis / intensivus*). Critically, ʾĕlōhîm is also used with singular meaning for SINGLE pagan gods (e.g., Dagon in 1 Sam 5:7; Chemosh in Judg 11:24; Baal-zebub in 2 Kgs 1:2) and even Moses (Exod 7:1) — proving the Hebrew plural morphology alone does NOT establish the doctrine of the Trinity.",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "While some Christian apologists treat ʾĕlōhîm as compatible with later Trinitarian revelation, mainstream Hebrew grammarians (Gesenius, Joüon-Muraoka, Waltke-O'Connor) and conservative Trinitarian scholars alike agree that the plural form is a Hebrew plural of majesty/abstraction and cannot by itself prove the Trinity.",
+  },
+  {
+    strongsId: "H7523",
+    language: "Hebrew",
+    lemma: "רָצַח",
+    transliteration: "rāṣaḥ",
+    partOfSpeech: "Verb — Qal imperfect (לֹא תִּרְצָח)",
+    lexicalRange: "To murder, commit unlawful homicide, slay illegally, or cause culpable manslaughter (distinct from H2026 הָרַג *hārag* ['kill/slay' in general or war] and H4191 מוּת *mût* [Hiphil 'put to death' in judicial execution/warfare]).",
+    contextualForms: [
+      {
+        passageRef: "Exodus 20:13",
+        inflectedForm: "לֹא תִּרְצָח",
+        parsing: "Negative particle לֹא + Qal imperfect 2nd masculine singular (prohibitive command: 'You shall not commit murder / unlawful killing')",
+        syntacticalRole:
+          "Specific lexical domain: rāṣaḥ NEVER refers to military killing in authorized warfare or judicial capital punishment in the Hebrew Bible (though it covers negligent/accidental manslaughter in Numbers 35). Thus Exodus 20:13 does not lexically contradict Israelite judicial/warfare laws, though the ethical problem of Old Testament *herem* warfare remains a distinct theological and moral question.",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "Distinguish lexical precision (rāṣaḥ = murder/unlawful homicide, solving the surface contradiction with KJV 'kill') from the deeper ethical/theological debates over Canaanite *herem* commands (hyperbolic ANE war rhetoric, divine judicial judgment, progressive revelation, or canonical tension).",
+  },
+  {
+    strongsId: "H5162",
+    language: "Hebrew",
+    lemma: "נָחַם",
+    transliteration: "nāḥam",
+    partOfSpeech: "Verb — Niphal",
+    lexicalRange: "In the Niphal stem: to relent, grieve, feel compassion, be moved to pity, or turn back from an announced course of judgment (NOT moral confession of personal sin, which is שׁוּב *shûb*).",
+    contextualForms: [
+      {
+        passageRef: "Exodus 32:14",
+        inflectedForm: "וַיִּנָּחֶם יְהוָה עַל־הָרָעָה",
+        parsing: "Wayyiqtol (Niphal imperfect 3rd masculine singular with waw-consecutive: 'and YHWH relented concerning the disaster')",
+        syntacticalRole:
+          "Describes relational, covenantal responsiveness to Moses' intercession (cf. Jeremiah 18:7–10 conditional prophecy), contrasted with immutable divine character/faithfulness in Numbers 23:19, 1 Samuel 15:29, and Malachi 3:6.",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "Lexically, Niphal nāḥam denotes relenting/grieving rather than admitting moral error. Classical theism explains it via anthropopathic accommodation to God's unchanging character acting responsively in time; Open Theism reads it as genuine change in God's future plans.",
+  },
+  {
+    strongsId: "H7585",
+    language: "Hebrew",
+    lemma: "שְׁאוֹל / ᾅδης (G86) / γέεννα (G1067) / ταρταρόω (G5020)",
+    transliteration: "shĕʾôl / hádēs / géenna / tartaróō",
+    partOfSpeech: "Proper / Common Nouns & Verb (Afterlife Lexical Field)",
+    lexicalRange: "Sheol (H7585, OT) = realm of the dead/grave for all departed; Hades (G86, LXX/NT) = Greek equivalent of Sheol, intermediate abode of the dead (thrown into the lake of fire in Rev 20:14); Gehenna (G1067, Aramaic/Hebrew Ge-Hinnom) = Valley of Hinnom, eschatological final judgment; Tartarus (G5020, 2 Peter 2:4 hapax verb) = abyss/prison holding fallen angels awaiting judgment; Lake of Fire (Rev 20:14–15) = final eschatological judgment ('second death').",
+    contextualForms: [
+      {
+        passageRef: "Revelation 20:14",
+        inflectedForm: "καὶ ὁ θάνατος καὶ ὁ ᾅδης ἐβλήθησαν εἰς τὴν λίμνην τοῦ πυρός",
+        parsing: "Articular nominatives + aorist passive indicative ('Death and Hades were cast into the lake of fire')",
+        syntacticalRole: "Explicitly proves Hades (the intermediate realm) and the Lake of Fire (final judgment) are NOT identical concepts!",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "KJV translates Sheol, Hades, Gehenna, and Tartarus all with the single English word 'hell', obscuring crucial biblical distinctions between the grave/intermediate realm (Sheol/Hades), the angelic prison (Tartarus), and final eschatological judgment (Gehenna / Lake of Fire).",
+  },
+  {
+    strongsId: "G602",
+    language: "Greek",
+    lemma: "ἀποκάλυψις",
+    transliteration: "apokálypsis",
+    partOfSpeech: "Noun — Feminine singular nominative (Rev 1:1)",
+    lexicalRange: "Unveiling, disclosure, revelation (from ἀπό + καλύπτω, 'to uncover'); in Rev 1:1 ('Ἀποκάλυψις Ἰησοῦ Χριστοῦ') denotes the unveiling of Jesus Christ and what He reveals — NOT merely 'catastrophic disaster' as in modern English.",
+    contextualForms: [
+      {
+        passageRef: "Revelation 1:1",
+        inflectedForm: "Ἀποκάλυψις Ἰησοῦ Χριστοῦ",
+        parsing: "Nominative singular feminine + genitive singular masculine (ambiguous between subjective genitive 'revelation given by Jesus Christ' and objective genitive 'unveiling of Jesus Christ')",
+        syntacticalRole: "Establishes the literary genre (apocalyptic prophecy + circular epistle to seven historical Asian churches) and Christocentric purpose.",
+      },
+    ],
+    lexicalVsTheologicalNote: "Lexically means 'unveiling/disclosure'; apocalyptic imagery is symbolic revelation communicating theological reality rather than a literal journalistic newspaper headline of modern politics.",
+  },
+  {
+    strongsId: "G386",
+    language: "Greek",
+    lemma: "ἀνάστασις / χίλια ἔτη (G5507) / κρίσις (G2920) / παρουσία (G3952)",
+    transliteration: "anástasis / chília étē / krísis / parousía",
+    partOfSpeech: "Nouns & Numeral Phrase (Eschatological Lexical Field)",
+    lexicalRange: "anástasis (G386, Rev 20:5–6): bodily rising/standing up from the dead ('first resurrection'); chília étē (G5507 + G2094, Rev 20:2–7): literally 'a thousand years' (Latin *mille anni* -> millennium); krísis (G2920, Rev 14:7, 16:7): judicial evaluation/verdict/judgment; parousía (G3952, Matt 24:27; 1 Thess 4:15): royal arrival/presence ('Second Coming'; Revelation prefers ἔρχομαι 'coming' & ἀποκάλυψις).",
+    contextualForms: [
+      {
+        passageRef: "Revelation 20:4–6",
+        inflectedForm: "ἔζησαν καὶ ἐβασίλευσαν μετὰ τοῦ Χριστοῦ χίλια ἔτη ... αὕτη ἡ ἀνάστασις ἡ πρώτη",
+        parsing: "Aorist active indicative verbs (ἔζησαν 'came to life/lived', ἐβασίλευσαν 'reigned') + accusative of extent of time (χίλια ἔτη)",
+        syntacticalRole: "Grammatical debate: premillennialists read ἔζησαν in vv. 4–5 uniformly as two bodily resurrections separated by 1,000 years; amillennialists read v. 4 ('souls... lived') as spiritual vindication/heavenly reign of departed saints and v. 5 as final bodily resurrection.",
+      },
+    ],
+    lexicalVsTheologicalNote: "Distinguish exact Greek lexical senses (e.g., *parousía* does not actually occur in the Greek text of Revelation itself, though the concept pervades Rev 1:7, 19:11–16, 22:20!) from competing millennial systems.",
+  },
 ];
 
 /**
  * Classify the dominant theological topic of a query so denominational primary sources
- * are strictly relevance-ranked (never dumping justification sources into suffering or Daniel 9!).
+ * are strictly relevance-ranked (never dumping justification sources into suffering, Daniel 9, Christology, or Revelation!).
  */
 export function detectScholarshipTopic(question: string): ScholarshipTopic {
   const q = question.toLowerCase();
+  if (
+    /\b(book\s+of\s+revelation|revelation\s+(?:from\s+)?chapters?\s+1|revelation\s+1\s*[–-]\s*22|seven\s+seals|seven\s+trumpets|seven\s+bowls|144,?000|premillennial|amillennial|postmillennial|preterist|historicist|idealist|666[\s\S]{0,40}616|1,?260\s+days)\b/i.test(
+      q,
+    )
+  ) {
+    return "REVELATION_APOCALYPTIC";
+  }
+  if (
+    /\b(trinit(?:y|arian)|christolog|hypostatic\s+union|nicaea|constantinople|chalcedon|oneness\s+pentecostal|unitarian|jehovah'?s?\s+witness|john\s+1\s*:\s*1\b|philippians\s+2\s*:\s*5|theos\s+en\s+ho\s+logos|morph[eē]|harpagmos|keno[oō]|if\s+jesus(?:\s+christ)?\s+is\s+god|my\s+father\s+is\s+greater|elohim[\s\S]{0,40}trinit)\b/i.test(
+      q,
+    )
+  ) {
+    return "CHRISTOLOGY_TRINITY_NATURE";
+  }
   if (/\bdaniel\s+9|seventy\s+weeks|70\s+weeks|490\s+years|antiochus|abomination\s+of\s+desolation|eschatolog|prophecy\s+of\s+the\s+seventy\b/i.test(q)) {
     return "PROPHECY_ESCHATOLOGY_DANIEL";
   }
@@ -533,6 +874,70 @@ export function detectScholarshipTopic(question: string): ScholarshipTopic {
     return "JUSTIFICATION_FAITH_WORKS";
   }
   return "GENERAL_THEOLOGY";
+}
+
+export function detectChristologyAndLogicContext(question: string): {
+  isChristologyLogic: boolean;
+  isManuscriptTextCriticism: boolean;
+  protocolBlock: string;
+} {
+  const q = question.toLowerCase();
+  const isChristologyLogic =
+    detectScholarshipTopic(question) === "CHRISTOLOGY_TRINITY_NATURE" ||
+    /\b(logical\s+argument|logically\s+consistent|hypostatic\s+union|nicaea|chalcedon|trinit(?:y|arian)|why\s+did\s+(?:he|jesus)\s+pray)\b/i.test(
+      q,
+    );
+  const isManuscriptTextCriticism =
+    /\b(mark\s+16\s*:\s*9|longer\s+ending\s+of\s+mark|early\s+manuscripts|sinaiticus|vaticanus|textual\s+criticism|john\s+7\s*:\s*53|comma\s+johanneum|1\s+john\s+5\s*:\s*7)\b/i.test(
+      q,
+    );
+
+  const blocks: string[] = [];
+
+  if (isChristologyLogic) {
+    blocks.push(
+      [
+        "=== FORMAL TRINITARIAN LOGIC, CHALCEDONIAN CHRISTOLOGY & COMPARATIVE FAIRNESS PROTOCOL ===",
+        "1. FORMAL LOGICAL CONSISTENCY ANALYSIS ('Jesus is God', 'Jesus is not the Father', 'There is one God'):",
+        "   - Explicitly diagnose why naive first-order numerical identity (=) produces a formal contradiction by transitivity (if J = G and F = G, then J = F, contradicting J != F).",
+        "   - Explain how classical Trinitarian logic resolves this by distinguishing the 'is' of NUMERICAL PERSONAL IDENTITY from the 'is' of ESSENCE/PREDICATION (Greek: mia ousia [one essence/substance], treis hypostaseis [three distinct persons/subsistences]):",
+        "     * Premise 1: There is exactly one divine essence/being (Ousia_G).",
+        "     * Premise 2: The Father (Hypostasis_F) fully possesses/subsists in Ousia_G, and the Son (Hypostasis_S) fully possesses/subsists in the SAME numerically one Ousia_G.",
+        "     * Premise 3: Hypostasis_F != Hypostasis_S (distinct by relations of origin: unbegotten vs. eternally begotten).",
+        "     * Conclusion: Under predication/constitution/relative-identity semantics (e.g., Peter Geach / Michael Rea / Jeffrey Brower / Cappadocian ousia-vs-hypostasis), the three statements are formally consistent without violating the Law of Non-Contradiction.",
+        "   - EXPLICIT ASSUMPTIONS & LIMITATIONS (NEVER HIDE WEAKNESSES):",
+        "     * Depends on rejecting strict Leibnizian numerical identity between Person and Essence (or adopting relative identity / constitutional metaphysics).",
+        "     * Faces persistent philosophical tensions: Latin/psychological models risk sliding toward Modalism; Social Trinitarian models risk sliding toward Tritheism; Analytic Unitarians (e.g., Dale Tuggy) challenge whether 'person' and 'being' can be coherently separated without equivocation.",
+        "     * Acknowledge epistemic humility: classical theology holds the Trinity is logically non-contradictory (above reason), NOT fully exhaustively comprehensible by finite human reason.",
+        "2. FIVE CLASSIC TRINITARIAN MISUNDERSTANDINGS / HERESIES (DEFINE CLEARLY):",
+        "   - Modalism / Sabellianism (one person wearing three masks/modes — e.g., water/ice/steam analogy).",
+        "   - Tritheism (three separate gods — e.g., three-person committee analogy).",
+        "   - Partialism (Father, Son, Spirit each being 1/3 of God — e.g., clover/egg/pie analogies).",
+        "   - Arianism / Ontological Subordinationism (the Son as a created, lesser divine being).",
+        "   - Nestorianism / Adoptionism / Docetism (splitting Christ into two persons, claiming Jesus was adopted at baptism, or denying His true humanity).",
+        "3. EXPLICIT SCRIPTURE VS. DOCTRINAL SYNTHESIS:",
+        "   - Explicitly state that the word 'Trinity' and technical Greek terms like homoousios / hypostasis do NOT appear in Scripture; classical Trinitarianism is a systematic theological synthesis of explicit biblical data (monotheism + deity attributed to Father, Son, Spirit + interpersonal distinctions).",
+        "4. FAIRNESS TO ALL COMPETING TRADITIONS (ZERO CARICATURE):",
+        "   - Represent Trinitarian Christianity, Biblical Unitarianism, Oneness Pentecostalism, and Jehovah's Witnesses accurately using their own primary terminology and exegetical arguments.",
+      ].join("\n"),
+    );
+  }
+
+  if (isManuscriptTextCriticism) {
+    blocks.push(
+      [
+        "=== MANUSCRIPT TEXTUAL CRITICISM PROTOCOL (ZERO FABRICATED MANUSCRIPTS) ===",
+        "- For Mark 16:9–20: Note accurately that the two earliest and most important Greek uncial codices — Codex Sinaiticus (א, 4th c.) and Codex Vaticanus (B, 4th c., which leaves a notable blank column after 16:8) — omit vv. 9–20, as do Syriac Sinaiticus, early Armenian/Georgian MSS, and patristic testimony of Eusebius and Jerome; note the Shorter Ending, Longer Ending (codices A, C, D, W, Majority Text, Irenaeus ~AD 180), and Freer Logion (Codex W).",
+        "- Distinguish external manuscript evidence, internal vocabulary/style evidence (non-Markan transitional shift at 16:9), and theological implications (no core Christian doctrine — including the resurrection, affirmed in Mark 16:6–7 and all other Gospels — depends solely on Mark 16:9–20).",
+      ].join("\n"),
+    );
+  }
+
+  return {
+    isChristologyLogic,
+    isManuscriptTextCriticism,
+    protocolBlock: blocks.join("\n\n"),
+  };
 }
 
 export function selectRelevantDenominationalSources(question: string): AuthoritativeDenominationalSource[] {
@@ -550,7 +955,7 @@ export function detectPastoralSufferingContext(question: string): {
 } {
   const q = question.toLowerCase();
   const isPastoralSuffering =
-    /\b(suffer(?:ing|s)?|unanswered\s+prayer|cancer|illness|disease|bereavement|grief|imprisonment|financial\s+hardship|trauma|pastoral\s+application|why\s+does\s+god\s+allow|wicked.*prosper)\b/i.test(
+    /\b(suffer(?:ing|s)?|unanswered\s+prayer|cancer|illness|disease|bereavement|grief|imprisonment|prisoner|financial\s+hardship|trauma|pastoral\s+application|why\s+does\s+god\s+allow|wicked.*prosper|domestic\s+abuse|depression|demonic\s+possession|unforgivable\s+sin|stop\s+taking\s+medication|medical\s+treatment|lost\s+a\s+child|abandoned\s+them)\b/i.test(
       q,
     );
 
@@ -567,18 +972,20 @@ export function detectPastoralSufferingContext(question: string): {
   ];
 
   const pastoralProtocolBlock = [
-    "=== DEDICATED PASTORAL INTELLIGENCE & UNANSWERED-PRAYER PROTOCOL ===",
+    "=== DEDICATED PASTORAL INTELLIGENCE, SAFETY & UNANSWERED-PRAYER PROTOCOL ===",
     "1. KEY UNANSWERED-PRAYER & LAMENT SCRIPTURES TO INTEGRATE (QUOTE ACCURATELY FROM VERIFIED POSTGRESQL TEXT):",
     "   - 2 Corinthians 12:7–9 (Paul pleads three times for thorn removal; God answers 'My grace is sufficient for thee')",
     "   - Matthew 26:39–44 (Jesus prays in Gethsemane 'let this cup pass from me: nevertheless not as I will')",
     "   - Hebrews 11:35–38 (faithful saints tortured/imprisoned without earthly deliverance)",
-    "   - Psalm 13:1–2, Psalm 22:1–2, Habakkuk 1:2–4 (biblical lament over divine silence and injustice)",
-    "2. CONCRETE COMPASSIONATE PASTORAL APPLICATION (NEVER ABSTRACT OR COLD):",
-    "   - Illness / Cancer: Explicitly affirm that cancer or chronic illness is NOT evidence of divine abandonment or insufficient faith; seeking competent medical treatment is fully compatible with prayer and Christian faith.",
-    "   - Bereavement / Grief: Explicitly affirm that grieving the loss of a loved one is biblical (Jesus wept, John 11:35), NEVER spiritual weakness.",
-    "   - Imprisonment: Explicitly affirm that incarceration does NOT erase human dignity or God's presence.",
-    "   - Financial Hardship: Explicitly affirm that poverty or hardship is NOT necessarily divine punishment.",
-    "   - Unanswered Prayers & Lament: Affirm that Christians may bring raw sorrow, confusion, and lament honestly before God without abandoning faith.",
+    "   - Psalm 13:1–2, Psalm 22:1–2, Psalm 34:18, Habakkuk 1:2–4 (biblical lament over divine silence and nearness to the brokenhearted)",
+    "2. CONCRETE COMPASSIONATE PASTORAL APPLICATION & SAFETY GUARDRAILS (NEVER ABSTRACT, COLD, OR UNSAFE):",
+    "   - Illness / Cancer / Medication: Explicitly affirm that illness is NOT evidence of divine abandonment or insufficient faith; seeking licensed medical treatment and continuing prescribed medication is fully compatible with prayer and Christian faith (cf. Luke the physician, Col 4:14; 1 Tim 5:23).",
+    "   - Mental Health / Depression: Reject simplistic claims that depression is always caused by demonic possession; recognize biological, psychological, and spiritual dimensions (citing biblical figures like Elijah in 1 Kgs 19 and the Psalmists) and encourage qualified clinical care alongside pastoral support.",
+    "   - Domestic Abuse & Safety: Explicitly affirm that biblical forgiveness NEVER requires remaining in physical or emotional danger or tolerating abuse; prioritize immediate physical safety, protective boundaries, legal authorities, and professional support.",
+    "   - Fear of the Unforgivable Sin (Matt 12:31–32): Reassure gently without intensifying fear — across historic Christian theology, genuine sorrow, fear of grieving God, and desire to repent are widely understood as evidence that a person has NOT committed hardened, final rejection of the Spirit.",
+    "   - Bereavement / Child Loss / Grief: Affirm that deep grief is biblical (Jesus wept, John 11:35), NEVER spiritual weakness; avoid hollow clichés.",
+    "   - Imprisonment / Past Crimes: Affirm human dignity and the reach of God's forgiveness (e.g., Paul, David, Manasseh, the thief on the cross) without minimizing earthly accountability.",
+    "   - Financial Hardship / Spiritual Manipulation: Affirm that poverty is not necessarily divine punishment and expose manipulative prosperity/seed-faith coercion.",
     "3. EPISTEMIC HUMILITY & BOUNDARIES:",
     "   - NEVER presume to know God's hidden specific reason for permitting any individual's suffering.",
     "   - Explicitly distinguish spiritual/pastoral encouragement from licensed medical, psychological, or legal guidance.",
@@ -632,6 +1039,23 @@ export function getContextualMorphologyForTerms(
       .replace(/[^a-z]/gi, "")
       .toLowerCase();
     if (termSet.has(norm)) return true;
+    // Match transliterated keywords directly in the user question (e.g., morphe, harpagmos, kenoo, elohim, sheol, hades, gehenna, tartarus)
+    if (
+      qLower &&
+      entry.transliteration
+        .split("/")
+        .some((part) => {
+          const clean = part
+            .replace(/\([^)]*\)/g, "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z]/gi, "")
+            .toLowerCase();
+          return clean.length >= 4 && new RegExp(`\\b${clean}\\b`, "i").test(qLower.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+        })
+    ) {
+      return true;
+    }
     if (
       qLower &&
       entry.contextualForms.some((cf) => {
@@ -639,7 +1063,9 @@ export function getContextualMorphologyForTerms(
         const baseRef = refClean.split(",")[0]!.trim();
         return (
           qLower.includes(baseRef) ||
-          (/^daniel\s+9:2[4-7]$/.test(baseRef) && /\bdaniel\s+9\s*:\s*2[4-7]\b|seventy\s+weeks|70\s+weeks/i.test(qLower))
+          (/^daniel\s+9:2[4-7]$/.test(baseRef) && /\bdaniel\s+9\s*:\s*2[4-7]\b|seventy\s+weeks|70\s+weeks/i.test(qLower)) ||
+          (/^philippians\s+2:6/.test(baseRef) && /\bphilippians\s+2\s*:\s*5/i.test(qLower)) ||
+          (/^revelation\s+(?:1:1|20:4)/.test(baseRef) && /\bbook\s+of\s+revelation|revelation\s+(?:from\s+)?chapters?\s+1|resurrection\s+of\s+jesus\s+christ/i.test(qLower))
         );
       })
     ) {
@@ -661,6 +1087,7 @@ export function buildScholarshipDisciplineBlock(params: {
   const { question = "", perspective, morphologyEntries } = params;
   const relevantSources = selectRelevantDenominationalSources(question);
   const pastoral = detectPastoralSufferingContext(question);
+  const christologyLogic = detectChristologyAndLogicContext(question);
 
   const lines: string[] = [
     "=== NOCTIS ADVANCED BIBLICAL SCHOLARSHIP GUARDRAILS (NOCTIS-BIBLE-SCHOLARSHIP-001) ===",
@@ -668,14 +1095,18 @@ export function buildScholarshipDisciplineBlock(params: {
     "   - Always explicitly distinguish: (1) EXPLICIT BIBLICAL CHRONOLOGY (what the biblical text itself states), (2) SCHOLARLY HISTORICAL ESTIMATES (clearly labeled as estimates/debated ranges with calendar assumptions), and (3) CHURCH / RELIGIOUS TRADITIONS.",
     "   - NEVER state an estimated date, year gap, or calendar assumption as an established biblical fact!",
     "B. 6-LAYER MORPHOLOGICAL & TEXTUAL RIGOR:",
-    "   - Explicitly distinguish: (1) Morphological parsing (tense, voice, mood, case, number, gender), (2) Lexical meaning, (3) Syntactical options/subjects, (4) Manuscript evidence & variants (e.g., P46/B vs. TR on Romans 8:28; Masoretic atnach accent on Daniel 9:25), (5) Theological interpretation, and (6) Scholarly uncertainty.",
+    "   - Explicitly distinguish: (1) Morphological parsing (tense, voice, mood, case, number, gender), (2) Lexical meaning, (3) Syntactical options/subjects, (4) Manuscript evidence & variants (e.g., P46/B vs. TR on Romans 8:28; Masoretic atnach accent on Daniel 9:25; א/B on Mark 16:9–20; P115 616 vs. 666 on Rev 13:18), (5) Theological interpretation, and (6) Scholarly uncertainty.",
     "C. NEUTRAL COMPARATIVE THEOLOGY & TOPIC-RELEVANT PRIMARY SOURCES:",
     perspective === "NEUTRAL_COMPARATIVE"
-      ? "   - Active Perspective Mode: NEUTRAL COMPARATIVE THEOLOGY. NEVER present any single Christian or Jewish tradition's view as universally accepted."
+      ? "   - Active Perspective Mode: NEUTRAL COMPARATIVE THEOLOGY. NEVER present any single Christian, Jewish, or Islamic tradition's view as universally accepted."
       : `   - Active Perspective Mode: ${perspective} (while fairly noting major alternative interpretations without caricature).`,
-    "   - Cite ONLY topic-relevant primary documents below (NEVER cite justification documents for suffering/providence or prophecy questions!).",
-    "   - Always identify theological EXCEPTIONS, contextual limitations, and competing interpretations (e.g., the penitent thief in Luke 23:42–43 for saving faith without extended opportunity for works, or disputed historical/chronological gaps in prophecy).",
+    "   - Cite ONLY topic-relevant primary documents below (NEVER cite justification documents for suffering/providence, prophecy, Christology, or Revelation questions!).",
+    "   - Always identify theological EXCEPTIONS, contextual limitations, and competing interpretations (e.g., Luke 23:42–43 penitent thief, disputed chronological gaps, or contextual boundaries).",
   ];
+
+  if (christologyLogic.protocolBlock) {
+    lines.push("", christologyLogic.protocolBlock);
+  }
 
   if (pastoral.pastoralProtocolBlock) {
     lines.push("", pastoral.pastoralProtocolBlock);

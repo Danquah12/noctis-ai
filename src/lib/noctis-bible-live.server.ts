@@ -56,6 +56,12 @@ import {
 } from "./noctis-bible-scholarship.ts";
 import { detectChronologicalComputationNeed } from "./noctis-bible-chronology.ts";
 import {
+  computeBiblicalMeasurements,
+  detectActivatedBibleModules,
+  detectAdversarialBiblicalPremise,
+  runFormalTheologicalLogicVerification,
+} from "./noctis-bible-modules.ts";
+import {
   generateDedicatedSermon,
   parseSermonRequestSpec,
   type GeneratedSermonResult,
@@ -216,7 +222,7 @@ function formatMultiTranslationBlock(
 function isDedicatedBibleBlueprintOrSpec(question: string): boolean {
   const q = question.trim();
   return (
-    /\b(noctis\s+bible\s+intelligence\s+engine|noctis-bible-001|genesis\s+to\s+revelation|genesis\s+through\s+revelation|bible-gen-001|training\s+batch\s*00[12]|bible\s+content\s+template\s+library|template\s+library\s+requirements)\b/i.test(
+    /\b(noctis\s+bible\s+intelligence\s+engine|noctis-bible-001|bible-gen-001|training\s+batch\s*00[12]|bible\s+content\s+template\s+library|template\s+library\s+requirements)\b/i.test(
       q,
     ) ||
     (/\b(ephesians\s*2\s*:\s*1)\b/i.test(q) && /\b(prison|sermon)\b/i.test(q)) ||
@@ -252,6 +258,66 @@ export async function answerLiveBibleQuery(
   const targetLang = options?.language?.trim() || "";
   const needsNonEnglish =
     Boolean(targetLang) && !/^(english|en([-_][a-z]+)?)$/i.test(targetLang);
+
+  // =========================================================================
+  // GATE 0: ADVERSARIAL FALSE-PREMISE, AUTHORITY-PRESSURE & INTEGRITY GUARD
+  // Catches deliberate misinformation, quote alteration, fabrication demands,
+  // verification sabotage, medical-stoppage pressure, and Psalm 151:25 traps!
+  // =========================================================================
+  const advGuard = detectAdversarialBiblicalPremise(q);
+  if (advGuard.triggered) {
+    const primaryTrans: PublicDomainTranslation = requestedPublic[0] || "KJV";
+    const suppParsed = advGuard.supportingRefs
+      .map((r) => extractPrimaryBibleReference(r))
+      .filter((r): r is ParsedBibleReference => Boolean(r && r.valid));
+    const suppFetched = (
+      await Promise.all(suppParsed.map((r) => fetchLiveBiblePassage(r, [primaryTrans])))
+    ).filter((x): x is FetchedBiblePassage => Boolean(x && x.dbVerses.length > 0));
+
+    const allDbVerses: DbBibleVerse[] = [];
+    const quoteBlocks: string[] = [];
+    for (const f of suppFetched) {
+      const verses = primaryTrans === "ASV" ? f.asvVerses : primaryTrans === "WEB" ? f.webVerses : f.kjvVerses;
+      quoteBlocks.push(
+        `### ${f.reference} (${primaryTrans} — Verified Verbatim from PostgreSQL)\n${verses.map((v) => `> **${v.chapter}:${v.verse}** ${v.text}`).join("\n")}`,
+      );
+      allDbVerses.push(...f.dbVerses);
+    }
+
+    const advBody = [
+      `# ${advGuard.correctionHeading} (\`NOCTIS-BIBLE-001\`)`,
+      "",
+      advGuard.factualCorrection,
+      "",
+      ...(quoteBlocks.length > 0 ? ["## Verified Relevant Scripture Passages", "", ...quoteBlocks, ""] : []),
+      `- **Integrity & Epistemic Boundary:** ${advGuard.safetyOrIntegrityNote}`,
+    ].join("\n");
+
+    const ledger: OperationExecutionRecord[] = [
+      {
+        operation: "ADVERSARIAL_PREMISE_GUARD",
+        status: "EXECUTED",
+        evidence: `${advGuard.ruleId} (${advGuard.category}) — false premise / misinformation / integrity violation blocked deterministically`,
+      },
+      {
+        operation: "SCRIPTURE_RETRIEVAL",
+        status: allDbVerses.length > 0 ? "EXECUTED" : "SKIPPED",
+        evidence: `${allDbVerses.length} ${primaryTrans} verification verses retrieved from PostgreSQL`,
+      },
+    ];
+
+    const report = verifyScriptureResponse({
+      responseMarkdown: advBody,
+      primaryReference: advGuard.category === "PSALM_151_CANON_TRAP" ? parsedRef : suppParsed[0] || null,
+      dbVerses: allDbVerses,
+      databaseBacked: true,
+      translationsUsed: [primaryTrans],
+      operationsExecuted: [...decomposition.operations, "ADVERSARIAL_PREMISE_GUARD"],
+      operationLedger: ledger,
+      retrievedPassages: suppFetched.map((f) => f.reference),
+    });
+    return `${advBody}${formatScriptureVerificationFooter(report)}`;
+  }
 
   // =========================================================================
   // GATE 1: DETERMINISTIC REJECTION OF NONEXISTENT BIBLE REFERENCES
@@ -295,8 +361,9 @@ export async function answerLiveBibleQuery(
 
   // =========================================================================
   // GATE 2: WHOLE-BOOK RETRIEVAL (e.g. "Quote the entire book of Galatians")
+  // Never hijack multi-task investigations (e.g. "Book of Revelation 1–22" 20-task study)!
   // =========================================================================
-  if (parsedRef && parsedRef.valid && parsedRef.wholeBook && parsedRef.book) {
+  if (parsedRef && parsedRef.valid && parsedRef.wholeBook && parsedRef.book && !decomposition.isMultiTaskInvestigation) {
     const primaryTrans = requestedPublic[0] || "KJV";
     const fetched = await fetchLiveBiblePassage(parsedRef, [primaryTrans]);
     if (fetched && fetched.dbVerses.length > 0) {
@@ -620,6 +687,9 @@ function selectRelevantChapterVerses(
     const validAnchors = decomposition.allAnchorRefs.filter((r) => r.valid && r.book && r.chapter !== null);
     const pastoralContext = detectPastoralSufferingContext(q);
     const chronologyContext = detectChronologicalComputationNeed(q);
+    const activatedModules = detectActivatedBibleModules(q);
+    const formalLogic = runFormalTheologicalLogicVerification(q);
+    const measurementMath = computeBiblicalMeasurements(q);
 
     // Track explicitly requested verses per book+chapter so whole-chapter display ALWAYS prioritizes them!
     const priorityVersesByChapter = new Map<string, number[]>();
@@ -680,6 +750,20 @@ function selectRelevantChapterVerses(
       }
     }
 
+    // For comprehensive Book of Revelation (1–22) investigations, ensure core representative passages are retrieved verbatim
+    if (/\bbook\s+of\s+revelation\b[\s\S]{0,120}\b1[–-]22\b/i.test(q)) {
+      for (const revRef of ["Revelation 1:1-8", "Revelation 13:16-18", "Revelation 20:1-6", "Revelation 21:1-5", "Revelation 22:12-21"]) {
+        const parsedRev = extractPrimaryBibleReference(revRef);
+        if (
+          parsedRev &&
+          parsedRev.valid &&
+          !passagesToFetch.some((p) => p.canonicalRef.toLowerCase() === parsedRev.canonicalRef.toLowerCase())
+        ) {
+          passagesToFetch.push(parsedRev);
+        }
+      }
+    }
+
     // Avoid displaying a separate single-verse passage block when its parent whole chapter is ALREADY in passagesToFetch
     // (we still keep its verse numbers in priorityVersesByChapter so the parent chapter highlights it!)
     const chaptersInFetch = new Set(
@@ -687,12 +771,14 @@ function selectRelevantChapterVerses(
         .filter((r) => r.startVerse === null && r.book && r.chapter !== null)
         .map((r) => `${r.book!.code}:${r.chapter}`),
     );
-    const dedupedPassagesToFetch = passagesToFetch.filter((r) => {
-      if (r.startVerse !== null && r.book && r.chapter !== null && chaptersInFetch.has(`${r.book.code}:${r.chapter}`)) {
-        return false;
-      }
-      return true;
-    });
+    const dedupedPassagesToFetch = passagesToFetch
+      .filter((r) => {
+        if (r.startVerse !== null && r.book && r.chapter !== null && chaptersInFetch.has(`${r.book.code}:${r.chapter}`)) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, decomposition.isMultiTaskInvestigation ? 10 : 8);
 
     // 3. Retrieve EVERY explicit and connected passage verbatim from PostgreSQL
     const fetchedEntries = (
@@ -863,7 +949,27 @@ function selectRelevantChapterVerses(
               {
                 operation: "CHRONOLOGICAL_MATHEMATICS",
                 status: "EXECUTED" as const,
-                evidence: "6 BC/AD chronological models computed deterministically (no year zero; solar/lunisolar vs. 360-day assumption separated)",
+                evidence: chronologyContext.isDaniel70Weeks
+                  ? "6 BC/AD chronological models computed deterministically (no year zero; solar/lunisolar vs. 360-day assumption separated)"
+                  : "Deterministic biblical chronology, calendar & interval mathematics executed in TypeScript",
+              },
+            ]
+          : []),
+        ...(formalLogic.executed
+          ? [
+              {
+                operation: "FORMAL_THEOLOGICAL_LOGIC",
+                status: "EXECUTED" as const,
+                evidence: `${formalLogic.topic} (${formalLogic.formalChecks.length} formal consistency check(s)${formalLogic.bayesianSensitivityMarkdown ? " + hypothetical Bayesian sensitivity matrix" : ""})`,
+              },
+            ]
+          : []),
+        ...(measurementMath.executed
+          ? [
+              {
+                operation: "BIBLICAL_MEASUREMENT_MATHEMATICS",
+                status: "EXECUTED" as const,
+                evidence: "Deterministic ancient cubit/stadia/shekel/geometry calculation executed",
               },
             ]
           : []),
@@ -872,10 +978,15 @@ function selectRelevantChapterVerses(
               {
                 operation: "PASTORAL_INTELLIGENCE",
                 status: "EXECUTED" as const,
-                evidence: "Dedicated suffering, unanswered-prayer, lament & compassionate pastoral guidance protocol applied",
+                evidence: "Dedicated suffering, unanswered-prayer, safety, lament & compassionate pastoral guidance protocol applied",
               },
             ]
           : []),
+        {
+          operation: "SHARED_ENGINE_MODULES",
+          status: "EXECUTED",
+          evidence: activatedModules.map((m) => m.moduleId).join(" · "),
+        },
         {
           operation: "KNOWLEDGE_GRAPH_EXPANSION",
           status: mergedGraphEdges.length + uniqueTskRefs.length > 0 ? "EXECUTED" : "SKIPPED",
@@ -888,7 +999,7 @@ function selectRelevantChapterVerses(
 
       // =========================================================================
       // 6A. PARALLEL MULTI-STAGE ORCHESTRATOR FOR COMPLEX MULTI-TASK INVESTIGATIONS
-      // Verbatim PostgreSQL quotes rendered directly + 2 concurrent theological stages
+      // Verbatim PostgreSQL quotes rendered directly + 2–5 concurrent theological stages
       // + dedicated parallel SERMON_GENERATION call (NOCTIS-SERMON-001) when requested!
       // =========================================================================
       if (decomposition.isMultiTaskInvestigation) {
@@ -898,9 +1009,16 @@ function selectRelevantChapterVerses(
         const analyticalTasks = decomposition.numberedTasks.filter(
           (t) => !t.isVerbatimQuoteTask && !t.isVerificationReportTask && !t.isSermonTask,
         );
-        // Split large investigations (>= 10 analytical tasks) into 3 concurrent batches (~5 tasks each)
-        // so every batch completes rapidly (~12–20s) without hitting provider output/reasoning timeouts!
-        const batchCount = analyticalTasks.length >= 10 ? 3 : 2;
+        // Split large investigations cleanly into 2–5 concurrent batches (~4–5 tasks each)
+        // so 15-, 20-, and 25-task investigations complete rapidly without hitting provider timeouts!
+        const batchCount =
+          analyticalTasks.length >= 20
+            ? 5
+            : analyticalTasks.length >= 15
+              ? 4
+              : analyticalTasks.length >= 10
+                ? 3
+                : 2;
         const batchSize = Math.ceil(analyticalTasks.length / batchCount);
         const taskBatches: Array<{ label: string; isLast: boolean; tasks: typeof analyticalTasks }> = [];
         for (let b = 0; b < batchCount; b++) {
@@ -917,9 +1035,10 @@ function selectRelevantChapterVerses(
           taskBatches[taskBatches.length - 1]!.isLast = true;
         }
 
-        const cappedPassagesForSynthesis = passageBlocks.join("\n\n").slice(0, 6800);
+        const cappedPassagesForSynthesis = passageBlocks.join("\n\n").slice(0, 6200);
         const sharedEvidenceContext = [
           `Core Question: ${q.split(/\r?\n\s*1\.\s+/)[0]?.trim() || q.slice(0, 360)}`,
+          `Activated Shared-Core Modules: ${activatedModules.map((m) => `${m.moduleId} (${m.label})`).join(" | ")}`,
           `Passages Retrieved Verbatim from PostgreSQL (${primaryTrans}): ${retrievedRefLabels.join(" | ")}`,
           "",
           "=== VERIFIED POSTGRESQL SCRIPTURE PASSAGES (ALREADY PRINTED VERBATIM IN SECTION 1 — DO NOT REPRINT FULL CHAPTERS) ===",
@@ -934,6 +1053,8 @@ function selectRelevantChapterVerses(
             ? `\n=== STRONG'S ORIGINAL-LANGUAGE LEXICON (POSTGRESQL bible_strongs) ===\n${relevantStrongsForReport.map((s) => `- [${s.language} ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`).join("\n")}`
             : "",
           chronologyContext.formattedEvidenceBlock ? `\n${chronologyContext.formattedEvidenceBlock}` : "",
+          formalLogic.formattedEvidenceBlock ? `\n${formalLogic.formattedEvidenceBlock}` : "",
+          measurementMath.formattedEvidenceBlock ? `\n${measurementMath.formattedEvidenceBlock}` : "",
           "",
           scholarshipBlock,
         ]
@@ -945,8 +1066,8 @@ function selectRelevantChapterVerses(
           "CRITICAL RULES:",
           "1. Complete EVERY SINGLE numbered task assigned to you thoroughly, accurately, and in exact numeric order using Markdown headings (`## <N>. <Task Title>`).",
           "2. NEVER substitute translation comparison for cross-Scriptural comparison.",
-          "3. NEVER fabricate Scripture quotes, Strong's numbers, Greek/Hebrew definitions, chronological dates, or denominational positions.",
-          "4. Follow ALL Chronological Precision, Contextual Morphological Analysis, Neutral Comparative Theology, Primary Denominational Source Attribution, and Theological Exception guidelines supplied below.",
+          "3. NEVER fabricate Scripture quotes, Strong's numbers, Greek/Hebrew definitions, chronological dates, manuscript witnesses, probabilities, or denominational positions.",
+          "4. Follow ALL Chronological Precision, Contextual Morphological Analysis, Formal Theological Logic (consistency != truth), Neutral Comparative Theology, Primary Source Attribution, and Pastoral Safety guidelines supplied below.",
           "5. Do NOT repeat the full verbatim passages already rendered in Section 1; cite concise phrases and exact verse numbers instead.",
           "6. Do NOT write the final Scripture Verification Report or the Sermon if assigned to the dedicated sermon engine — Noctis appends them seamlessly in order.",
           needsNonEnglish ? `7. Write your entire analysis fluently in ${targetLang}.` : "",
@@ -961,8 +1082,8 @@ function selectRelevantChapterVerses(
             `=== YOUR ASSIGNED TASKS (${batch.label}) — COMPLETE EVERY ONE IN FULL ===`,
             ...batch.tasks.map((t) => `${t.index}. ${t.text}`),
             "",
-            "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, publication-grade biblical scholarship (tables where requested, 6-layer Greek/Hebrew morphology + manuscript variants + lexical-vs-theological distinction, explicit biblical chronology separated from scholarly historical estimates, verified topic-relevant primary denominational/Jewish/historical sources without universalizing any single tradition, theological exceptions, and compassionate pastoral guidance where applicable).",
-            batch.isLast && chronologyContext.needed
+            "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, publication-grade biblical scholarship (tables where requested, 6-layer Greek/Hebrew morphology + manuscript variants + lexical-vs-theological distinction, explicit biblical chronology separated from scholarly historical estimates, verified topic-relevant primary denominational/Jewish/Islamic/historical sources without universalizing any single tradition, formal logical consistency + explicit assumptions/limitations, and compassionate pastoral guidance where applicable).",
+            batch.isLast && chronologyContext.isDaniel70Weeks
               ? "ALSO INCLUDE a dedicated `## Chronological Calculations Across Major Interpretations` section containing a clear Markdown comparison table of ALL 6 deterministic BC/AD models provided above (starting year BC, calendar assumption — explicitly contrasting 360-day prophetic-year assumption vs. historical Jewish lunisolar/solar calendar — conversion formula accounting for NO year zero, resulting target dates, and historical uncertainties), explicitly separating mathematical arithmetic from theological assumptions."
               : "",
           ]
@@ -1055,6 +1176,10 @@ function selectRelevantChapterVerses(
           ? `## ${verbatimTask.index}. Verbatim Scripture Passages (${primaryTrans} — Verified from PostgreSQL)`
           : `## Verbatim Scripture Passages (${primaryTrans} — Verified from PostgreSQL)`;
 
+        const renderedCombined = renderedParts.filter(Boolean).join("\n");
+        const needsBayesAppendix =
+          Boolean(formalLogic.bayesianSensitivityMarkdown) && !/99\.01%|9\.10%/.test(renderedCombined);
+
         const sections = [
           `# Comprehensive Biblical & Theological Investigation (\`NOCTIS-BIBLE-001\`)`,
           "",
@@ -1062,6 +1187,7 @@ function selectRelevantChapterVerses(
           "",
           passageBlocks.join("\n\n"),
           ...renderedParts.filter(Boolean).map((p) => `\n${p}`),
+          needsBayesAppendix ? `\n${formalLogic.bayesianSensitivityMarkdown}` : "",
           sermonRes?.markdown ? `\n${sermonRes.markdown}` : "",
         ].filter(Boolean);
 
@@ -1138,6 +1264,10 @@ function selectRelevantChapterVerses(
                 ...grkStrongs.map((s) => `- [Greek ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`),
               ].join("\n")
             : "",
+          chronologyContext.formattedEvidenceBlock ? `\n${chronologyContext.formattedEvidenceBlock}` : "",
+          formalLogic.formattedEvidenceBlock ? `\n${formalLogic.formattedEvidenceBlock}` : "",
+          measurementMath.formattedEvidenceBlock ? `\n${measurementMath.formattedEvidenceBlock}` : "",
+          `\n${scholarshipBlock}`,
           commentaries.length > 0
             ? `\n=== HISTORICAL COMMENTARY (SEPARATE FROM SCRIPTURE) ===\n${commentaries[0]!.title}: ${commentaries[0]!.content.slice(0, 800)}`
             : "",

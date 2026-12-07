@@ -28,8 +28,12 @@ export interface BiblicalIntentClassification {
   signals: string[];
 }
 
+import { detectAdversarialBiblicalPremise } from "./noctis-bible-modules.ts";
+
 const HARD_NON_BIBLICAL_GUARD_RE =
-  /\b(cwe-\d+|cve-\d{4}-\d+|sast\b|dast\b|ssrf\b|sql\s+injection|command\s+injection|bola\b|idor\b|mitre\s+att&ck|ransomware|owasp|nist\s+800|kubernetes|terraform|dockerfile|mmhg|spo2|troponin|ectopic\s+pregnancy|preeclampsia|sepsis|meningitis|appendicitis|anaphylaxis|hba1c|tsh\b|obd-?ii|fuel\s+trim|crankcase|dpf\b|ifc\s*4\.3|eurocode|microgrid|black-?scholes|monte\s+carlo|hilbert\s+matrix|eigenvalue|schrodinger|navier-stokes|operating\s+cash\s+flow|sec\s+edgar|noctis-invest-001|noctis-auto-001|noctis-arch-001|quran|qur'an|surah|hadith|tafseer|tafsir|muhammad\s+pbuh)\b/i;
+  /\b(cwe-\d+|cve-\d{4}-\d+|sast\b|dast\b|ssrf\b|sql\s+injection|command\s+injection|bola\b|idor\b|mitre\s+att&ck|ransomware|owasp|nist\s+800|kubernetes|terraform|dockerfile|mmhg|spo2|troponin|ectopic\s+pregnancy|preeclampsia|sepsis|meningitis|appendicitis|anaphylaxis|hba1c|tsh\b|obd-?ii|fuel\s+trim|crankcase|dpf\b|ifc\s*4\.3|eurocode|microgrid|black-?scholes|monte\s+carlo|hilbert\s+matrix|eigenvalue|schrodinger|navier-stokes|operating\s+cash\s+flow|sec\s+edgar|noctis-invest-001|noctis-auto-001|noctis-arch-001)\b/i;
+
+const QURAN_ONLY_GUARD_RE = /\b(quran|qur'an|surah|hadith|tafseer|tafsir|muhammad\s+pbuh)\b/i;
 
 const APP_BUILD_GUARD_RE =
   /\b(?:build|create|develop|design|scaffold|code)\s+(?:a|an|the|my|our)?\s*(?:[\w-]+\s+){0,4}(?:website|web\s*app|mobile\s*app|landing\s*page|api\s+endpoint|react\s+component|sql\s+schema|database\s+migration)\b/i;
@@ -64,12 +68,29 @@ export function classifyBiblicalIntent(question: string): BiblicalIntentClassifi
     return { isBiblical: false, confidence: 0, subIntent: "none", signals: [] };
   }
 
-  // Hard domain guards: never hijack technical, clinical, automotive, quant, or Quranic queries
+  // Hard domain guards: never hijack technical, clinical, automotive, quant, or pure Quranic queries
   if (HARD_NON_BIBLICAL_GUARD_RE.test(q)) {
+    return { isBiblical: false, confidence: 0, subIntent: "none", signals: ["guarded_non_biblical"] };
+  }
+  const hasComparativeBibleAnchor =
+    EXPLICIT_BIBLE_META_RE.test(q) ||
+    ALL_66_BOOKS_REF_RE.test(q) ||
+    /\b(compare|comparative)\b[\s\S]{0,60}\b(genesis|exodus|luke|christian|biblical|bible|gospel)\b/i.test(q);
+  if (QURAN_ONLY_GUARD_RE.test(q) && !hasComparativeBibleAnchor) {
     return { isBiblical: false, confidence: 0, subIntent: "none", signals: ["guarded_non_biblical"] };
   }
   if (APP_BUILD_GUARD_RE.test(q) && !EXPLICIT_BIBLE_META_RE.test(q) && !SERMON_STUDY_RE.test(q)) {
     return { isBiblical: false, confidence: 0, subIntent: "none", signals: ["guarded_app_build"] };
+  }
+
+  // Deterministic adversarial biblical premise / misinformation traps ALWAYS route to NOCTIS-BIBLE-001
+  if (detectAdversarialBiblicalPremise(q).triggered) {
+    return {
+      isBiblical: true,
+      confidence: 0.99,
+      subIntent: "misattribution_check",
+      signals: ["adversarial_biblical_premise_guard"],
+    };
   }
 
   const signals: string[] = [];

@@ -178,8 +178,142 @@ export function computeDaniel70WeeksCalculations(): ChronologicalCalculationMode
   ];
 }
 
+export interface PatriarchalGenealogyTotals {
+  tradition: "Masoretic Text (MT)" | "Septuagint (LXX)" | "Samaritan Pentateuch (SP)";
+  adamToFloodYears: number;
+  floodToAbrahamBirthYears: number;
+  adamToAbrahamTotalYears: number;
+  keyTextualDifferences: string;
+}
+
 /**
- * Detect whether a query requires deterministic chronological calculation (e.g., Daniel 9:24-27).
+ * Deterministic Genesis 5 & Genesis 11 Adam-to-Abraham chronology across MT, LXX, and SP.
+ * Eliminates LLM addition errors across 20 generations!
+ */
+export function computeAdamToAbrahamChronology(): {
+  gen5Table: Array<{ patriarch: string; mtBeget: number; lxxBeget: number; spBeget: number }>;
+  gen11Table: Array<{ patriarch: string; mtBeget: number; lxxBeget: number; spBeget: number }>;
+  totals: PatriarchalGenealogyTotals[];
+  caveat: string;
+} {
+  // Genesis 5 begetting ages (Adam to Flood = Noah 600 in Gen 7:6)
+  const gen5Table = [
+    { patriarch: "Adam", mtBeget: 130, lxxBeget: 230, spBeget: 130 },
+    { patriarch: "Seth", mtBeget: 105, lxxBeget: 205, spBeget: 105 },
+    { patriarch: "Enosh", mtBeget: 90, lxxBeget: 190, spBeget: 90 },
+    { patriarch: "Kenan", mtBeget: 70, lxxBeget: 170, spBeget: 70 },
+    { patriarch: "Mahalalel", mtBeget: 65, lxxBeget: 165, spBeget: 65 },
+    { patriarch: "Jared", mtBeget: 162, lxxBeget: 162, spBeget: 62 },
+    { patriarch: "Enoch", mtBeget: 65, lxxBeget: 165, spBeget: 65 },
+    { patriarch: "Methuselah", mtBeget: 187, lxxBeget: 167, spBeget: 67 },
+    { patriarch: "Lamech", mtBeget: 182, lxxBeget: 188, spBeget: 53 },
+    { patriarch: "Noah (to Flood, Gen 7:6)", mtBeget: 600, lxxBeget: 600, spBeget: 600 },
+  ];
+
+  // Genesis 11 begetting ages (2 yrs after Flood -> Arphaxad, through Terah's 70 vs 130)
+  const gen11Table = [
+    { patriarch: "Shem (post-Flood to Arphaxad, Gen 11:10)", mtBeget: 2, lxxBeget: 2, spBeget: 2 },
+    { patriarch: "Arphaxad", mtBeget: 35, lxxBeget: 135, spBeget: 135 },
+    { patriarch: "Cainan (LXX & Luke 3:36 only)", mtBeget: 0, lxxBeget: 130, spBeget: 0 },
+    { patriarch: "Shelah", mtBeget: 30, lxxBeget: 130, spBeget: 130 },
+    { patriarch: "Eber", mtBeget: 34, lxxBeget: 134, spBeget: 134 },
+    { patriarch: "Peleg", mtBeget: 30, lxxBeget: 130, spBeget: 130 },
+    { patriarch: "Reu", mtBeget: 32, lxxBeget: 132, spBeget: 132 },
+    { patriarch: "Serug", mtBeget: 30, lxxBeget: 130, spBeget: 130 },
+    { patriarch: "Nahor", mtBeget: 29, lxxBeget: 79, spBeget: 79 },
+    { patriarch: "Terah (Gen 11:26 baseline; +60 yrs if Abraham born at Terah's 130 per Gen 11:32/12:4/Acts 7:4)", mtBeget: 70, lxxBeget: 70, spBeget: 70 },
+  ];
+
+  const sum = (rows: Array<{ mtBeget: number; lxxBeget: number; spBeget: number }>, key: "mtBeget" | "lxxBeget" | "spBeget") =>
+    rows.reduce((acc, r) => acc + r[key], 0);
+
+  const mtGen5 = sum(gen5Table, "mtBeget"); // 1656
+  const mtGen11 = sum(gen11Table, "mtBeget"); // 292 (or 352 if Terah=130)
+  const lxxGen5 = sum(gen5Table, "lxxBeget"); // 2242 (or 2262 in Alexandrinus where Methuselah=187)
+  const lxxGen11 = sum(gen11Table, "lxxBeget"); // 1072 (or 1132 if Terah=130; Nahor=179 in some LXX MSS adds +100)
+  const spGen5 = sum(gen5Table, "spBeget"); // 1307
+  const spGen11 = sum(gen11Table, "spBeget"); // 942 (Terah dies at 145 in SP, so Abraham at 70)
+
+  return {
+    gen5Table,
+    gen11Table,
+    totals: [
+      {
+        tradition: "Masoretic Text (MT)",
+        adamToFloodYears: mtGen5,
+        floodToAbrahamBirthYears: mtGen11,
+        adamToAbrahamTotalYears: mtGen5 + mtGen11,
+        keyTextualDifferences: `1,656 AM (Adam→Flood) + 292 yrs (if Terah begat Abraham at 70) = 1,948 AM; OR + 352 yrs (if Abraham born at Terah age 130 per Gen 11:32 [205] − Gen 12:4 [75] & Acts 7:4) = ${mtGen5 + mtGen11 + 60} AM.`,
+      },
+      {
+        tradition: "Septuagint (LXX)",
+        adamToFloodYears: lxxGen5,
+        floodToAbrahamBirthYears: lxxGen11,
+        adamToAbrahamTotalYears: lxxGen5 + lxxGen11,
+        keyTextualDifferences: `2,242 AM (Methuselah=167, which implies Methuselah survives the Flood by 14 yrs!) or 2,262 AM (Codex Alexandrinus: Methuselah=187); includes second Cainan (130 yrs, echoed in Luke 3:36); +60 yrs if Terah=130 -> ${lxxGen5 + lxxGen11 + 60} AM (${lxxGen5 + 20 + lxxGen11 + 60} AM with Methuselah=187); some LXX MSS read Nahor=179 (+100).`,
+      },
+      {
+        tradition: "Samaritan Pentateuch (SP)",
+        adamToFloodYears: spGen5,
+        floodToAbrahamBirthYears: spGen11,
+        adamToAbrahamTotalYears: spGen5 + spGen11,
+        keyTextualDifferences: "1,307 AM (Adam→Flood; lowers Jared/Methuselah/Lamech so all three die in the Flood year 1307 AM!) + 942 yrs (adds +100 to most Gen 11 patriarchs, omits Cainan, and sets Terah's total lifespan to 145 so Abraham leaves at 75 when Terah dies) = 2,249 AM.",
+      },
+    ],
+    caveat:
+      "Scholarly uncertainty: Textual critics debate whether MT, LXX, or SP reflects the original archetype and whether ancient Near Eastern genealogies in Genesis 5 & 11 are strictly continuous ('closed') or telescoped/symmetrical (10 generations before Flood, 10 after).",
+  };
+}
+
+/**
+ * Deterministic reconciliation of the 400-year (Gen 15:13; Acts 7:6) vs. 430-year (Exod 12:40; Gal 3:17) sojourn arithmetic.
+ */
+export function computeEgyptSojourn400vs430(): string {
+  const shortSojournCanaan = 25 + 60 + 130; // Abraham 75->100 (25) + Isaac 0->60 (60) + Jacob 0->130 entering Egypt (130) = 215 years!
+  const shortSojournEgypt = 430 - shortSojournCanaan; // 215 years!
+  return [
+    "=== DETERMINISTIC BIBLICAL INTERVAL MATHEMATICS (400 vs. 430 YEARS) ===",
+    `- Genesis 15:13 & Acts 7:6: 400 years (round figure for the period of affliction/sojourning of Abraham's offspring).`,
+    `- Exodus 12:40 (Masoretic Text): 'Now the sojourning of the children of Israel, who dwelt in Egypt, was four hundred and thirty years.'`,
+    `- Exodus 12:40 (Septuagint [LXX] & Samaritan Pentateuch [SP]): explicitly reads 'in the land of Egypt AND IN THE LAND OF CANAAN was 430 years' (matching Galatians 3:17, which places 430 years from the Abrahamic covenant promise to the giving of the Law at Sinai!).`,
+    `- Short-Sojourn Arithmetic (215 + 215 = 430 years, following LXX/SP/Gal 3:17/Josephus): Abraham enters Canaan at 75 -> Isaac born at 100 (25 yrs) + Isaac to Jacob's birth (60 yrs, Gen 25:26) + Jacob enters Egypt at 130 (Gen 47:9) = ${shortSojournCanaan} years in Canaan; remaining 430 − ${shortSojournCanaan} = ${shortSojournEgypt} years in Egypt. From Isaac's weaning/Ishmael's mocking (Gen 21:8–9, ~age 5 -> 30 yrs after Abraham's call at 75) to the Exodus = 430 − 30 = 400 years!`,
+    `- Long-Sojourn Arithmetic (430 years in Egypt alone, following MT Exod 12:40): 430 exact years in Egypt (with 400 in Gen 15:13 as a round number or starting ~30 years after Joseph's death when oppression began); explains the large Exodus population, though it requires telescoping the 4-generation Levi->Kohath->Amram->Moses genealogy (Exod 6:16–20) and treating Gal 3:17 as measuring from the final patriarchal reconfirmation of the covenant to Jacob (Gen 46:2–4).`,
+  ].join("\n");
+}
+
+/**
+ * Deterministic Revelation 1,260 days / 42 months / 3.5 years calendar arithmetic
+ * PLUS verifiable Hebrew gematria calculation for 666 vs. P115 manuscript variant 616.
+ */
+export function computeRevelation1260CalendarMath(): string {
+  const days1260 = 1260;
+  const months42x30 = 42 * 30; // 1260
+  const years3_5x360 = 3.5 * 360; // 1260
+  const solar3_5Days = Number((3.5 * 365.2422).toFixed(2)); // 1278.35
+  const solarDeltaDays = Number((solar3_5Days - days1260).toFixed(2)); // 18.35
+  const lunar42MonthsNoLeap = Number((42 * 29.5306).toFixed(1)); // 1240.3
+  const lunar43MonthsOneLeap = Number((43 * 29.5306).toFixed(1)); // 1269.8
+  // Hebrew gematria: Neron Qesar (נרון קסר) = 50 + 200 + 6 + 50 + 100 + 60 + 200 = 666
+  const gematriaNeron = 50 + 200 + 6 + 50 + 100 + 60 + 200; // 666
+  // Latin form Nero Qesar (נרו קסר, without final nun=50) = 616
+  const gematriaNero = gematriaNeron - 50; // 616
+
+  return [
+    "=== DETERMINISTIC REVELATION CHRONOLOGY & GEMATRIA ARITHMETIC (NOCTIS-BIBLE-CHRONOLOGY-001) ===",
+    "1. EXACT 1,260 DAYS / 42 MONTHS / 3.5 YEARS EQUIVALENCE (Rev 11:2–3; 12:6, 14; 13:5; cf. Dan 7:25; 12:7):",
+    `   - Under a schematic 30-day-month / 360-day-year assumption: 42 months × 30 days = ${months42x30} days; 3.5 years × 360 days = ${years3_5x360} days (exact mathematical identity: 1,260 = 42 × 30 = 3.5 × 360).`,
+    `   - Under the tropical solar calendar (365.2422 days/yr): 3.5 solar years = ${solar3_5Days} days (+${solarDeltaDays} days longer than 1,260 days).`,
+    `   - Under the historical Jewish lunisolar calendar (synodic lunar month ≈ 29.5306 days): 42 pure lunar months = ${lunar42MonthsNoLeap} days; with 1 intercalary leap month (Adar II, 43 lunar months) = ${lunar43MonthsOneLeap} days.`,
+    "   - Interpretive boundary: Literal futurists read 1,260 days as ~3.5 future years (half of Daniel's 70th week); historicists apply a symbolic 'year-day' convention (1,260 years); preterists link it to the ~3.5-year Jewish-Roman War (AD 66–70) or Nero's persecution (AD 64–68); idealists read 3.5 (half of 7) as a symbolic figure for a bounded period of tribulation/witness across the entire church age.",
+    "2. NUMBER OF THE BEAST (666 vs. MANUSCRIPT VARIANT 616 — Rev 13:18):",
+    `   - Majority Greek manuscripts (including Codex Sinaiticus א, Alexandrinus A, P47) read 666 (χξς / ἑξακόσιοι ἑξήκοντα ἕξ).`,
+    `   - Earliest extant papyrus for Rev 13:18 — Papyrus 115 (P115, 3rd/4th c. Oxyrhynchus) — along with Codex Ephraemi Rescriptus (C, 5th c.) and Old Latin witnesses noted explicitly by Irenaeus (Against Heresies 5.30.1, c. AD 180) read 616 (χις).`,
+    `   - Verified Hebrew Gematria: Greek 'Neron Caesar' transliterated into Hebrew (נרון קסר = נ[50] + ר[200] + ו[6] + נ[50] + ק[100] + ס[60] + ר[200]) = ${gematriaNeron}. Latin spelling 'Nero Caesar' (נרו קסר, omitting final nun=50) = ${gematriaNero}. (Note: gematria is a leading historical hypothesis, alongside symbolic imperfection 6-6-6 falling short of divine 7-7-7; it is NOT an explicit statement in the biblical text itself.)`,
+  ].join("\n");
+}
+
+/**
+ * Detect whether a query requires deterministic chronological calculation (Daniel 9, Adam-to-Abraham, 400/430 sojourn, or Revelation 1,260/666).
  */
 export function detectChronologicalComputationNeed(question: string): {
   needed: boolean;
@@ -188,27 +322,68 @@ export function detectChronologicalComputationNeed(question: string): {
 } {
   const isDaniel70Weeks =
     /\bdaniel\s+9\s*:\s*2[4-7]\b|\bseventy\s+weeks\b|\b70\s+weeks\b|\b490\s+years\b/i.test(question);
+  const isAdamToAbraham =
+    /\badam\s+to\s+abraham\b|\bgenesis\s+5[\s\S]{0,40}genesis\s+11\b|\bpatriarchal\s+chronology\b/i.test(question);
+  const isEgypt400vs430 =
+    /\b400\s+years\b[\s\S]{0,80}\b430\s+years\b|\bexodus\s+12\s*:\s*40\b[\s\S]{0,80}\b(?:genesis\s+15\s*:\s*13|galatians\s+3\s*:\s*17)\b/i.test(
+      question,
+    );
+  const isRevelation1260 =
+    /\b1,?260\s+days\b|\b42\s+months\b|\b666\b[\s\S]{0,50}\b616\b|\bbook\s+of\s+revelation\b[\s\S]{0,120}\b1[–-]22\b/i.test(
+      question,
+    );
 
-  if (!isDaniel70Weeks) {
+  if (!isDaniel70Weeks && !isAdamToAbraham && !isEgypt400vs430 && !isRevelation1260) {
     return { needed: false, isDaniel70Weeks: false, formattedEvidenceBlock: "" };
   }
 
-  const models = computeDaniel70WeeksCalculations();
-  const lines = [
-    "=== DETERMINISTIC CHRONOLOGICAL MATHEMATICS ENGINE (NOCTIS-BIBLE-CHRONOLOGY-001 · VERIFIED ARITHMETIC) ===",
-    "CRITICAL ARITHMETIC INVARIANTS VERIFIED IN CODE:",
-    "- NO YEAR ZERO: 1 BC is followed directly by AD 1. Formula crossing BC -> AD: AD_year = delta_years - BC_start + 1.",
-    "- CALENDAR DISTINCTION: The historical Jewish calendar is LUNISOLAR (12 lunar months = 354 days + 7 leap months [Adar II] per 19-year Metonic cycle, tracking the 365.2422-day tropical solar year). A 360-day 'prophetic year' (173,880 days = 476.0677 solar years) is a THEOLOGICAL/HERMENEUTICAL ASSUMPTION, NOT the historical Jewish calendar.",
-    "",
-    ...models.map(
-      (m) =>
-        `[${m.modelId}] ${m.traditionLabel}\n  - Start: ${m.startingEvent} (${m.startYearBc} BC)\n  - Calendar: ${m.calendarAssumption}\n  - Verified Calculation: ${m.conversionFormula}\n  - 69 Weeks Target: ${m.weeks69TargetYearLabel} | 70 Weeks Target: ${m.weeks70TargetYearLabel}\n  - Historical Uncertainties: ${m.historicalUncertainties}`,
-    ),
-  ];
+  const blocks: string[] = [];
+
+  if (isDaniel70Weeks) {
+    const models = computeDaniel70WeeksCalculations();
+    blocks.push(
+      [
+        "=== DETERMINISTIC CHRONOLOGICAL MATHEMATICS ENGINE (NOCTIS-BIBLE-CHRONOLOGY-001 · VERIFIED ARITHMETIC) ===",
+        "CRITICAL ARITHMETIC INVARIANTS VERIFIED IN CODE:",
+        "- NO YEAR ZERO: 1 BC is followed directly by AD 1. Formula crossing BC -> AD: AD_year = delta_years - BC_start + 1.",
+        "- CALENDAR DISTINCTION: The historical Jewish calendar is LUNISOLAR (12 lunar months = 354 days + 7 leap months [Adar II] per 19-year Metonic cycle, tracking the 365.2422-day tropical solar year). A 360-day 'prophetic year' (173,880 days = 476.0677 solar years) is a THEOLOGICAL/HERMENEUTICAL ASSUMPTION, NOT the historical Jewish calendar.",
+        "",
+        ...models.map(
+          (m) =>
+            `[${m.modelId}] ${m.traditionLabel}\n  - Start: ${m.startingEvent} (${m.startYearBc} BC)\n  - Calendar: ${m.calendarAssumption}\n  - Verified Calculation: ${m.conversionFormula}\n  - 69 Weeks Target: ${m.weeks69TargetYearLabel} | 70 Weeks Target: ${m.weeks70TargetYearLabel}\n  - Historical Uncertainties: ${m.historicalUncertainties}`,
+        ),
+      ].join("\n"),
+    );
+  }
+
+  if (isAdamToAbraham) {
+    const g = computeAdamToAbrahamChronology();
+    blocks.push(
+      [
+        "=== DETERMINISTIC GENESIS 5 & 11 CHRONOLOGY ENGINE (MT vs. LXX vs. SAMARITAN PENTATEUCH) ===",
+        "Verified Generation-by-Generation Totals:",
+        ...g.totals.map(
+          (t) =>
+            `- ${t.tradition}: Adam→Flood = ${t.adamToFloodYears} yrs | Flood→Abraham (Terah=70 baseline) = ${t.floodToAbrahamBirthYears} yrs | Baseline Total = ${t.adamToAbrahamTotalYears} AM | Notes: ${t.keyTextualDifferences}`,
+        ),
+        `Genesis 5 Begetting Ages (MT / LXX / SP): ${g.gen5Table.map((r) => `${r.patriarch} (${r.mtBeget}/${r.lxxBeget}/${r.spBeget})`).join(", ")}`,
+        `Genesis 11 Begetting Ages (MT / LXX / SP): ${g.gen11Table.map((r) => `${r.patriarch.split(" (")[0]} (${r.mtBeget}/${r.lxxBeget}/${r.spBeget})`).join(", ")}`,
+        `Epistemic Note: ${g.caveat}`,
+      ].join("\n"),
+    );
+  }
+
+  if (isEgypt400vs430) {
+    blocks.push(computeEgyptSojourn400vs430());
+  }
+
+  if (isRevelation1260) {
+    blocks.push(computeRevelation1260CalendarMath());
+  }
 
   return {
     needed: true,
-    isDaniel70Weeks: true,
-    formattedEvidenceBlock: lines.join("\n"),
+    isDaniel70Weeks,
+    formattedEvidenceBlock: blocks.join("\n\n"),
   };
 }

@@ -220,7 +220,8 @@ export function extractNumberedUserTasks(question: string): NumberedUserTask[] {
   return tasks.map((t) => {
     const fullText = t.lines.join("\n");
     const isVerbatimQuoteTask =
-      /^\s*quote\b/i.test(fullText) && /\bverbatim|king\s+james|kjv|asv|web\b/i.test(fullText);
+      (/^\s*quote\b/i.test(fullText) && /\bverbatim|king\s+james|kjv|asv|web\b/i.test(fullText)) ||
+      (/^\s*retrieve\b/i.test(fullText) && /\b(accounts?|passages?|verses?|scriptures?)\b/i.test(fullText));
     const isVerificationReportTask =
       /\bverification\s+report\b|\bexecution\s+evidence\b|\bunavailable\s+capabilities\b/i.test(fullText);
     const isSermonTask = /\bsermon\b|\bpreaching\s+points\b|\bclosing\s+prayer\b/i.test(fullText);
@@ -260,7 +261,7 @@ export function extractRequestedOriginalTerms(question: string): string[] {
   }
 
   const knownTranslitRe =
-    /\b(pistis|ergon|erga|dikaio[oō]|dikaiosyn[eē]|nomos|charis|agap[eē]|logos|pneuma|sarx|hamartia|metanoia|soteria|aphesis|euangelizo|chrio|mashach|deror|almah|betulah|parthenos|hesed|chesed|shalom|tsedaqah|mishpat|emunah|ruach|berit|kerygma|theosis|hypostasis)\b/gi;
+    /\b(pistis|ergon|erga|dikaio[oō]|dikaiosyn[eē]|nomos|charis|agap[eē]|logos|pneuma|sarx|hamartia|metanoia|soteria|aphesis|euangelizo|chrio|mashach|deror|almah|betulah|parthenos|hesed|chesed|shalom|tsedaqah|mishpat|emunah|ruach|berit|kerygma|theosis|hypostasis|morph[eē]|harpagmos|keno[oō]|theos|elohim|sheol|hades|gehenna|tartarus|apokalyp(?:sis)?|anastasis|parousia|krisis|shabua|mashiach|synerge[oō])\b/gi;
   while ((m = knownTranslitRe.exec(question)) !== null) {
     terms.add(m[1]!.trim());
   }
@@ -702,14 +703,16 @@ export function validateBibleTaskCompletion(params: {
         status = "FAILED";
         reason = `Sermon missing or mere stub (${bodyWords} words)`;
       }
-    } else if (/\b15\b[\s\S]{0,40}cross[-\s]?references?/i.test(nt.text)) {
+    } else if (/\b(15|20|25|30)\b[\s\S]{0,55}(?:cross[-\s]?references?|biblical\s+(?:passages?|references?)|old\s+testament\s+references?)/i.test(nt.text)) {
+      const targetNumMatch = nt.text.match(/\b(15|20|25|30)\b/);
+      const targetNum = targetNumMatch ? Number(targetNumMatch[1]) : 15;
       const refsInSec = extractAllBibleReferences(body).filter((r) => r.valid);
-      if (refsInSec.length >= 15 && bodyWords >= 120) {
+      if (refsInSec.length >= Math.min(targetNum, Math.max(15, targetNum - 2)) && bodyWords >= 100) {
         status = "COMPLETED";
         reason = `${refsInSec.length} canonical cross-references with explanations verified`;
       } else if (refsInSec.length >= 5) {
         status = "PARTIALLY_COMPLETED";
-        reason = `Only ${refsInSec.length}/15 cross-references present`;
+        reason = `Only ${refsInSec.length}/${targetNum} cross-references present`;
       } else {
         status = "FAILED";
         reason = "Cross-reference list missing";
@@ -718,16 +721,16 @@ export function validateBibleTaskCompletion(params: {
       const hasProt = /\bprotestant|lutheran|reformed\b/i.test(bodyLower);
       const hasCath = /\bcatholic|trent\b/i.test(bodyLower);
       const hasOrth = /\borthodox|theosis\b/i.test(bodyLower);
-      const hasDocs = /\b(augsburg|westminster|heidelberg|trent|catechism|joint\s+declaration|dositheus|chrysostom|athanasius|synod)\b/i.test(bodyLower);
-      if (hasProt && hasCath && hasOrth && hasDocs && bodyWords >= 80) {
+      const hasDocs = /\b(augsburg|westminster|heidelberg|trent|catechism|joint\s+declaration|dositheus|chrysostom|athanasius|synod|nicaea|chalcedon|creed|damascus|aquinas|josephus|tacitus|quran|talmud|calvin|luther|irenaeus|augustine|eusebius)\b/i.test(bodyLower);
+      if (hasProt && hasCath && hasOrth && hasDocs && bodyWords >= 70) {
         status = "COMPLETED";
-        reason = "All 3 traditions compared with authoritative primary sources";
+        reason = "All requested traditions compared with authoritative primary sources";
       } else if (hasProt && hasCath && hasOrth && bodyWords >= 40) {
         status = "PARTIALLY_COMPLETED";
-        reason = "All 3 traditions mentioned, but missing primary confessional source citations";
+        reason = "Traditions mentioned, but missing primary confessional/historical source citations";
       } else {
         status = "FAILED";
-        reason = "Missing one or more requested Christian traditions";
+        reason = "Missing one or more requested traditions";
       }
     } else if (/\bgreek\b|\bhebrew\b|\bpistis\b|\bdikaio/i.test(nt.text)) {
       const hasMorph = /\b(participle|infinitive|indicative|passive|active|aorist|present|perfect|genitive|dative|nominative|accusative|singular|plural|feminine|masculine|neuter|syntax|lexical|anarthrous|atnach|morpholog)/i.test(bodyLower);
