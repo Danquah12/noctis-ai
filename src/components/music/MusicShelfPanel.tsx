@@ -1,20 +1,31 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ExternalLink,
   Maximize2,
+  Megaphone,
   Minimize2,
   Music2,
   Play,
   Search,
+  ShoppingBag,
   Shuffle,
   SkipBack,
   SkipForward,
   Sparkles,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { MUSIC_POSTS } from "@/lib/music-feed";
 import { hymnSeedPosts, hymnOfPost } from "@/lib/hymn-desk";
 import { isMusicPost } from "@/lib/music-asset";
+import {
+  evaluateMusicAdTrigger,
+  pickAdPairForTrack,
+  type MusicAdvertSlot,
+  type MusicAdvertSpot,
+} from "@/lib/noctis-music-adverts";
+import { playSovereignChime } from "@/lib/noctis-audio-synth";
 import type { FeedPost } from "@/lib/feed-data";
 import { cn } from "@/lib/utils";
 
@@ -48,8 +59,15 @@ const LANE_TABS: { id: ShelfLane; label: string }[] = [
   { id: "focus", label: "Study & Focus" },
 ];
 
+type ActiveAdvertState = {
+  slot: MusicAdvertSlot;
+  spot: MusicAdvertSpot;
+  remainingSec: number;
+  elapsedSec: number;
+};
+
 /**
- * Persistent in-Noctis Music Dock.
+ * Persistent in-Noctis Music Dock with integrated VibeLoop & Bazaar Mid-Roll + End-Roll Adverts.
  * Stays mounted at the NoctisDesk root so music keeps playing continuously
  * across Chat, Books, Forge, and all Consoles without ever exiting Noctis.
  * The YouTube iframe uses strict sandbox permissions (no allow-popups, no allow-top-navigation)
@@ -74,17 +92,205 @@ export function NoctisMusicDock({
   onAskSong: (prompt: string) => void;
   onClose: () => void;
 }) {
-  if (!track || !track.youtubeId) return null;
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const trackCountRef = useRef(0);
+  const [adSeed, setAdSeed] = useState(0);
+  const [activeAd, setActiveAd] = useState<ActiveAdvertState | null>(null);
+  const [adVoiceMuted, setAdVoiceMuted] = useState(false);
+  const [progress, setProgress] = useState<{ currentTime: number; duration: number }>({
+    currentTime: 0,
+    duration: 0,
+  });
 
-  const idx = queue.findIndex((p) => p.id === track.id);
+  const playbackRef = useRef({
+    currentTime: 0,
+    duration: 0,
+    elapsedPlayingSec: 0,
+    playerState: 1,
+    midRollDone: false,
+    endRollDone: false,
+  });
+
+  const adPair = useMemo(() => pickAdPairForTrack(adSeed), [adSeed]);
+
+  const sendYtCommand = useCallback((func: "pauseVideo" | "playVideo") => {
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: "command", func, args: [] }),
+        "*",
+      );
+    } catch {
+      /* ignore cross-origin postMessage errors */
+    }
+  }, []);
+
+  const stopVoiceover = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      /* ignore speechSynthesis unavailability */
+    }
+  }, []);
+
+  const triggerAdvert = useCallback(
+    (slot: MusicAdvertSlot, spot: MusicAdvertSpot) => {
+      if (slot === "midroll") playbackRef.current.midRollDone = true;
+      if (slot === "endroll") playbackRef.current.endRollDone = true;
+      sendYtCommand("pauseVideo");
+      setActiveAd({
+        slot,
+        spot,
+        remainingSec: spot.durationSec,
+        elapsedSec: 0,
+      });
+      try {
+        if (!adVoiceMuted) {
+          void playSovereignChime();
+          if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
+            const utt = new SpeechSynthesisUtterance(spot.voiceover);
+            utt.rate = 1.02;
+            utt.pitch = 1.0;
+            utt.volume = 0.85;
+            window.speechSynthesis.speak(utt);
+          }
+        }
+      } catch {
+        /* graceful silent fallback */
+      }
+    },
+    [adVoiceMuted, sendYtCommand],
+  );
+
+  // Reset per-track timers & rotate VibeLoop / Bazaar order on every new track
+  useEffect(() => {
+    if (!track?.youtubeId) return;
+    trackCountRef.current += 1;
+    setAdSeed(trackCountRef.current);
+    setActiveAd(null);
+    stopVoiceover();
+    playbackRef.current = {
+      currentTime: 0,
+      duration: 0,
+      elapsedPlayingSec: 0,
+      playerState: 1,
+      midRollDone: false,
+      endRollDone: false,
+    };
+    setProgress({ currentTime: 0, duration: 0 });
+  }, [track?.id, track?.youtubeId, stopVoiceover]);
+
+  // Cleanup voiceover on unmount
+  useEffect(() => () => stopVoiceover(), [stopVoiceover]);
+
+  const idx = track ? queue.findIndex((p) => p.id === track.id) : -1;
   const canStep = queue.length > 1;
 
-  function step(delta: number) {
-    if (!queue.length) return;
-    const nextIdx = idx < 0 ? 0 : (idx + delta + queue.length) % queue.length;
-    const next = queue[nextIdx];
-    if (next) onSelectTrack(next);
-  }
+  const step = useCallback(
+    (delta: number) => {
+      if (!queue.length) return;
+      const nextIdx = idx < 0 ? 0 : (idx + delta + queue.length) % queue.length;
+      const next = queue[nextIdx];
+      if (next) onSelectTrack(next);
+    },
+    [idx, onSelectTrack, queue],
+  );
+
+  const finishAdvert = useCallback(
+    (slot: MusicAdvertSlot) => {
+      stopVoiceover();
+      setActiveAd(null);
+      if (slot === "midroll") {
+        sendYtCommand("playVideo");
+      } else if (slot === "endroll") {
+        if (queue.length > 1) {
+          step(1);
+        }
+      }
+    },
+    [queue.length, sendYtCommand, step, stopVoiceover],
+  );
+
+  // Listen to YouTube IFrame API postMessage infoDelivery events for exact midpoint & end-of-song timing
+  useEffect(() => {
+    if (!track?.youtubeId) return;
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.origin !== "string" || !/youtube(?:-nocookie)?\.com$/i.test(new URL(event.origin).hostname)) {
+        return;
+      }
+      let payload: unknown = event.data;
+      if (typeof payload === "string") {
+        try {
+          payload = JSON.parse(payload);
+        } catch {
+          return;
+        }
+      }
+      if (!payload || typeof payload !== "object") return;
+      const msg = payload as {
+        event?: string;
+        info?: { currentTime?: number; duration?: number; playerState?: number };
+      };
+      if (msg.event === "infoDelivery" && msg.info) {
+        if (typeof msg.info.currentTime === "number" && Number.isFinite(msg.info.currentTime)) {
+          playbackRef.current.currentTime = msg.info.currentTime;
+        }
+        if (typeof msg.info.duration === "number" && msg.info.duration > 0) {
+          playbackRef.current.duration = msg.info.duration;
+        }
+        if (typeof msg.info.playerState === "number") {
+          playbackRef.current.playerState = msg.info.playerState;
+        }
+        setProgress({
+          currentTime: playbackRef.current.currentTime,
+          duration: playbackRef.current.duration,
+        });
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [track?.youtubeId]);
+
+  // 1-second heartbeat to check mid-roll (50%) and end-roll triggers while song plays
+  useEffect(() => {
+    if (!track?.youtubeId || activeAd) return;
+    const timer = window.setInterval(() => {
+      if (playbackRef.current.playerState === 1) {
+        playbackRef.current.elapsedPlayingSec += 1;
+      }
+      const trigger = evaluateMusicAdTrigger(playbackRef.current);
+      if (trigger === "midroll") {
+        triggerAdvert("midroll", adPair.midRoll);
+      } else if (trigger === "endroll") {
+        triggerAdvert("endroll", adPair.endRoll);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [track?.youtubeId, activeAd, adPair, triggerAdvert]);
+
+  // Advert countdown ticker (auto-resumes after mid-roll or advances after end-roll)
+  useEffect(() => {
+    if (!activeAd) return;
+    if (activeAd.remainingSec <= 0) {
+      finishAdvert(activeAd.slot);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setActiveAd((cur) =>
+        cur
+          ? {
+              ...cur,
+              remainingSec: Math.max(0, cur.remainingSec - 1),
+              elapsedSec: cur.elapsedSec + 1,
+            }
+          : null,
+      );
+    }, 1000);
+    return () => window.clearTimeout(t);
+  }, [activeAd, finishAdvert]);
+
+  if (!track || !track.youtubeId) return null;
 
   function shufflePick() {
     if (queue.length <= 1) return;
@@ -93,14 +299,35 @@ export function NoctisMusicDock({
     if (pick) onSelectTrack(pick);
   }
 
-  const embedUrl = `https://www.youtube-nocookie.com/embed/${track.youtubeId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3`;
+  const originParam =
+    typeof window !== "undefined" ? `&origin=${encodeURIComponent(window.location.origin)}` : "";
+  const embedUrl = `https://www.youtube-nocookie.com/embed/${track.youtubeId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&enablejsapi=1${originParam}`;
+
+  function handleIframeLoad() {
+    try {
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "*");
+      win.postMessage(
+        JSON.stringify({ event: "command", func: "addEventListener", args: ["onStateChange"] }),
+        "*",
+      );
+    } catch {
+      /* ignore handshake failure */
+    }
+  }
+
+  const canSkipAd = activeAd ? activeAd.elapsedSec >= activeAd.spot.skipAfterSec : false;
+  const pct =
+    progress.duration > 0 ? Math.min(100, Math.round((progress.currentTime / progress.duration) * 100)) : 0;
 
   return (
     <aside
       aria-label="Noctis In-App Music Player"
       className={cn(
-        "fixed bottom-4 right-4 z-50 overflow-hidden rounded-2xl border border-[#e4b86a]/45 bg-[#11151d]/95 text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-200",
-        minimized ? "w-[min(92vw,340px)]" : "w-[min(94vw,430px)]",
+        "fixed bottom-4 right-4 z-50 overflow-hidden rounded-2xl border bg-[#11151d]/95 text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.65)] backdrop-blur-xl transition-all duration-200",
+        activeAd ? "border-amber-400/75" : "border-[#e4b86a]/45",
+        minimized ? "w-[min(92vw,356px)]" : "w-[min(94vw,440px)]",
       )}
     >
       {/* Top Bar */}
@@ -109,18 +336,27 @@ export function NoctisMusicDock({
           type="button"
           onClick={onOpenMusicShelf}
           title="Open Music Hall inside Noctis"
-          className="grid size-7 shrink-0 place-items-center rounded-full bg-[#e4b86a]/20 text-[#e4b86a] hover:bg-[#e4b86a]/30"
+          className={cn(
+            "grid size-7 shrink-0 place-items-center rounded-full",
+            activeAd
+              ? "bg-amber-400 text-[#0b1220]"
+              : "bg-[#e4b86a]/20 text-[#e4b86a] hover:bg-[#e4b86a]/30",
+          )}
         >
-          <Volume2 className="size-3.5 animate-pulse" />
+          {activeAd ? <Megaphone className="size-3.5" /> : <Volume2 className="size-3.5 animate-pulse" />}
         </button>
         <div className="min-w-0 flex-1">
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#e4b86a]">
-            Playing inside Noctis
+            {activeAd
+              ? `${activeAd.slot === "midroll" ? "Mid-Track Sponsor" : "End-Track Sponsor"} · ${activeAd.spot.brandName} (${activeAd.remainingSec}s)`
+              : "Playing inside Noctis"}
           </p>
-          <p className="truncate text-xs font-semibold text-zinc-100">{trackTitle(track)}</p>
+          <p className="truncate text-xs font-semibold text-zinc-100">
+            {activeAd ? activeAd.spot.headline : trackTitle(track)}
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {canStep ? (
+          {!activeAd && canStep ? (
             <>
               <button
                 type="button"
@@ -151,6 +387,23 @@ export function NoctisMusicDock({
               </button>
             </>
           ) : null}
+          {activeAd ? (
+            <button
+              type="button"
+              onClick={() => {
+                setAdVoiceMuted((m) => {
+                  const next = !m;
+                  if (next) stopVoiceover();
+                  return next;
+                });
+              }}
+              aria-label={adVoiceMuted ? "Unmute ad voice" : "Mute ad voice"}
+              title={adVoiceMuted ? "Unmute ad voice" : "Mute ad voice"}
+              className="grid size-7 place-items-center rounded-lg text-zinc-300 hover:bg-white/10 hover:text-white"
+            >
+              {adVoiceMuted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onToggleMinimized}
@@ -162,7 +415,11 @@ export function NoctisMusicDock({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              stopVoiceover();
+              setActiveAd(null);
+              onClose();
+            }}
             aria-label="Stop music"
             title="Stop music"
             className="grid size-7 place-items-center rounded-lg text-zinc-400 hover:bg-red-500/20 hover:text-red-300"
@@ -172,8 +429,8 @@ export function NoctisMusicDock({
         </div>
       </div>
 
-      {/* Persistent Sandbox-Locked Embedded Player (never unmounts on minimize or tab change) */}
-      <div className={cn("flex items-center gap-2.5 bg-black/90", minimized ? "p-2" : "block")}>
+      {/* Persistent Sandbox-Locked Player Stage + In-Player VibeLoop / Bazaar Advert Overlay */}
+      <div className={cn("relative bg-black/90", minimized ? "flex items-center gap-2.5 p-2" : "block")}>
         <div
           className={cn(
             "relative overflow-hidden bg-black transition-all duration-200",
@@ -181,26 +438,198 @@ export function NoctisMusicDock({
           )}
         >
           <iframe
+            ref={iframeRef}
             key={track.youtubeId}
             src={embedUrl}
+            onLoad={handleIframeLoad}
             title={trackTitle(track)}
-            className="size-full border-0"
+            className={cn("size-full border-0 transition-opacity", activeAd ? "opacity-15 pointer-events-none" : "opacity-100")}
             sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
           />
+
+          {/* Full Expanded Advert Overlay (inside the player — never exits Noctis) */}
+          {activeAd && !minimized ? (
+            <div
+              className={cn(
+                "absolute inset-0 flex flex-col justify-between bg-gradient-to-br p-4 text-white animate-in fade-in duration-300",
+                activeAd.spot.gradient,
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-black/40 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                  {activeAd.spot.brand === "bazaar" ? (
+                    <ShoppingBag className="size-3" />
+                  ) : (
+                    <Sparkles className="size-3" />
+                  )}
+                  {activeAd.spot.badge}
+                </span>
+                <span className="rounded-full bg-black/45 px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+                  {activeAd.slot === "midroll" ? "Resumes in" : "Next track in"} {activeAd.remainingSec}s
+                </span>
+              </div>
+
+              <div className="my-auto space-y-2 py-2">
+                <h3 className="font-display text-lg font-bold leading-tight text-white">
+                  {activeAd.spot.headline}
+                </h3>
+                <p className="text-xs leading-relaxed text-white/90">{activeAd.spot.tagline}</p>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {activeAd.spot.highlights.map((chip) => (
+                    <span
+                      key={chip}
+                      className="rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-white"
+                    >
+                      ✦ {chip}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="h-1 w-full overflow-hidden rounded-full bg-black/35">
+                  <div
+                    className="h-full rounded-full bg-amber-300 transition-all duration-1000"
+                    style={{
+                      width: `${Math.min(100, Math.round((activeAd.elapsedSec / activeAd.spot.durationSec) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <a
+                    href={activeAd.spot.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-[#0b1220] shadow hover:bg-amber-100"
+                  >
+                    {activeAd.spot.ctaLabel}
+                    <ExternalLink className="size-3" />
+                  </a>
+                  <button
+                    type="button"
+                    disabled={!canSkipAd}
+                    onClick={() => finishAdvert(activeAd.slot)}
+                    className="inline-flex items-center gap-1 rounded-full bg-black/45 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 hover:bg-black/65 disabled:opacity-60"
+                  >
+                    {canSkipAd
+                      ? activeAd.slot === "midroll"
+                        ? "Skip & Resume Song →"
+                        : "Skip to Next Song →"
+                      : `Skip in ${Math.max(1, activeAd.spot.skipAfterSec - activeAd.elapsedSec)}s`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
+
+        {/* Minimized Mode Panel (shows compact VibeLoop / Bazaar ad card when an ad is active!) */}
         {minimized ? (
-          <div className="min-w-0 flex-1 space-y-1.5 pr-1">
-            <p className="line-clamp-2 text-[11px] leading-snug text-zinc-300">{track.caption}</p>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onOpenMusicShelf}
-                className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-zinc-100 hover:bg-white/15"
+          activeAd ? (
+            <div
+              className={cn(
+                "min-w-0 flex-1 rounded-xl bg-gradient-to-r p-2 text-white",
+                activeAd.spot.gradient,
+              )}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                  {activeAd.spot.brandName} · {activeAd.remainingSec}s
+                </span>
+                <button
+                  type="button"
+                  disabled={!canSkipAd}
+                  onClick={() => finishAdvert(activeAd.slot)}
+                  className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-semibold text-white disabled:opacity-50"
+                >
+                  {canSkipAd ? "Skip →" : `${Math.max(1, activeAd.spot.skipAfterSec - activeAd.elapsedSec)}s`}
+                </button>
+              </div>
+              <p className="mt-0.5 truncate text-[11px] font-semibold">{activeAd.spot.headline}</p>
+              <a
+                href={activeAd.spot.href}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-amber-200 underline underline-offset-2"
               >
-                <Music2 className="size-3 text-[#e4b86a]" />
-                Music
-              </button>
+                {activeAd.spot.ctaLabel}
+                <ExternalLink className="size-2.5" />
+              </a>
+            </div>
+          ) : (
+            <div className="min-w-0 flex-1 space-y-1.5 pr-1">
+              <p className="line-clamp-2 text-[11px] leading-snug text-zinc-300">{track.caption}</p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenMusicShelf}
+                  className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-zinc-100 hover:bg-white/15"
+                >
+                  <Music2 className="size-3 text-[#e4b86a]" />
+                  Music
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskSong(
+                      `Tell me the history, musical structure, themes, and cultural significance of "${trackTitle(track)}".`,
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-full bg-[#e4b86a] px-2.5 py-1 text-[10px] font-semibold text-[#0b1220]"
+                >
+                  <Sparkles className="size-3" />
+                  Ask Noctis
+                </button>
+              </div>
+            </div>
+          )
+        ) : null}
+      </div>
+
+      {/* Footer Info, Progress & Sponsor Break Indicator (expanded mode) */}
+      {!minimized ? (
+        <div className="space-y-2 px-3 py-2.5">
+          {progress.duration > 0 ? (
+            <div className="relative h-1 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-[#e4b86a] transition-all duration-500"
+                style={{ width: `${pct}%` }}
+              />
+              {/* Mid-roll (50%) & End-roll (98%) yellow advert markers on track timeline */}
+              <span
+                title={`Mid-roll advert: ${adPair.midRoll.brandName}`}
+                className="absolute top-0 left-1/2 h-full w-1 -translate-x-1/2 bg-fuchsia-400"
+              />
+              <span
+                title={`End-roll advert: ${adPair.endRoll.brandName}`}
+                className="absolute top-0 right-0 h-full w-1 bg-amber-300"
+              />
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between gap-2">
+            <p className="line-clamp-1 flex-1 text-[11px] text-zinc-400">
+              Sponsor breaks:{" "}
+              <span className="font-semibold text-zinc-200">{adPair.midRoll.brandName}</span> (mid) ·{" "}
+              <span className="font-semibold text-zinc-200">{adPair.endRoll.brandName}</span> (end)
+            </p>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!activeAd ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerAdvert(
+                      playbackRef.current.midRollDone ? "endroll" : "midroll",
+                      playbackRef.current.midRollDone ? adPair.endRoll : adPair.midRoll,
+                    )
+                  }
+                  title="Preview VibeLoop / Bazaar sponsor spot now"
+                  className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/15"
+                >
+                  <Megaphone className="size-3 text-amber-300" />
+                  Ad Spot
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() =>
@@ -208,32 +637,13 @@ export function NoctisMusicDock({
                     `Tell me the history, musical structure, themes, and cultural significance of "${trackTitle(track)}".`,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-full bg-[#e4b86a] px-2.5 py-1 text-[10px] font-semibold text-[#0b1220]"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#e4b86a] px-3 py-1 text-[11px] font-semibold text-[#0b1220] hover:bg-[#f0c97e]"
               >
                 <Sparkles className="size-3" />
                 Ask Noctis
               </button>
             </div>
           </div>
-        ) : null}
-      </div>
-
-      {/* Footer Info & Actions (expanded mode) */}
-      {!minimized ? (
-        <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-          <p className="line-clamp-2 flex-1 text-[11px] leading-snug text-zinc-300">{track.caption}</p>
-          <button
-            type="button"
-            onClick={() =>
-              onAskSong(
-                `Tell me the history, musical structure, themes, and cultural significance of "${trackTitle(track)}".`,
-              )
-            }
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#e4b86a] px-3 py-1.5 text-[11px] font-semibold text-[#0b1220] hover:bg-[#f0c97e]"
-          >
-            <Sparkles className="size-3" />
-            Ask Noctis
-          </button>
         </div>
       ) : null}
     </aside>
@@ -304,7 +714,7 @@ export function MusicShelfPanel({
         </button>
         <span className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-zinc-200">
           <Music2 className="size-3.5 text-[#e4b86a]" />
-          In-Noctis Player
+          {"In-Noctis · VibeLoop & Bazaar Radio"}
         </span>
       </div>
 

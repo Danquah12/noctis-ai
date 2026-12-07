@@ -16,6 +16,7 @@ import {
 import { architectIntelligenceGadget } from "./noctis-architect-engine.ts";
 import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
 import { BOOKS_CATALOG, BOOK_CATEGORIES, buildBookStudyPrompt, countBooksByCategory } from "./books-catalog.ts";
+import { evaluateMusicAdTrigger, pickAdPairForTrack } from "./noctis-music-adverts.ts";
 
 describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
   it("covers 195+ countries across all 7 regions and 105+ world languages with valid defaults and RTL flags", () => {
@@ -146,5 +147,45 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
     const sample = BOOKS_CATALOG[0]!;
     assert.match(buildBookStudyPrompt(sample, "summary"), new RegExp(sample.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.match(buildBookStudyPrompt(sample, "quiz"), /5-question/i);
+  });
+
+  it("pairs one VibeLoop and one Bazaar advert per track and triggers cleanly at mid-roll (50%) and end-roll", () => {
+    const evenPair = pickAdPairForTrack(0);
+    assert.equal(evenPair.midRoll.brand, "vibeloop");
+    assert.equal(evenPair.endRoll.brand, "bazaar");
+
+    const oddPair = pickAdPairForTrack(1);
+    assert.equal(oddPair.midRoll.brand, "bazaar");
+    assert.equal(oddPair.endRoll.brand, "vibeloop");
+
+    // Before midpoint: no advert
+    assert.equal(
+      evaluateMusicAdTrigger({ currentTime: 40, duration: 200, elapsedPlayingSec: 40, playerState: 1, midRollDone: false, endRollDone: false }),
+      null,
+    );
+    // At midpoint (50%): triggers midroll
+    assert.equal(
+      evaluateMusicAdTrigger({ currentTime: 100, duration: 200, elapsedPlayingSec: 100, playerState: 1, midRollDone: false, endRollDone: false }),
+      "midroll",
+    );
+    // Midroll already done, still mid-song: no advert
+    assert.equal(
+      evaluateMusicAdTrigger({ currentTime: 150, duration: 200, elapsedPlayingSec: 150, playerState: 1, midRollDone: true, endRollDone: false }),
+      null,
+    );
+    // Closing seconds / ended: triggers endroll
+    assert.equal(
+      evaluateMusicAdTrigger({ currentTime: 198, duration: 200, elapsedPlayingSec: 198, playerState: 1, midRollDone: true, endRollDone: false }),
+      "endroll",
+    );
+    assert.equal(
+      evaluateMusicAdTrigger({ currentTime: 200, duration: 200, elapsedPlayingSec: 200, playerState: 0, midRollDone: true, endRollDone: false }),
+      "endroll",
+    );
+    // Both done: no repeat
+    assert.equal(
+      evaluateMusicAdTrigger({ currentTime: 200, duration: 200, elapsedPlayingSec: 200, playerState: 0, midRollDone: true, endRollDone: true }),
+      null,
+    );
   });
 });
