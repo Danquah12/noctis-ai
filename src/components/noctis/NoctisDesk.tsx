@@ -9889,7 +9889,7 @@ export function NoctisDesk() {
             if (event.target.files?.length) void addUploads(event.target.files);
           }}
         />
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <TabErrorBoundary onReset={() => switchDesk("chat")}>
           <div className={cn("flex flex-col h-full min-h-0 min-w-0 transition-all duration-200", canvasOpen ? "w-full md:w-1/2 lg:w-[46%] border-r border-white/10" : "w-full")}>
             {desk === "plugins" ? (
@@ -10727,6 +10727,30 @@ export function NoctisDesk() {
               />
             </div>
           ) : null}
+          {playingMusic ? (
+            <Suspense fallback={null}>
+              <NoctisMusicDock
+                track={playingMusic}
+                queue={musicQueue}
+                cinematic={desk === "chat" && shelf === "music" && !musicMinimized}
+                onReturnToGrid={() => setMusicMinimized(true)}
+                onEnterCinema={() => {
+                  openShelf("music");
+                  setMusicMinimized(false);
+                }}
+                onSelectTrack={(next) => setPlayingMusic(next)}
+                onAskSong={(prompt) => {
+                  setMusicMinimized(true);
+                  openShelf("chats");
+                  void send(prompt);
+                }}
+                onClose={() => {
+                  setPlayingMusic(null);
+                  setMusicMinimized(false);
+                }}
+              />
+            </Suspense>
+          ) : null}
         </div>
       </div>
       <NoctisMemoryModal open={memoryModalOpen} onClose={() => setMemoryModalOpen(false)} initialTab={memoryModalTab} />
@@ -10782,30 +10806,6 @@ export function NoctisDesk() {
         onInsertToChat={(text) => setDraft(text)}
         initialTopic={draft}
       />
-      {playingMusic ? (
-        <Suspense fallback={null}>
-          <NoctisMusicDock
-            track={playingMusic}
-            queue={musicQueue}
-            minimized={musicMinimized}
-            onToggleMinimized={() => setMusicMinimized((v) => !v)}
-            onSelectTrack={(next) => setPlayingMusic(next)}
-            onOpenMusicShelf={() => {
-              openShelf("music");
-              setMusicMinimized(false);
-            }}
-            onAskSong={(prompt) => {
-              setMusicMinimized(true);
-              openShelf("chats");
-              void send(prompt);
-            }}
-            onClose={() => {
-              setPlayingMusic(null);
-              setMusicMinimized(false);
-            }}
-          />
-        </Suspense>
-      ) : null}
       <NoctisDigitalTwinModal
         open={digitalTwinModalOpen}
         onClose={() => setDigitalTwinModalOpen(false)}
