@@ -34,7 +34,9 @@ const NoctisNdkrsConsoleTab = lazyWithRetry(() => import("@/components/noctis/No
 const NoctisUniversalAssistantTab = lazyWithRetry(() => import("@/components/noctis/NoctisUniversalAssistantTab").then((m) => ({ default: m.NoctisUniversalAssistantTab })));
 const NoctisPluginExecutorModal = lazyWithRetry(() => import("@/components/noctis/NoctisPluginExecutorModal").then((m) => ({ default: m.NoctisPluginExecutorModal })));
 const MusicShelfPanel = lazyWithRetry(() => import("@/components/music/MusicShelfPanel").then((m) => ({ default: m.MusicShelfPanel })));
+const NoctisMusicDock = lazyWithRetry(() => import("@/components/music/MusicShelfPanel").then((m) => ({ default: m.NoctisMusicDock })));
 const BooksShelfPanel = lazyWithRetry(() => import("@/components/books/BooksHall").then((m) => ({ default: m.BooksShelfPanel })));
+import type { FeedPost } from "@/lib/feed-data";
 import { DISTRIBUTED_PLUGINS, getPluginsForShelf, type DistributedPluginItem } from "@/lib/noctis-distributed-plugins";
 import { NoctisCodeInterpreter } from "@/components/noctis/NoctisCodeInterpreter";
 import { NoctisThinkingAccordion, NoctisLiveThinkingPanel, CitationBadge } from "@/components/noctis/NoctisThinkingAccordion";
@@ -4830,6 +4832,9 @@ export function NoctisDesk() {
   const [filmAt, setFilmAt] = useState(0);
   const [code, setCode] = useState(false);
   const [shelf, setShelf] = useState<"chats" | "pictures" | "library" | "music" | "books" | "tools" | "more">("chats");
+  const [playingMusic, setPlayingMusic] = useState<FeedPost | null>(null);
+  const [musicQueue, setMusicQueue] = useState<FeedPost[]>([]);
+  const [musicMinimized, setMusicMinimized] = useState(false);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [more, setMore] = useState(false);
@@ -5172,6 +5177,9 @@ export function NoctisDesk() {
     closeAllOverlays();
     setDesk(next);
     setShelf("chats");
+    if (playingMusic) {
+      setMusicMinimized(true);
+    }
     if (next === "chat") {
       setRoutes([]);
       if (skill === "draw" || skill === "library" || skill === "search" || skill === "research") {
@@ -5355,6 +5363,7 @@ export function NoctisDesk() {
     setError("");
     setUploads([]);
     setShelf("chats");
+    if (playingMusic) setMusicMinimized(true);
     setRoutes([]);
     if (skill === "draw" || skill === "library" || skill === "search" || skill === "research") setSkill("");
     setEditing(null);
@@ -6820,6 +6829,9 @@ export function NoctisDesk() {
     closeAllOverlays();
     setDesk("chat");
     setShelf(next);
+    if (next !== "music" && playingMusic) {
+      setMusicMinimized(true);
+    }
     setMore(false);
     setSearching(false);
     setQuery("");
@@ -8636,15 +8648,17 @@ export function NoctisDesk() {
             onClick={() => setMediaExpanded((v) => !v)}
             className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200 transition"
           >
-            <span>Workspace &amp; Media (6)</span>
+            <span>{"Workspace & Media (6)"}</span>
             <ChevronDown className={cn("size-3 transition-transform", showMedia ? "" : "-rotate-90")} />
           </button>
           {showMedia ? (
             <div className="mt-0.5 space-y-0.5">
               <button type="button" onClick={() => openShelf("music")} className={item(desk === "chat" && shelf === "music")}>
-                <Music2 className="size-4 shrink-0 text-[#e4b86a]" />
+                <Music2 className={cn("size-4 shrink-0 text-[#e4b86a]", playingMusic && "animate-pulse")} />
                 <span>Music</span>
-                <span className="ml-auto rounded-full bg-[#e4b86a]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#e4b86a]">90+</span>
+                <span className={cn("ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold", playingMusic ? "bg-[#e4b86a] text-[#0b1220]" : "bg-[#e4b86a]/15 text-[#e4b86a]")}>
+                  {playingMusic ? "LIVE" : "90+"}
+                </span>
               </button>
               <button type="button" onClick={() => openShelf("books")} className={item(desk === "chat" && shelf === "books")}>
                 <BookOpen className="size-4 shrink-0 text-emerald-400" />
@@ -10063,10 +10077,17 @@ export function NoctisDesk() {
               </h1>
               )}
               {shelf === "music" ? (
-                <div className="w-full max-w-5xl pb-6">
+                <div className="w-full max-w-5xl pb-28">
                   <Suspense fallback={<div className="py-8 text-center text-sm text-zinc-400">Loading Music Hall…</div>}>
                     <MusicShelfPanel
+                      playingTrack={playingMusic}
+                      onPlayTrack={(track, queue) => {
+                        setPlayingMusic(track);
+                        setMusicQueue(queue);
+                        setMusicMinimized(false);
+                      }}
                       onAskSong={(prompt) => {
+                        setMusicMinimized(true);
                         openShelf("chats");
                         void send(prompt);
                       }}
@@ -10074,17 +10095,7 @@ export function NoctisDesk() {
                   </Suspense>
                 </div>
               ) : shelf === "books" ? (
-                <div className="w-full max-w-5xl space-y-3 pb-6">
-                  <div className="flex items-center justify-end">
-                    <Link
-                      to="/books"
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold text-zinc-100 hover:bg-white/15"
-                    >
-                      <BookOpen className="size-3.5 text-emerald-400" />
-                      Open Full Books Hall
-                      <ExternalLink className="size-3" />
-                    </Link>
-                  </div>
+                <div className="w-full max-w-5xl pb-20">
                   <Suspense fallback={<div className="py-8 text-center text-sm text-zinc-400">Loading World Books…</div>}>
                     <BooksShelfPanel
                       compact
@@ -10771,6 +10782,30 @@ export function NoctisDesk() {
         onInsertToChat={(text) => setDraft(text)}
         initialTopic={draft}
       />
+      {playingMusic ? (
+        <Suspense fallback={null}>
+          <NoctisMusicDock
+            track={playingMusic}
+            queue={musicQueue}
+            minimized={musicMinimized}
+            onToggleMinimized={() => setMusicMinimized((v) => !v)}
+            onSelectTrack={(next) => setPlayingMusic(next)}
+            onOpenMusicShelf={() => {
+              openShelf("music");
+              setMusicMinimized(false);
+            }}
+            onAskSong={(prompt) => {
+              setMusicMinimized(true);
+              openShelf("chats");
+              void send(prompt);
+            }}
+            onClose={() => {
+              setPlayingMusic(null);
+              setMusicMinimized(false);
+            }}
+          />
+        </Suspense>
+      ) : null}
       <NoctisDigitalTwinModal
         open={digitalTwinModalOpen}
         onClose={() => setDigitalTwinModalOpen(false)}
