@@ -1,0 +1,305 @@
+/**
+ * Noctis Universal Artifact Intelligence API Handler (NOCTIS-ARTIFACT-001)
+ *
+ * Implements ALL 14 production endpoints:
+ *   POST   /api/artifacts/generate
+ *   GET    /api/artifacts/library
+ *   GET    /api/artifacts/jobs/:id
+ *   GET    /api/artifacts/:id
+ *   GET    /api/artifacts/:id/preview
+ *   GET    /api/artifacts/:id/download
+ *   PATCH  /api/artifacts/:id
+ *   POST   /api/artifacts/:id/convert
+ *   POST   /api/artifacts/:id/validate
+ *   POST   /api/artifacts/:id/regenerate
+ *   GET    /api/artifacts/:id/versions
+ *   POST   /api/artifacts/:id/share
+ *   POST   /api/artifacts/:id/export
+ *   DELETE /api/artifacts/:id
+ */
+
+import {
+  configureArtifactShare,
+  convertStoredArtifact,
+  deleteStoredArtifact,
+  editStoredArtifact,
+  generateAndStoreArtifacts,
+  getArtifactJobStatus,
+  getArtifactVersions,
+  getStoredArtifactById,
+  listLibraryArtifacts,
+  toArtifactSummary,
+} from "./noctis-artifact-store.server.ts";
+import type { ArtifactFileFormat } from "./noctis-artifact-spec.ts";
+import { validateGeneratedArtifact } from "./noctis-artifact-validator.server.ts";
+
+const CORS_HEADERS: Record<string, string> = {
+  "cache-control": "no-store",
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "access-control-allow-headers": "Content-Type, Authorization, X-Tenant-Id",
+};
+
+const ALLOWED_FORMATS = new Set<ArtifactFileFormat>([
+  "docx",
+  "pdf",
+  "pptx",
+  "xlsx",
+  "csv",
+  "html",
+  "svg",
+  "json",
+  "xml",
+  "md",
+  "txt",
+  "rtf",
+  "zip",
+]);
+
+function jsonRes(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: CORS_HEADERS });
+}
+
+function parseArtifactPath(pathname: string): string[] {
+  const idx = pathname.indexOf("/api/artifacts");
+  const rest = idx >= 0 ? pathname.slice(idx + "/api/artifacts".length) : pathname;
+  return rest.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+}
+
+export async function handleNoctisArtifactsRequest(request: Request): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  const url = new URL(request.url);
+  const segs = parseArtifactPath(url.pathname);
+  const tenantId = (request.headers.get("x-tenant-id") || url.searchParams.get("tenant") || "default").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "default";
+
+  // 1. POST /api/artifacts/generate
+  if (request.method === "POST" && (segs[0] === "generate" || segs.length === 0)) {
+    const body = (await request.json().catch(() => ({}))) as {
+      prompt?: string;
+      content?: string;
+      domain?: string;
+      formats?: string[];
+      title?: string;
+      csvInput?: string;
+      pageCount?: number;
+      slideCount?: number;
+      logoLabel?: string;
+      watermark?: string;
+    };
+    const prompt = String(body.prompt || body.title || "Generate professional document").trim();
+    const content = String(body.content || body.prompt || "Noctis Generated Deliverable").trim();
+    const reqFormats = Array.isArray(body.formats)
+      ? (body.formats.map((f) => f.toLowerCase()).filter((f): f is ArtifactFileFormat => ALLOWED_FORMATS.has(f as ArtifactFileFormat)))
+      : undefined;
+
+    const result = await generateAndStoreArtifacts({
+      prompt,
+      content,
+      domain: body.domain,
+      formats: reqFormats,
+      title: body.title,
+      tenantId,
+      csvInput: body.csvInput,
+      specOverride: {
+        ...(body.pageCount ? { page_count: body.pageCount, page_count_mode: "exact" } : {}),
+        ...(body.slideCount ? { slide_count: body.slideCount } : {}),
+        ...(body.logoLabel ? { logo_label: body.logoLabel } : {}),
+        ...(body.watermark ? { watermark: body.watermark } : {}),
+      },
+    });
+
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-ARTIFACT-001",
+      jobId: result.jobId,
+      spec: result.spec,
+      artifacts: result.artifacts.map((a) => ({
+        ...toArtifactSummary(a),
+        validation: a.validation,
+      })),
+    });
+  }
+
+  // 2. GET /api/artifacts/library
+  if (request.method === "GET" && (segs[0] === "library" || segs.length === 0)) {
+    const limit = Number(url.searchParams.get("limit") || 40);
+    const items = await listLibraryArtifacts(tenantId, limit);
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-ARTIFACT-001",
+      tenantId,
+      count: items.length,
+      artifacts: items,
+    });
+  }
+
+  // 3. GET /api/artifacts/jobs/:id
+  if (request.method === "GET" && segs[0] === "jobs" && segs[1]) {
+    const job = getArtifactJobStatus(segs[1]);
+    if (!job) return jsonRes({ ok: false, error: "JOB_NOT_FOUND" }, 404);
+    return jsonRes({ ok: true, job });
+  }
+
+  const artifactId = segs[0];
+  const subAction = segs[1] || "";
+  if (!artifactId) return jsonRes({ ok: false, error: "ARTIFACT_ID_REQUIRED" }, 400);
+
+  // 4. GET /api/artifacts/:id
+  if (request.method === "GET" && !subAction) {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    return jsonRes({
+      ok: true,
+      artifact: {
+        ...toArtifactSummary(art),
+        spec: art.spec,
+        meta: art.meta,
+        validation: art.validation,
+        sourceContent: art.sourceContent,
+        previewText: art.previewText,
+      },
+    });
+  }
+
+  // 5. GET /api/artifacts/:id/preview
+  if (request.method === "GET" && subAction === "preview") {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (url.searchParams.get("raw") === "1" && (art.format === "html" || art.format === "svg")) {
+      return new Response(Buffer.from(art.binaryBase64, "base64"), {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          "content-type": art.mimeType,
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+    return jsonRes({
+      ok: true,
+      artifact: toArtifactSummary(art),
+      previewText: art.previewText,
+      sourceContent: art.sourceContent,
+      meta: art.meta,
+      validation: art.validation,
+    });
+  }
+
+  // 6. GET /api/artifacts/:id/download
+  if (request.method === "GET" && subAction === "download") {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!art.validation.valid || !art.binaryBase64) {
+      return jsonRes({ ok: false, error: "ARTIFACT_VALIDATION_FAILED", validation: art.validation }, 422);
+    }
+    const bytes = Buffer.from(art.binaryBase64, "base64");
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        ...CORS_HEADERS,
+        "content-type": art.mimeType,
+        "content-disposition": `attachment; filename="${art.fileName.replace(/"/g, "")}"`,
+        "content-length": String(bytes.length),
+        "x-content-type-options": "nosniff",
+        "x-noctis-artifact-id": art.id,
+        "x-noctis-artifact-sha256": art.sha256,
+        "x-noctis-artifact-version": String(art.version),
+      },
+    });
+  }
+
+  // 7. PATCH /api/artifacts/:id (edit content, rename, section/page edit, branding)
+  if (request.method === "PATCH" && !subAction) {
+    const body = (await request.json().catch(() => ({}))) as {
+      title?: string;
+      content?: string;
+      editPageNumber?: number;
+      editPageContent?: string;
+      logoLabel?: string;
+      pageCount?: number;
+      changeNote?: string;
+    };
+    const updated = await editStoredArtifact(artifactId, body);
+    if (!updated) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    return jsonRes({
+      ok: true,
+      artifact: { ...toArtifactSummary(updated), validation: updated.validation, previewText: updated.previewText },
+    });
+  }
+
+  // 8. POST /api/artifacts/:id/convert & POST /api/artifacts/:id/export
+  if (request.method === "POST" && (subAction === "convert" || subAction === "export")) {
+    const body = (await request.json().catch(() => ({}))) as {
+      targetFormat?: string;
+      format?: string;
+      slideCount?: number;
+      pageCount?: number;
+    };
+    const fmt = String(body.targetFormat || body.format || "pdf").toLowerCase() as ArtifactFileFormat;
+    if (!ALLOWED_FORMATS.has(fmt)) {
+      return jsonRes({ ok: false, error: "UNSUPPORTED_FORMAT", allowed: Array.from(ALLOWED_FORMATS) }, 400);
+    }
+    const converted = await convertStoredArtifact(artifactId, fmt, {
+      slideCount: body.slideCount,
+      pageCount: body.pageCount,
+    });
+    if (!converted) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    return jsonRes({
+      ok: true,
+      conversionType: converted.conversionType,
+      artifact: {
+        ...toArtifactSummary(converted.converted),
+        validation: converted.converted.validation,
+      },
+    });
+  }
+
+  // 9. POST /api/artifacts/:id/validate
+  if (request.method === "POST" && subAction === "validate") {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    const bytes = new Uint8Array(Buffer.from(art.binaryBase64, "base64"));
+    const report = validateGeneratedArtifact(
+      { format: art.format, fileName: art.fileName, mimeType: art.mimeType, bytes, previewText: art.previewText, meta: art.meta },
+      art.spec,
+    );
+    return jsonRes({ ok: true, artifactId: art.id, validation: report });
+  }
+
+  // 10. POST /api/artifacts/:id/regenerate
+  if (request.method === "POST" && subAction === "regenerate") {
+    const body = (await request.json().catch(() => ({}))) as { content?: string; pageCount?: number; changeNote?: string };
+    const updated = await editStoredArtifact(artifactId, {
+      content: body.content,
+      pageCount: body.pageCount,
+      changeNote: body.changeNote || "Regenerated artifact binary and re-validated integrity",
+    });
+    if (!updated) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    return jsonRes({ ok: true, artifact: { ...toArtifactSummary(updated), validation: updated.validation } });
+  }
+
+  // 11. GET /api/artifacts/:id/versions
+  if (request.method === "GET" && subAction === "versions") {
+    const versions = await getArtifactVersions(artifactId);
+    return jsonRes({ ok: true, artifactId, count: versions.length, versions });
+  }
+
+  // 12. POST /api/artifacts/:id/share
+  if (request.method === "POST" && subAction === "share") {
+    const shared = await configureArtifactShare(artifactId);
+    if (!shared) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    return jsonRes({ ok: true, ...shared });
+  }
+
+  // 13. DELETE /api/artifacts/:id
+  if (request.method === "DELETE" && !subAction) {
+    await deleteStoredArtifact(artifactId);
+    return jsonRes({ ok: true, deleted: true, artifactId });
+  }
+
+  return jsonRes({ ok: false, error: "ROUTE_NOT_FOUND" }, 404);
+}

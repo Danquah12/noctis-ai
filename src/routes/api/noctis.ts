@@ -1768,7 +1768,15 @@ export const Route = createFileRoute("/api/noctis")({
                     return;
                   }
 
-                  const parsedRoute = parseRouteStamp(reply.text);
+                  const { attachUniversalArtifactsToReply } = await import("@/lib/noctis-artifact-store.server");
+                  const artifactWrapped = await attachUniversalArtifactsToReply({
+                    prompt: latestUserText,
+                    replyText: reply.text,
+                    domainHint: previewRoute?.label || resolvedEngine.name,
+                  });
+                  const finalReplyText = artifactWrapped.text;
+
+                  const parsedRoute = parseRouteStamp(finalReplyText);
                   const thinkMatch = parsedRoute.cleanText.match(/^<think>([\s\S]*?)<\/think>\s*/i);
                   const thinkText = thinkMatch?.[1]?.trim() || "";
                   const visibleText = thinkMatch
@@ -1792,10 +1800,11 @@ export const Route = createFileRoute("/api/noctis")({
 
                   const responseId = parsedRoute.stamp?.responseId || null;
                   const promptTokens = Math.max(1, Math.ceil(turns.map((t) => t.content).join(" ").length / 4));
-                  const completionTokens = Math.max(1, Math.ceil(reply.text.length / 4));
+                  const completionTokens = Math.max(1, Math.ceil(finalReplyText.length / 4));
                   sendEvent("done", {
                     responseId,
                     route: parsedRoute.stamp,
+                    artifacts: artifactWrapped.artifacts,
                     engine: resolvedEngine.id,
                     model: typeof body?.model === "string" ? body.model : targetBrain?.provider ? `Noctis (${targetBrain.provider})` : resolvedEngine.name,
                     recalledMemories,
@@ -1830,17 +1839,25 @@ export const Route = createFileRoute("/api/noctis")({
           const reply = await vibeReply(retainSources(turns), baked, replyOpts);
 
           if ("text" in reply) {
-            const parsedRoute = parseRouteStamp(reply.text);
+            const { attachUniversalArtifactsToReply } = await import("@/lib/noctis-artifact-store.server");
+            const artifactWrapped = await attachUniversalArtifactsToReply({
+              prompt: latestUserText,
+              replyText: reply.text,
+              domainHint: resolvedEngine.name,
+            });
+            const finalReplyText = artifactWrapped.text;
+            const parsedRoute = parseRouteStamp(finalReplyText);
             const responseId = parsedRoute.stamp?.responseId || null;
             const promptChars = turns.map((t) => t.content).join(" ").length;
-            const completionChars = reply.text.length;
+            const completionChars = finalReplyText.length;
             const promptTokens = Math.max(1, Math.ceil(promptChars / 4));
             const completionTokens = Math.max(1, Math.ceil(completionChars / 4));
             return Response.json(
               {
-                text: reply.text,
+                text: finalReplyText,
                 cleanText: parsedRoute.cleanText,
                 route: parsedRoute.stamp,
+                artifacts: artifactWrapped.artifacts,
                 responseId,
                 retrievalUrl: responseId ? `/api/noctis?responseId=${encodeURIComponent(responseId)}` : null,
                 recalledMemories,

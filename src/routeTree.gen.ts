@@ -78,9 +78,11 @@ import { Route as HubTracksRouteImport } from './routes/hub.tracks'
 import { Route as IIntentRouteImport } from './routes/i.$intent'
 import { Route as LearnIndexRouteImport } from './routes/learn.index'
 import { Route as UUsernameRouteImport } from './routes/u.$username'
+import { Route as ApiArtifactsSplatRouteImport } from './routes/api/artifacts.$'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiI18nTranslateRouteImport } from './routes/api/i18n.translate'
 import { Route as ApiNoctisBenchmarkRouteImport } from './routes/api/noctis.benchmark'
+import { Route as ApiNoctisBibleRouteImport } from './routes/api/noctis.bible'
 import { Route as ApiNoctisConsensusRouteImport } from './routes/api/noctis.consensus'
 import { Route as ApiNoctisIngestRouteImport } from './routes/api/noctis.ingest'
 import { Route as ApiNoctisKnowledgeRouteImport } from './routes/api/noctis.knowledge'
@@ -459,6 +461,11 @@ const UUsernameRoute = UUsernameRouteImport.update({
   path: '/u/$username',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiArtifactsSplatRoute = ApiArtifactsSplatRouteImport.update({
+  id: '/api/artifacts/$',
+  path: '/api/artifacts/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -472,6 +479,11 @@ const ApiI18nTranslateRoute = ApiI18nTranslateRouteImport.update({
 const ApiNoctisBenchmarkRoute = ApiNoctisBenchmarkRouteImport.update({
   id: '/benchmark',
   path: '/benchmark',
+  getParentRoute: () => ApiNoctisRoute,
+} as any)
+const ApiNoctisBibleRoute = ApiNoctisBibleRouteImport.update({
+  id: '/bible',
+  path: '/bible',
   getParentRoute: () => ApiNoctisRoute,
 } as any)
 const ApiNoctisConsensusRoute = ApiNoctisConsensusRouteImport.update({
@@ -711,9 +723,11 @@ export interface FileRoutesByFullPath {
   '/desk/': typeof DeskIndexRoute
   '/hub/': typeof HubIndexRoute
   '/learn/': typeof LearnIndexRoute
+  '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
+  '/api/noctis/bible': typeof ApiNoctisBibleRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
   '/api/noctis/knowledge': typeof ApiNoctisKnowledgeRouteWithChildren
@@ -813,9 +827,11 @@ export interface FileRoutesByTo {
   '/desk': typeof DeskIndexRoute
   '/hub': typeof HubIndexRoute
   '/learn': typeof LearnIndexRoute
+  '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
+  '/api/noctis/bible': typeof ApiNoctisBibleRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
   '/api/noctis/knowledge': typeof ApiNoctisKnowledgeRouteWithChildren
@@ -920,9 +936,11 @@ export interface FileRoutesById {
   '/desk/': typeof DeskIndexRoute
   '/hub/': typeof HubIndexRoute
   '/learn/': typeof LearnIndexRoute
+  '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
+  '/api/noctis/bible': typeof ApiNoctisBibleRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
   '/api/noctis/knowledge': typeof ApiNoctisKnowledgeRouteWithChildren
@@ -1028,9 +1046,11 @@ export interface FileRouteTypes {
     | '/desk/'
     | '/hub/'
     | '/learn/'
+    | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/i18n/translate'
     | '/api/noctis/benchmark'
+    | '/api/noctis/bible'
     | '/api/noctis/consensus'
     | '/api/noctis/ingest'
     | '/api/noctis/knowledge'
@@ -1130,9 +1150,11 @@ export interface FileRouteTypes {
     | '/desk'
     | '/hub'
     | '/learn'
+    | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/i18n/translate'
     | '/api/noctis/benchmark'
+    | '/api/noctis/bible'
     | '/api/noctis/consensus'
     | '/api/noctis/ingest'
     | '/api/noctis/knowledge'
@@ -1236,9 +1258,11 @@ export interface FileRouteTypes {
     | '/desk/'
     | '/hub/'
     | '/learn/'
+    | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/i18n/translate'
     | '/api/noctis/benchmark'
+    | '/api/noctis/bible'
     | '/api/noctis/consensus'
     | '/api/noctis/ingest'
     | '/api/noctis/knowledge'
@@ -1311,6 +1335,7 @@ export interface RootRouteChildren {
   ApiVoipRoute: typeof ApiVoipRoute
   IIntentRoute: typeof IIntentRoute
   UUsernameRoute: typeof UUsernameRoute
+  ApiArtifactsSplatRoute: typeof ApiArtifactsSplatRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiI18nTranslateRoute: typeof ApiI18nTranslateRoute
   ApiV1HealthRoute: typeof ApiV1HealthRoute
@@ -1809,6 +1834,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UUsernameRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/artifacts/$': {
+      id: '/api/artifacts/$'
+      path: '/api/artifacts/$'
+      fullPath: '/api/artifacts/$'
+      preLoaderRoute: typeof ApiArtifactsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -1828,6 +1860,13 @@ declare module '@tanstack/react-router' {
       path: '/benchmark'
       fullPath: '/api/noctis/benchmark'
       preLoaderRoute: typeof ApiNoctisBenchmarkRouteImport
+      parentRoute: typeof ApiNoctisRoute
+    }
+    '/api/noctis/bible': {
+      id: '/api/noctis/bible'
+      path: '/bible'
+      fullPath: '/api/noctis/bible'
+      preLoaderRoute: typeof ApiNoctisBibleRouteImport
       parentRoute: typeof ApiNoctisRoute
     }
     '/api/noctis/consensus': {
@@ -2204,6 +2243,7 @@ const ApiNoctisKnowledgeRouteWithChildren =
 
 interface ApiNoctisRouteChildren {
   ApiNoctisBenchmarkRoute: typeof ApiNoctisBenchmarkRoute
+  ApiNoctisBibleRoute: typeof ApiNoctisBibleRoute
   ApiNoctisConsensusRoute: typeof ApiNoctisConsensusRoute
   ApiNoctisIngestRoute: typeof ApiNoctisIngestRoute
   ApiNoctisKnowledgeRoute: typeof ApiNoctisKnowledgeRouteWithChildren
@@ -2212,6 +2252,7 @@ interface ApiNoctisRouteChildren {
 
 const ApiNoctisRouteChildren: ApiNoctisRouteChildren = {
   ApiNoctisBenchmarkRoute: ApiNoctisBenchmarkRoute,
+  ApiNoctisBibleRoute: ApiNoctisBibleRoute,
   ApiNoctisConsensusRoute: ApiNoctisConsensusRoute,
   ApiNoctisIngestRoute: ApiNoctisIngestRoute,
   ApiNoctisKnowledgeRoute: ApiNoctisKnowledgeRouteWithChildren,
@@ -2260,6 +2301,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVoipRoute: ApiVoipRoute,
   IIntentRoute: IIntentRoute,
   UUsernameRoute: UUsernameRoute,
+  ApiArtifactsSplatRoute: ApiArtifactsSplatRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiI18nTranslateRoute: ApiI18nTranslateRoute,
   ApiV1HealthRoute: ApiV1HealthRoute,

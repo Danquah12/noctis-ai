@@ -18,6 +18,11 @@ import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { cn } from "@/lib/utils";
 import { NoctisCall } from "@/components/noctis/NoctisCall";
 import { NoctisCanvas } from "@/components/noctis/NoctisCanvas";
+import {
+  NoctisArtifactWorkspace,
+  extractArtifactsFromReplyText,
+  type WorkspaceArtifactSummary,
+} from "@/components/noctis/NoctisArtifactWorkspace";
 import { DUAL_PLANE_SPECIFICATION, SQDEC_HIERARCHY } from "@/lib/noctis-sovereign-factory";
 import { NoctisShelfPluginSection } from "@/components/noctis/NoctisShelfPluginSection";
 const NoctisPluginsTab = lazyWithRetry(() => import("@/components/noctis/NoctisPluginsTab").then((m) => ({ default: m.NoctisPluginsTab })));
@@ -4689,6 +4694,8 @@ export function NoctisDesk() {
   const [canvasContent, setCanvasContent] = useState("");
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
   const [canvasRevising, setCanvasRevising] = useState(false);
+  const [workspaceArtifacts, setWorkspaceArtifacts] = useState<WorkspaceArtifactSummary[]>([]);
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [memoryModalTab, setMemoryModalTab] = useState<"instructions" | "memory" | "schedules">("instructions");
   const [imageStudioOpen, setImageStudioOpen] = useState(false);
@@ -10611,7 +10618,8 @@ export function NoctisDesk() {
                       }
                     }
                     const parsedRoute = parseRouteStamp(turn.content);
-                    const cleanTurnContent = parsedRoute.cleanText;
+                    const turnArtifacts = extractArtifactsFromReplyText(turn.content);
+                    const cleanTurnContent = parsedRoute.cleanText.replace(/<!--\s*noctis-artifacts:[\s\S]*?-->/g, "").trim();
                     const followUps =
                       last && !busy
                         ? buildContextualFollowUps(asked, cleanTurnContent, {
@@ -10631,6 +10639,33 @@ export function NoctisDesk() {
                             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#e4b86a]">
                               {desk === "study" ? "Study board" : "Noctis"}
                             </p>
+                            {turnArtifacts.length > 0 ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {turnArtifacts.map((art) => (
+                                  <button
+                                    key={art.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setWorkspaceArtifacts((prev) => {
+                                        const merged = new Map(prev.map((x) => [x.id, x]));
+                                        for (const item of turnArtifacts) merged.set(item.id, item);
+                                        return Array.from(merged.values());
+                                      });
+                                      setActiveArtifactId(art.id);
+                                      setCanvasOpen(false);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/35 bg-blue-500/15 px-2.5 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-blue-500/25 transition cursor-pointer"
+                                    title={`Open ${art.fileName} in Noctis Artifact Workspace`}
+                                  >
+                                    <span className="uppercase font-bold text-[9px] text-blue-300">{art.format}</span>
+                                    <span>{art.fileName}</span>
+                                    <span className="text-[10px] text-blue-300/80">
+                                      {art.pageCount ? `· ${art.pageCount}p` : art.slideCount ? `· ${art.slideCount}s` : ""}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
                             {parsedRoute.stamp ? (
                               <div className="relative flex items-center gap-1.5">
                                 <span
@@ -11033,6 +11068,26 @@ export function NoctisDesk() {
                 onDownloadDoc={downloadWordReport}
                 onPrint={printAnswerReport}
                 renderPreview={(text) => <AnswerBody text={text} />}
+              />
+            </div>
+          ) : null}
+          {activeArtifactId && workspaceArtifacts.length > 0 ? (
+            <div className="hidden md:flex h-full min-h-0 shrink-0 pl-2">
+              <NoctisArtifactWorkspace
+                artifacts={workspaceArtifacts}
+                activeArtifactId={activeArtifactId}
+                onSelectArtifact={(id) => setActiveArtifactId(id)}
+                onClose={() => setActiveArtifactId(null)}
+                onArtifactUpdated={(updated) => {
+                  setWorkspaceArtifacts((prev) => {
+                    const next = new Map(prev.map((x) => [x.id, x]));
+                    next.set(updated.id, updated);
+                    return Array.from(next.values());
+                  });
+                }}
+                onContinueInChat={(prefill) => {
+                  setInput(prefill);
+                }}
               />
             </div>
           ) : null}

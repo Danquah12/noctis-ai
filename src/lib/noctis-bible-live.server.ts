@@ -308,7 +308,7 @@ export async function answerLiveBibleQuery(
 
     const report = verifyScriptureResponse({
       responseMarkdown: advBody,
-      primaryReference: advGuard.category === "PSALM_151_CANON_TRAP" ? parsedRef : suppParsed[0] || null,
+      primaryReference: suppParsed[0] || null,
       dbVerses: allDbVerses,
       databaseBacked: true,
       translationsUsed: [primaryTrans],
