@@ -1104,12 +1104,12 @@ function selectRelevantChapterVerses(
         const [batchResultsRaw, sermonRes] = await Promise.all([
           Promise.all(
             taskBatches.map(async (batch, bIdx) => {
-              if (bIdx > 0) await new Promise((r) => setTimeout(r, bIdx * 300));
+              if (bIdx > 0) await new Promise((r) => setTimeout(r, bIdx * 350));
               return callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(batch), {
-                tier: bIdx % 2 === 0 ? "reasoning" : "fast",
+                tier: "reasoning",
                 temperature: 0.2,
                 maxTokens: 3200,
-                timeoutMs: 32_000,
+                timeoutMs: 38_000,
               });
             }),
           ),
@@ -1120,27 +1120,26 @@ function selectRelevantChapterVerses(
           res?.content ? sanitizeLeakedInternalDiagnostics(res.content.trim(), "") : "",
         );
 
-        // Concurrent staggered recovery (up to 2 passes) for any batch that timed out or dropped tasks
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const missingIndices = renderedParts
-            .map((txt, idx) => {
-              if (txt.length < 150) return idx;
-              const expectedTasks = taskBatches[idx]?.tasks || [];
-              const missingHeadings = expectedTasks.filter(
-                (t) => !new RegExp(`(?:^|\\n)#{1,4}\\s*${t.index}\\.\\s`, "m").test(txt),
-              );
-              return missingHeadings.length > 0 ? idx : -1;
-            })
-            .filter((idx) => idx >= 0);
-          if (missingIndices.length === 0) break;
+        // Concurrent staggered recovery for any batch that timed out or dropped tasks
+        const missingIndices = renderedParts
+          .map((txt, idx) => {
+            if (txt.length < 150) return idx;
+            const expectedTasks = taskBatches[idx]?.tasks || [];
+            const missingHeadings = expectedTasks.filter(
+              (t) => !new RegExp(`(?:^|\\n)#{1,4}\\s*${t.index}\\.\\s`, "m").test(txt),
+            );
+            return missingHeadings.length > 0 ? idx : -1;
+          })
+          .filter((idx) => idx >= 0);
+        if (missingIndices.length > 0) {
           const recovered = await Promise.all(
             missingIndices.map(async (idx, pos) => {
-              if (pos > 0) await new Promise((r) => setTimeout(r, pos * 250));
+              if (pos > 0) await new Promise((r) => setTimeout(r, pos * 300));
               return callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(taskBatches[idx]!), {
-                tier: "fast",
+                tier: "reasoning",
                 temperature: 0.2,
                 maxTokens: 3200,
-                timeoutMs: 24_000,
+                timeoutMs: 32_000,
               });
             }),
           );

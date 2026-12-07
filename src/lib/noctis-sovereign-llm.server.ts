@@ -315,41 +315,88 @@ export async function callNoctisActiveLlm(
 
   // 2. Commercial API Fallback (Explicitly Disclosed)
   const apiKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
-  if (!apiKey) return null;
-  const t0 = performance.now();
-  const model = opts.modelOverride || cfg.commercialModel;
-  try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature,
-        max_tokens: maxTokens,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    const content = data.choices?.[0]?.message?.content?.trim();
-    if (!content) return null;
-    return {
-      content,
-      provider: "OPENAI_COMMERCIAL_API",
-      model,
-      endpoint: "https://api.openai.com/v1/chat/completions",
-      latencyMs: Math.round((performance.now() - t0) * 100) / 100,
-    };
-  } catch {
-    return null;
+  if (apiKey) {
+    const t0 = performance.now();
+    const model = opts.modelOverride || cfg.commercialModel;
+    try {
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature,
+          max_tokens: maxTokens,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const content = data.choices?.[0]?.message?.content?.trim();
+        if (content) {
+          return {
+            content,
+            provider: "OPENAI_COMMERCIAL_API",
+            model,
+            endpoint: "https://api.openai.com/v1/chat/completions",
+            latencyMs: Math.round((performance.now() - t0) * 100) / 100,
+          };
+        }
+      }
+    } catch {
+      /* fall through to Gemini Flash resilience fallback */
+    }
   }
+
+  // 3. Gemini 2.5 Flash resilience fallback when Groq TPM/413 and OpenAI both fail on fast-tier calls
+  const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  if (geminiKey) {
+    const tGem = performance.now();
+    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+    try {
+      const res = await fetch(`${endpoint}?key=${encodeURIComponent(geminiKey)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature,
+            maxOutputTokens: Math.max(maxTokens, 2048),
+          },
+        }),
+        signal: AbortSignal.timeout(Math.max(timeoutMs, 22_000)),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+        };
+        const content = (data.candidates?.[0]?.content?.parts || [])
+          .filter((p) => !p.thought && p.text)
+          .map((p) => p.text!)
+          .join("")
+          .trim();
+        if (content) {
+          return {
+            content,
+            provider: "FRONTIER_REASONING_ESCALATION",
+            model: "gemini-2.5-flash",
+            endpoint,
+            latencyMs: Math.round((performance.now() - tGem) * 100) / 100,
+          };
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export async function getNoctisSovereignStatus(): Promise<Record<string, unknown>> {
