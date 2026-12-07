@@ -502,25 +502,34 @@ export async function generateDedicatedSermon(params: {
       scriptureContext.slice(0, 7500),
       "",
       `=== YOUR ASSIGNMENT: WRITE PAGES 1 TO ${firstHalfPages} OF THIS ${totalPages}-PAGE (${spec.durationMinutes}-MINUTE) SERMON ===`,
+      `CRITICAL PAGINATION RULE: You MUST write BOTH \`## Page 1\` AND \`## Page ${firstHalfPages}\` in full before stopping! NEVER stop after Page 1!`,
       `Format: ${spec.format.replace(/_/g, " ")} (easy to read aloud while standing at a pulpit — clear headings, bold oral cues, rhythmic spoken sentences).`,
       `Start with:`,
       `${headingPrefix}${titleText}`,
       `Followed by a brief Pulpit Delivery Header (Audience, Duration: ${spec.durationMinutes} min, Format: ${spec.format.replace(/_/g, " ")}, Pages: ${totalPages}, Translation: ${spec.translation}, Big Idea).`,
       "",
       `Then write:`,
-      `- **## Page 1** (~650–800 words): Opening Greeting & Hook, Substantive Preaching Introduction, Narrative Context, First Congregation Engagement Question, Smooth Transition, and **Movement / Point 1** (with integrated verbatim ${spec.translation} Scripture, exposition, a clearly labeled **[Hypothetical Illustration]**, audience connection, and Transition).`,
-      `- **## Page 2** (~650–800 words): **Movement / Point 2** and **Movement / Point 3** (covering false accusations, imprisonment, God's presence in the pit/prison, and disappointment/being forgotten, each with verbatim ${spec.translation} Scripture woven into the narrative, a clearly labeled **[Hypothetical Illustration]**, **[Congregation Engagement Question]**, explicit pastoral realism that faithfulness does not guarantee immediate physical release, wealth, or earthly promotion, and a smooth Transition leading into Page ${secondHalfStart}).`,
+      `- **## Page 1** (~650–800 words): Opening Greeting & Hook, Substantive Preaching Introduction, Narrative Context, First Congregation Engagement Question, Smooth Transition, and **### Movement 1** (with integrated verbatim ${spec.translation} Scripture, exposition, a clearly labeled **[Hypothetical Illustration]**, audience connection, and Transition into Page 2).`,
+      `- **## Page ${firstHalfPages}** (~650–800 words): Start explicitly with \`## Page ${firstHalfPages}\`. Write **### Movement 2** and **### Movement 3** (covering false accusations, imprisonment, God's presence in the pit/prison, and disappointment/being forgotten, each with verbatim ${spec.translation} Scripture woven into the narrative, a clearly labeled **[Hypothetical Illustration]**, **[Congregation Engagement Question]**, explicit pastoral realism that faithfulness does not guarantee immediate physical release, wealth, or earthly promotion, and a smooth Transition leading into Page ${secondHalfStart}).`,
       "",
-      `STOP cleanly at the end of Page ${firstHalfPages} with a transition line leading into Page ${secondHalfStart}. Do NOT write the conclusion or closing prayer yet.`,
+      `STOP only AFTER finishing Page ${firstHalfPages}. Do NOT write Page ${secondHalfStart} or the closing prayer yet.`,
     ].join("\n");
 
     const pass1 = await callNoctisActiveLlm(commonRules, part1Prompt, {
       tier: "reasoning",
       temperature: 0.35,
-      maxTokens: 3200,
+      maxTokens: 3400,
       timeoutMs: 42_000,
     });
     const part1Md = pass1?.content ? sanitizeLeakedInternalDiagnostics(pass1.content.trim(), "") : "";
+
+    // Deterministic page-continuity guard: if Pass 1 stopped early before emitting Page 2, automatically start Pass 2 at Page 2!
+    const pass1HasPage2 = /(?:^|\n)#{1,3}\s*Page\s+2\b/i.test(part1Md);
+    const effectiveSecondStart = !pass1HasPage2 && firstHalfPages >= 2 ? 2 : secondHalfStart;
+    const requiredPagesList = Array.from(
+      { length: totalPages - effectiveSecondStart + 1 },
+      (_, idx) => `## Page ${effectiveSecondStart + idx}`,
+    );
 
     const part2Prompt = [
       `Original Preaching Request:\n${spec.rawInstruction}`,
@@ -528,16 +537,21 @@ export async function generateDedicatedSermon(params: {
       `=== VERIFIED POSTGRESQL SCRIPTURE VERSES (${spec.translation} — QUOTE VERBATIM) ===`,
       scriptureContext.slice(0, 7500),
       "",
-      `=== PREVIOUSLY WRITTEN PAGES 1–${firstHalfPages} (CONTINUE SEAMLESSLY IN THE SAME PREACHING VOICE) ===`,
+      `=== PREVIOUSLY WRITTEN SERMON OPENING (CONTINUE SEAMLESSLY IN THE SAME PREACHING VOICE) ===`,
       part1Md.slice(-2200),
       "",
-      `=== YOUR ASSIGNMENT: WRITE PAGES ${secondHalfStart} TO ${totalPages} TO COMPLETE THE ${totalPages}-PAGE SERMON ===`,
-      `CRITICAL PAGINATION RULE: You MUST emit BOTH \`## Page ${secondHalfStart}\` AND \`## Page ${totalPages}\` as separate explicit Markdown H2 headings!`,
-      `- **## Page ${secondHalfStart}** (~650–800 words): Continue seamlessly from Page ${firstHalfPages} with **Movement 4** (Forgiveness, God's Sovereign Redemption — "ye thought evil against me; but God meant it unto good" — and True Restoration), weaving verbatim ${spec.translation} verses naturally, including a clearly labeled **[Hypothetical Illustration]**, a **[Congregation Engagement Question]**, honest reinforcement that God's restoration begins inside the heart and does NOT guarantee immediate physical release, wealth, or earthly promotion, and a **[Transition]** into Page ${totalPages}.`,
+      `=== YOUR ASSIGNMENT: WRITE PAGES ${effectiveSecondStart} TO ${totalPages} TO COMPLETE THE ${totalPages}-PAGE SERMON ===`,
+      `CRITICAL PAGINATION RULE: You MUST emit ALL of these separate explicit Markdown H2 headings in order: ${requiredPagesList.join(", ")}!`,
+      !pass1HasPage2 && firstHalfPages >= 2
+        ? `- **## Page 2** (~650–800 words): Write **### Movement 2** (False Accusations & Imprisonment) and **### Movement 3** (Disappointment & Being Forgotten in the Waiting), weaving verbatim ${spec.translation} verses, a **[Hypothetical Illustration]**, a **[Congregation Engagement Question]**, explicit pastoral realism that faithfulness does not guarantee immediate physical release, wealth, or earthly promotion, and a **[Transition]** into Page 3.`
+        : "",
+      `- **## Page ${secondHalfStart}** (~650–800 words): Write **### Movement 4** (Forgiveness, God's Sovereign Redemption — "ye thought evil against me; but God meant it unto good" — and True Restoration), weaving verbatim ${spec.translation} verses naturally, including a clearly labeled **[Hypothetical Illustration]**, a **[Congregation Engagement Question]**, honest reinforcement that God's restoration begins inside the heart and does NOT guarantee immediate physical release, wealth, or earthly promotion, and a **[Transition]** into Page ${totalPages}.`,
       `- **## Page ${totalPages}** (~650–800 words): Start explicitly with \`## Page ${totalPages}\`. Include **Practical Applications** (4 concrete, lived steps for this week inside their real daily environment), **Encouragement & Personal Reflection**, **Call to Spiritual Commitment**, **Memorable Conclusion** tying back to the opening hook of Page 1, and a full, reverent **Closing Prayer** ready to pray aloud (ending with Amen).`,
       "",
-      `Do NOT repeat the sermon title header or Pages 1–${firstHalfPages}. Start directly with \`## Page ${secondHalfStart}\`.`,
-    ].join("\n");
+      `Do NOT repeat the sermon title header or Page 1. Start directly with \`## Page ${effectiveSecondStart}\`.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
 
     const pass2 = await callNoctisActiveLlm(commonRules, part2Prompt, {
       tier: "reasoning",
