@@ -1707,9 +1707,74 @@ export const Route = createFileRoute("/api/noctis")({
             /* memory recall is best-effort */
           }
 
+          // Universal Formatting Directive Injection (NOCTIS-ARTIFACT-001) across ALL domains
+          try {
+            const { parseArtifactSpecification, buildUniversalFormattingDirective } = await import("@/lib/noctis-artifact-spec");
+            const artSpec = parseArtifactSpecification(latestUserText);
+            const fmtDirective = buildUniversalFormattingDirective(artSpec);
+            if (fmtDirective) {
+              enrichedContext = enrichedContext ? `${enrichedContext}\n\n${fmtDirective}` : fmtDirective;
+            }
+          } catch {
+            /* formatting directive is best-effort */
+          }
+
           const wantsSseStream =
             (body as Record<string, unknown>)?.stream === true ||
             (request.headers.get("accept") || "").includes("text/event-stream");
+
+          // Conversational Artifact Follow-Up Fast Path (edit Page N, add company logo, convert report->PPTX, inline CSV->XLSX)
+          try {
+            const { tryHandleConversationalArtifactFollowUp } = await import("@/lib/noctis-artifact-store.server");
+            const followUp = await tryHandleConversationalArtifactFollowUp({
+              turns,
+              latestPrompt: latestUserText,
+              tenantId: memoryScope,
+            });
+            if (followUp?.handled) {
+              const parsedFollow = parseRouteStamp(followUp.replyText);
+              if (wantsSseStream) {
+                const enc = new TextEncoder();
+                const bodyStream = new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(enc.encode(`event: delta\ndata: ${JSON.stringify({ text: parsedFollow.cleanText })}\n\n`));
+                    controller.enqueue(
+                      enc.encode(
+                        `event: done\ndata: ${JSON.stringify({
+                          route: parsedFollow.stamp,
+                          artifacts: followUp.artifacts,
+                          engine: "NOCTIS-ARTIFACT-001",
+                          status: "success",
+                        })}\n\n`,
+                      ),
+                    );
+                    controller.close();
+                  },
+                });
+                return new Response(bodyStream, {
+                  status: 200,
+                  headers: {
+                    ...CORS_HEADERS,
+                    "content-type": "text/event-stream; charset=utf-8",
+                    "cache-control": "no-cache, no-transform",
+                  },
+                });
+              }
+              return Response.json(
+                {
+                  text: followUp.replyText,
+                  cleanText: parsedFollow.cleanText,
+                  route: parsedFollow.stamp,
+                  artifacts: followUp.artifacts,
+                  engine: "NOCTIS-ARTIFACT-001",
+                  status: "success",
+                },
+                { headers: CORS_HEADERS },
+              );
+            }
+          } catch {
+            /* fall through to standard synthesis */
+          }
 
           const replyOpts = {
             skill: typeof body?.skill === "string" ? body.skill : "talk",

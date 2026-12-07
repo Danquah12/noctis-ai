@@ -19,6 +19,7 @@ import {
 } from "./noctis-artifact-generators.server.ts";
 import { validateGeneratedArtifact } from "./noctis-artifact-validator.server.ts";
 import { handleNoctisArtifactsRequest } from "./noctis-artifact-api.server.ts";
+import { generateAndStoreArtifacts, toArtifactSummary, tryHandleConversationalArtifactFollowUp } from "./noctis-artifact-store.server.ts";
 
 describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet & Interactive Artifact Suite", () => {
   it("parses natural-language output instructions accurately across all 20 benchmark scenarios", () => {
@@ -229,5 +230,58 @@ describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet 
 
     const delRes = await handleNoctisArtifactsRequest(new Request(`https://www.dstrike.app/api/artifacts/${docxId}`, { method: "DELETE" }));
     assert.equal(delRes.status, 200);
+  });
+
+  it("handles conversational follow-up edits (Page 3 edit, company logo, DOCX->10-slide PPTX, inline CSV->Excel dashboard) while preserving artifact ID & versions", async () => {
+    const initial = await generateAndStoreArtifacts({
+      prompt: "Create a three-page cybersecurity assessment report in Word.",
+      content: "## Page 1\n\nSummary.\n\n## Page 2\n\nFindings.\n\n## Page 3\n\nOld recommendations.",
+      formats: ["docx"],
+    });
+    const art = toArtifactSummary(initial.artifacts[0]!);
+    const turns = [
+      { role: "user", content: "Create a three-page cybersecurity assessment report in Word." },
+      { role: "assistant", content: `Report ready.\n<!-- noctis-artifacts:${JSON.stringify([art])} -->` },
+    ];
+
+    // 1. Conversational Page 3 edit
+    const editRes = await tryHandleConversationalArtifactFollowUp({
+      turns,
+      latestPrompt: "Edit only page 3 of the previous document without changing other pages: New zero-trust recommendations.",
+    });
+    assert.ok(editRes?.handled);
+    assert.equal(editRes!.artifacts[0]!.id, art.id, "Artifact identity must be preserved across conversational edits");
+    assert.equal(editRes!.artifacts[0]!.version, 2, "Version must increment to v2");
+
+    // 2. Conversational conversion to 10-slide PowerPoint
+    const convRes = await tryHandleConversationalArtifactFollowUp({
+      turns,
+      latestPrompt: "Convert the previous report into a ten-slide executive presentation.",
+    });
+    assert.ok(convRes?.handled);
+    assert.equal(convRes!.artifacts[0]!.format, "pptx");
+    assert.equal(convRes!.artifacts[0]!.slideCount, 10);
+
+    // 3. Conversational branding logo on existing presentation
+    const pptxTurns = [
+      ...turns,
+      { role: "assistant", content: `Converted.\n<!-- noctis-artifacts:${JSON.stringify(convRes!.artifacts)} -->` },
+    ];
+    const logoRes = await tryHandleConversationalArtifactFollowUp({
+      turns: pptxTurns,
+      latestPrompt: 'Add my company logo "ACME CYBER" to every slide of the existing presentation.',
+    });
+    assert.ok(logoRes?.handled);
+    assert.equal(logoRes!.artifacts[0]!.version, 2);
+
+    // 4. Inline CSV dataset -> Excel Dashboard
+    const csvRes = await tryHandleConversationalArtifactFollowUp({
+      turns: [],
+      latestPrompt: "Convert this CSV dataset into an Excel dashboard:\n```csv\nDepartment,Findings,Score\nCloud,14,8.4\nIAM,9,9.1\nNetwork,6,6.2\n```",
+    });
+    assert.ok(csvRes?.handled);
+    assert.equal(csvRes!.artifacts[0]!.format, "xlsx");
+    assert.equal(csvRes!.artifacts[0]!.worksheetCount, 2);
+    assert.ok((csvRes!.artifacts[0]!.formulaCount || 0) >= 3);
   });
 });

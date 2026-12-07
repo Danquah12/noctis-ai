@@ -624,6 +624,196 @@ export function getArtifactJobStatus(jobId: string) {
 }
 
 /**
+ * Extract the most recent artifact ID from conversation history (`<!-- noctis-artifacts:[...] -->`
+ * or an explicit `ART-XXXXXXXXXXXX` token in the prompt or prior assistant turns).
+ */
+export function findPriorArtifactIdFromTurns(
+  turns: Array<{ role: string; content: string }>,
+  latestPrompt: string,
+): string | null {
+  const explicitInPrompt = latestPrompt.match(/\b(ART-[A-Z0-9-]{8,24})\b/i);
+  if (explicitInPrompt?.[1]) return explicitInPrompt[1].toUpperCase();
+
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (!t || t.role !== "assistant") continue;
+    const stampMatch = t.content.match(/<!--\s*noctis-artifacts:(\[[\s\S]*?\])\s*-->/);
+    if (stampMatch?.[1]) {
+      try {
+        const list = JSON.parse(stampMatch[1]) as Array<{ id?: string }>;
+        if (Array.isArray(list) && list[0]?.id) return list[0].id;
+      } catch {
+        /* ignore malformed stamp */
+      }
+    }
+    const idInTurn = t.content.match(/\b(ART-[A-Z0-9-]{8,24})\b/i);
+    if (idInTurn?.[1]) return idInTurn[1].toUpperCase();
+  }
+  return null;
+}
+
+function extractInlineCsvFromPrompt(prompt: string): string | null {
+  // Match fenced ```csv ... ``` block or >= 3 consecutive comma-separated lines
+  const fenced = prompt.match(/```(?:csv)?\s*\n([\s\S]+?)\n```/i);
+  if (fenced?.[1] && fenced[1].includes(",")) return fenced[1].trim();
+  const lines = prompt.split(/\r?\n/).map((l) => l.trim());
+  const csvLines: string[] = [];
+  for (const l of lines) {
+    if ((l.match(/,/g) || []).length >= 2 && !/^(convert|create|generate|make)\b/i.test(l)) {
+      csvLines.push(l);
+    } else if (csvLines.length >= 2) {
+      break;
+    }
+  }
+  return csvLines.length >= 2 ? csvLines.join("\n") : null;
+}
+
+/**
+ * Conversational Artifact Follow-Up & Inline CSV-to-Excel Engine (NOCTIS-ARTIFACT-001).
+ * Handles natural-language edits, branding updates, page reductions, format conversions on
+ * existing conversation artifacts (preserving artifact identity & version history!), plus
+ * instant inline CSV-to-Excel Dashboard conversion.
+ */
+export async function tryHandleConversationalArtifactFollowUp(params: {
+  turns: Array<{ role: string; content: string }>;
+  latestPrompt: string;
+  tenantId?: string;
+}): Promise<{
+  handled: boolean;
+  replyText: string;
+  artifacts: ArtifactSummary[];
+} | null> {
+  const q = params.latestPrompt.trim();
+  const tenantId = params.tenantId || "default";
+
+  // 1. Inline CSV dataset -> Excel Dashboard conversion
+  if (/\bconvert\b[\s\S]{0,40}\bcsv\b[\s\S]{0,40}\b(?:excel|xlsx|dashboard)\b/i.test(q)) {
+    const csvBlock = extractInlineCsvFromPrompt(q);
+    if (csvBlock) {
+      const { artifacts } = await generateAndStoreArtifacts({
+        prompt: q,
+        content: csvBlock,
+        domain: "DATA_ANALYTICS",
+        formats: ["xlsx"],
+        tenantId,
+        csvInput: csvBlock,
+        specOverride: { spreadsheet_kind: "csv_dashboard", include_dashboard: true, include_formulas: true },
+      });
+      const verified = artifacts.filter((a) => a.validation.valid);
+      if (verified.length > 0) {
+        const summaries = verified.map(toArtifactSummary);
+        const s = summaries[0]!;
+        const reply = [
+          `# CSV Dataset Converted to Verified Excel Dashboard (\`NOCTIS-ARTIFACT-001\`)`,
+          "",
+          `Your CSV dataset has been parsed, sanitized against formula injection, and compiled into a multi-worksheet Excel workbook (**Data** + **Dashboard** with live \`COUNTA\` / \`SUM\` / \`AVERAGE\` formulas).`,
+          "",
+          `| File Name | Format | Validated Structure | Size | SHA-256 | Actions |`,
+          `| :--- | :---: | :--- | :---: | :---: | :--- |`,
+          `| \`${s.fileName}\` | **XLSX** | ${s.worksheetCount} sheet(s) · ${s.formulaCount} live formula(s) | ${(s.sizeBytes / 1024).toFixed(1)} KB | \`${s.sha256.slice(0, 12)}\` | [Download](${s.downloadUrl}) · [Preview](${s.previewUrl}) |`,
+          "",
+          `<!-- noctis-artifacts:${JSON.stringify(summaries)} -->`,
+          `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Document Intelligence","confidence":98,"override":false,"targetPanel":"chat"} -->`,
+        ].join("\n");
+        return { handled: true, replyText: reply, artifacts: summaries };
+      }
+    }
+  }
+
+  // 2. Follow-up operations targeting a previously generated artifact in this conversation
+  const isFollowUpCue =
+    /\b(?:previous|existing|last|that|this)\s+(?:report|document|presentation|deck|file|artifact|sermon|spreadsheet)\b|\bedit\s+(?:only\s+)?page\s+\d+\b|\badd\s+(?:my\s+)?(?:company\s+)?logo\b|\bconvert\s+(?:it|the\s+previous|this)\b|\breduce\s+(?:this|the\s+previous)[\s\S]{0,30}to\s+(?:exactly\s+)?\w+\s+pages?\b|\bART-[A-Z0-9-]{8,24}\b/i.test(
+      q,
+    );
+  if (!isFollowUpCue) return null;
+
+  const priorId = findPriorArtifactIdFromTurns(params.turns, q);
+  if (!priorId) return null;
+  const existing = await getStoredArtifactById(priorId);
+  if (!existing) return null;
+
+  // 2A. Format Conversion ("Convert the previous report into a ten-slide executive presentation")
+  const convTargetMatch = q.match(
+    /\bconvert\b[\s\S]{0,60}\b(?:to|into)\s+(?:a\s+|an\s+)?(?:\w+[-\s]+){0,3}(pdf|docx|word|powerpoint|pptx|presentation|slides?|excel|xlsx|csv|html|zip)\b/i,
+  );
+  if (convTargetMatch?.[1]) {
+    const rawFmt = convTargetMatch[1].toLowerCase();
+    const targetFormat: ArtifactFileFormat =
+      rawFmt.includes("powerpoint") || rawFmt.includes("pptx") || rawFmt.includes("presentation") || rawFmt.includes("slide")
+        ? "pptx"
+        : rawFmt.includes("word") || rawFmt === "docx"
+          ? "docx"
+          : rawFmt.includes("excel") || rawFmt === "xlsx"
+            ? "xlsx"
+            : (rawFmt as ArtifactFileFormat);
+    const parsedSpec = parseArtifactSpecification(q, existing.domain);
+    const convRes = await convertStoredArtifact(existing.id, targetFormat, {
+      slideCount: parsedSpec.artifact.slide_count || undefined,
+      pageCount: parsedSpec.artifact.page_count || undefined,
+    });
+    if (convRes && convRes.converted.validation.valid) {
+      const s = toArtifactSummary(convRes.converted);
+      const reply = [
+        `# Artifact Converted Successfully (\`NOCTIS-ARTIFACT-001\`)`,
+        "",
+        `Converted **${existing.fileName}** (\`${existing.id}\`) into **${s.fileName}** (\`${s.id}\`) via \`${convRes.conversionType}\`.`,
+        "",
+        `| File Name | Format | Validated Structure | Size | SHA-256 | Actions |`,
+        `| :--- | :---: | :--- | :---: | :---: | :--- |`,
+        `| \`${s.fileName}\` | **${s.format.toUpperCase()}** | ${s.slideCount ? `${s.slideCount} slide(s)` : s.pageCount ? `${s.pageCount} page(s)` : "Verified"} | ${(s.sizeBytes / 1024).toFixed(1)} KB | \`${s.sha256.slice(0, 12)}\` | [Download](${s.downloadUrl}) · [Preview](${s.previewUrl}) |`,
+        "",
+        `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+        `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Document Intelligence","confidence":98,"override":false,"targetPanel":"chat"} -->`,
+      ].join("\n");
+      return { handled: true, replyText: reply, artifacts: [s] };
+    }
+  }
+
+  // 2B. Section-Specific Edit / Branding Logo / Exact Page-Count Reduction (preserves ID & increments version!)
+  const pageEditMatch = q.match(/\bedit\s+(?:only\s+)?page\s+(\d+|one|two|three|four|five)\b(?:[:\s,-]+([\s\S]+))?/i);
+  const wordToNum: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+  const editPageNum = pageEditMatch?.[1]
+    ? (/^\d+$/.test(pageEditMatch[1]) ? Number(pageEditMatch[1]) : wordToNum[pageEditMatch[1].toLowerCase()] || undefined)
+    : undefined;
+  const logoMatch = q.match(/\badd\s+(?:my\s+)?(?:company\s+)?logo(?:\s+["'“]([^"'”]+)["'”])?/i);
+  const parsedSpec = parseArtifactSpecification(q, existing.domain);
+
+  if (editPageNum || logoMatch || parsedSpec.artifact.page_count) {
+    const updated = await editStoredArtifact(existing.id, {
+      ...(editPageNum
+        ? {
+            editPageNumber: editPageNum,
+            editPageContent:
+              pageEditMatch?.[2]?.replace(/without\s+changing\s+other\s+pages\.?/i, "").trim() ||
+              `Revised Page ${editPageNum} content per user instruction while preserving all other pages verbatim.`,
+          }
+        : {}),
+      ...(logoMatch ? { logoLabel: logoMatch[1]?.trim() || "COMPANY BRAND LOGO" } : {}),
+      ...(parsedSpec.artifact.page_count ? { pageCount: parsedSpec.artifact.page_count } : {}),
+      changeNote: `Conversational update via chat: ${q.slice(0, 120)}`,
+    });
+    if (updated && updated.validation.valid) {
+      const s = toArtifactSummary(updated);
+      const reply = [
+        `# Artifact Updated to Version v${updated.version} (\`NOCTIS-ARTIFACT-001\`)`,
+        "",
+        `Preserved artifact identity \`${updated.id}\` and created verified revision **v${updated.version}** (${editPageNum ? `edited **Page ${editPageNum} only** without altering other pages` : logoMatch ? `applied brand logo badge across slides/headers` : `re-paginated to exact **${s.pageCount} page(s)**`}).`,
+        "",
+        `| File Name | Version | Format | Validated Structure | Size | SHA-256 | Actions |`,
+        `| :--- | :---: | :---: | :--- | :---: | :---: | :--- |`,
+        `| \`${s.fileName}\` | **v${s.version}** | **${s.format.toUpperCase()}** | ${s.pageCount ? `${s.pageCount} page(s)` : s.slideCount ? `${s.slideCount} slide(s)` : "Verified"} | ${(s.sizeBytes / 1024).toFixed(1)} KB | \`${s.sha256.slice(0, 12)}\` | [Download](${s.downloadUrl}) · [Preview](${s.previewUrl}) |`,
+        "",
+        `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+        `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Document Intelligence","confidence":98,"override":false,"targetPanel":"chat"} -->`,
+      ].join("\n");
+      return { handled: true, replyText: reply, artifacts: [s] };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Universal Post-Synthesis Hook for ALL Noctis Domain Engines (NOCTIS-ARTIFACT-001).
  * Automatically detects downloadable/document/slide/spreadsheet/interactive artifact requests
  * across ANY domain (Bible, Cybersecurity/RMF, Legal, Finance, Health, Science, General),

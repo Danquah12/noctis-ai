@@ -259,7 +259,7 @@ export function runFormalTheologicalLogicVerification(question: string): FormalL
     ];
 
     const formattedEvidenceBlock = [
-      "=== DETERMINISTIC FORMAL THEOLOGICAL LOGIC VERIFIER (NOCTIS-BIBLE-APOLOGETICS-001) ===",
+      "=== DETERMINISTIC FORMAL THEOLOGICAL LOGIC VERIFIER (NOCTIS-BIBLE-APOLOGETICS-001 · Solver: DETERMINISTIC_TS_SAT_SOLVER) ===",
       ...formalChecks.map(
         (c) =>
           `- [${c.verdict}] ${c.argumentName}\n  Premises: ${c.premises.join(" | ")}\n  Result: ${c.conclusion}\n  Assumptions & Limitations: ${c.assumptionsAndLimitations}`,
@@ -359,7 +359,7 @@ export function computeBiblicalMeasurements(question: string): {
   const q = question.toLowerCase();
   const lines: string[] = [];
 
-  if (/\bnoah'?s\s+ark\b[\s\S]{0,80}\b(dimension|volume|cubit|capacity|size)\b/i.test(q)) {
+  if (/\bnoah'?s\s+ark\b[\s\S]{0,80}\b(dimensions?|volume|cubits?|capacity|size)\b/i.test(q)) {
     const stdFt = { l: (300 * 18) / 12, w: (50 * 18) / 12, h: (30 * 18) / 12 }; // 450 x 75 x 45 ft
     const stdVolCuFt = stdFt.l * stdFt.w * stdFt.h; // 1,518,750 cu ft
     const stdVolCuM = Number((stdVolCuFt * 0.0283168466).toFixed(1)); // 43,006.2 m^3
