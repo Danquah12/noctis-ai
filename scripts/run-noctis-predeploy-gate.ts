@@ -20,6 +20,7 @@ const UNIT_SUITES = [
   "src/lib/noctis-math-p0-regression.test.ts",
   "src/lib/noctis-quantum-well-invariants.test.ts",
   "src/lib/noctis-global-localization.test.ts",
+  "src/lib/noctis-bible-benchmark.test.ts",
   "src/lib/noctis-statistics-causal.test.ts",
   "src/lib/noctis-quant-finance.test.ts",
   "src/lib/noctis-swebench-memory-sse.test.ts",

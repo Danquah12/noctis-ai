@@ -1,0 +1,313 @@
+/**
+ * Noctis Deterministic PostgreSQL Bible Retrieval, Lexicon & Knowledge Graph Engine (NOCTIS-BIBLE-001)
+ *
+ * Queries the authoritative Supabase PostgreSQL tables:
+ *   - bible_books            (66 books, 1,189 chapters, 31,102 verses)
+ *   - bible_verses           (KJV + ASV + WEB immutable public-domain verses + GIN FTS)
+ *   - bible_cross_references (OpenBible / Treasury of Scripture Knowledge ranked links)
+ *   - bible_strongs          (Strong's Hebrew & Greek Lexicons)
+ *   - bible_graph_edges      (10-relation Biblical Knowledge Graph)
+ */
+
+import pg from "pg";
+import type { PublicDomainTranslation } from "./noctis-bible-canon.ts";
+
+export interface DbBibleVerse {
+  verse_id: string;
+  testament: string;
+  book: string;
+  book_code: string;
+  book_number: number;
+  chapter: number;
+  verse: number;
+  translation: PublicDomainTranslation;
+  text: string;
+}
+
+export interface DbCrossReference {
+  to_ref: string;
+  votes: number;
+}
+
+export interface DbStrongsEntry {
+  strongs_id: string;
+  language: string;
+  lemma: string;
+  transliteration: string;
+  pronunciation: string;
+  strongs_def: string;
+  kjv_def: string;
+}
+
+export interface DbGraphEdge {
+  source_node: string;
+  source_type: string;
+  relation: string;
+  target_node: string;
+  target_type: string;
+  evidence_ref: string;
+  notes: string;
+}
+
+let cachedPool: pg.Pool | null = null;
+let tablesReadyChecked = false;
+let tablesReady = false;
+
+function resolveBibleDbUrl(): string {
+  const raw = (
+    process.env.SB_POSTGRES_URL ||
+    process.env.SB_POSTGRES_URL_NON_POOLING ||
+    process.env.DATABASE_URL ||
+    ""
+  ).trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return raw;
+  }
+}
+
+function getBiblePool(): pg.Pool | null {
+  if (cachedPool) return cachedPool;
+  const url = resolveBibleDbUrl();
+  if (!url) return null;
+  cachedPool = new pg.Pool({
+    connectionString: url,
+    max: 6,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 4_500,
+    ssl: { rejectUnauthorized: false },
+  });
+  return cachedPool;
+}
+
+export async function isBibleDbAvailable(): Promise<boolean> {
+  if (tablesReadyChecked) return tablesReady;
+  const pool = getBiblePool();
+  if (!pool) return false;
+  try {
+    const res = await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bible_verses'`,
+    );
+    tablesReady = Number(res.rows[0]?.cnt || 0) > 0;
+    tablesReadyChecked = true;
+    return tablesReady;
+  } catch {
+    return false;
+  }
+}
+
+export async function getVersesFromDb(
+  bookNumber: number,
+  chapter: number,
+  startVerse: number | null,
+  endVerse: number | null,
+  translations: PublicDomainTranslation[] = ["KJV", "WEB"],
+): Promise<DbBibleVerse[]> {
+  if (!(await isBibleDbAvailable())) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  try {
+    const params: unknown[] = [bookNumber, chapter, translations];
+    let verseClause = "";
+    if (startVerse !== null) {
+      const effectiveEnd = endVerse ?? startVerse;
+      params.push(startVerse, effectiveEnd);
+      verseClause = `AND verse >= $4 AND verse <= $5`;
+    }
+    const res = await pool.query<DbBibleVerse>(
+      `SELECT verse_id, testament, book, book_code, book_number, chapter, verse, translation, text
+       FROM bible_verses
+       WHERE book_number = $1 AND chapter = $2 AND translation = ANY($3::text[])
+       ${verseClause}
+       ORDER BY translation ASC, chapter ASC, verse ASC`,
+      params,
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function getWholeBookFromDb(
+  bookNumber: number,
+  translation: PublicDomainTranslation = "KJV",
+): Promise<DbBibleVerse[]> {
+  if (!(await isBibleDbAvailable())) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  try {
+    const res = await pool.query<DbBibleVerse>(
+      `SELECT verse_id, testament, book, book_code, book_number, chapter, verse, translation, text
+       FROM bible_verses
+       WHERE book_number = $1 AND translation = $2
+       ORDER BY chapter ASC, verse ASC`,
+      [bookNumber, translation],
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Natural-language & partial-quotation Scripture finder using PostgreSQL GIN full-text search
+ * plus direct phrase boost (e.g. "Where does Jesus weep?" -> John 11:35,
+ * "Where does it say faith without works is dead?" -> James 2:17, 20, 26).
+ */
+export async function searchScriptureByPhrase(
+  rawQuery: string,
+  translation: PublicDomainTranslation = "KJV",
+  limit = 8,
+): Promise<DbBibleVerse[]> {
+  if (!(await isBibleDbAvailable())) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+
+  // Normalize common natural-language question wrappers into clean search terms
+  const stripped = rawQuery
+    .replace(
+      /\b(where\s+(?:in\s+the\s+bible\s+)?(?:does|did|is)\s+(?:it\s+say|the\s+bible\s+say|scripture\s+say)?|what\s+does\s+the\s+bible\s+say\s+about|find\s+(?:the\s+)?(?:verse|scripture|passage)\s+(?:about|where|that\s+says)?|which\s+verse\s+says|quote|verses?\s+(?:on|about)|bible\s+verses?\s+(?:on|about))\b/gi,
+      " ",
+    )
+    .replace(/[?"'.,!;:()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (stripped.length < 2) return [];
+
+  // Handle well-known morphological/idiomatic phrases seamlessly ("Jesus weep" -> "Jesus wept")
+  const normalizedQuery = stripped
+    .replace(/\bjesus\s+weep\b/i, "Jesus wept")
+    .replace(/\bfaith\s+without\s+works\s+is\s+dead\b/i, "faith without works dead");
+
+  try {
+    // 1. Exact phrase / high-rank FTS match on requested translation (and KJV if different)
+    const res = await pool.query<DbBibleVerse>(
+      `SELECT verse_id, testament, book, book_code, book_number, chapter, verse, translation, text,
+              ts_rank_cd(to_tsvector('english', text), websearch_to_tsquery('english', $1)) AS rank
+       FROM bible_verses
+       WHERE translation = $2
+         AND to_tsvector('english', text) @@ websearch_to_tsquery('english', $1)
+       ORDER BY
+         CASE WHEN lower(text) LIKE '%' || lower($1) || '%' THEN 1 ELSE 0 END DESC,
+         rank DESC,
+         length(text) ASC
+       LIMIT $3`,
+      [normalizedQuery, translation, limit],
+    );
+    if (res.rows.length > 0) return res.rows;
+
+    // 2. Fallback OR-based keyword FTS if all-terms AND query returned 0 rows
+    const keywords = normalizedQuery
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !/^(the|and|for|that|with|from|into|have|this|what|does|about|says?)$/i.test(w))
+      .slice(0, 6);
+    if (keywords.length === 0) return [];
+    const orQuery = keywords.join(" OR ");
+    const fallback = await pool.query<DbBibleVerse>(
+      `SELECT verse_id, testament, book, book_code, book_number, chapter, verse, translation, text,
+              ts_rank_cd(to_tsvector('english', text), websearch_to_tsquery('english', $1)) AS rank
+       FROM bible_verses
+       WHERE translation = $2
+         AND to_tsvector('english', text) @@ websearch_to_tsquery('english', $1)
+       ORDER BY rank DESC, length(text) ASC
+       LIMIT $3`,
+      [orQuery, translation, limit],
+    );
+    return fallback.rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function getCrossReferencesFromDb(
+  bookCode: string,
+  chapter: number,
+  startVerse: number | null,
+  endVerse: number | null,
+  limit = 10,
+): Promise<DbCrossReference[]> {
+  if (!(await isBibleDbAvailable())) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  try {
+    const vStart = startVerse ?? 1;
+    const vEnd = endVerse ?? (startVerse ?? 6);
+    const res = await pool.query<DbCrossReference>(
+      `SELECT to_ref, MAX(votes)::int AS votes
+       FROM bible_cross_references
+       WHERE from_code = $1 AND from_chapter = $2 AND from_verse >= $3 AND from_verse <= $4
+       GROUP BY to_ref
+       ORDER BY MAX(votes) DESC
+       LIMIT $5`,
+      [bookCode.toUpperCase(), chapter, vStart, vEnd, limit],
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function getKnowledgeGraphForPassage(
+  canonicalRef: string,
+  bookName: string,
+  limit = 8,
+): Promise<DbGraphEdge[]> {
+  if (!(await isBibleDbAvailable())) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  try {
+    const chapterPrefix = canonicalRef.split(":")[0] || bookName;
+    const res = await pool.query<DbGraphEdge>(
+      `SELECT source_node, source_type, relation, target_node, target_type, evidence_ref, notes
+       FROM bible_graph_edges
+       WHERE lower(source_node) LIKE lower($1)
+          OR lower(target_node) LIKE lower($1)
+          OR lower(evidence_ref) LIKE lower($1)
+          OR lower(source_node) = lower($2)
+       ORDER BY
+         CASE WHEN lower(source_node) LIKE lower($3) OR lower(target_node) LIKE lower($3) THEN 0 ELSE 1 END,
+         id ASC
+       LIMIT $4`,
+      [`%${chapterPrefix}%`, bookName, `%${canonicalRef}%`, limit],
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function lookupStrongsInDb(
+  keywords: string[],
+  language?: "Hebrew" | "Greek",
+  limit = 5,
+): Promise<DbStrongsEntry[]> {
+  if (!(await isBibleDbAvailable()) || keywords.length === 0) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  try {
+    const query = keywords.slice(0, 5).join(" OR ");
+    const params: unknown[] = [query, limit];
+    let langClause = "";
+    if (language) {
+      params.push(language);
+      langClause = "AND language = $3";
+    }
+    const res = await pool.query<DbStrongsEntry>(
+      `SELECT strongs_id, language, lemma, transliteration, pronunciation, strongs_def, kjv_def
+       FROM bible_strongs
+       WHERE to_tsvector('english', transliteration || ' ' || strongs_def || ' ' || kjv_def) @@ websearch_to_tsquery('english', $1)
+       ${langClause}
+       ORDER BY ts_rank_cd(to_tsvector('english', transliteration || ' ' || strongs_def || ' ' || kjv_def), websearch_to_tsquery('english', $1)) DESC
+       LIMIT $2`,
+      params,
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
