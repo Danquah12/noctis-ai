@@ -648,7 +648,8 @@ export function verifyAndEnrichBibleOutput(prompt: string, draftMarkdown: string
   }
 
   let out = draftMarkdown;
-  if (lexicalRows.length > 0) {
+  const alreadyVerifiedByLiveBible = /NOCTIS-BIBLE-VERIFIER-001/i.test(draftMarkdown);
+  if (lexicalRows.length > 0 && !alreadyVerifiedByLiveBible) {
     const appendix = [
       "",
       "---",

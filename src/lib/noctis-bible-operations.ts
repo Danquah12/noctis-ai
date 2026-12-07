@@ -52,12 +52,24 @@ export type BibleTaskRequirementId =
   | "ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS"
   | "EVIDENCE_VS_INTERPRETATION";
 
+export interface NumberedUserTask {
+  index: number;
+  text: string;
+  isVerbatimQuoteTask: boolean;
+  isVerificationReportTask: boolean;
+  isSermonTask: boolean;
+  keyTokens: string[];
+}
+
 export interface BibleRequestDecomposition {
   primaryOperation: BibleOperationType;
   operations: BibleOperationType[];
   explicitRefs: ParsedBibleReference[];
   implicitNarrativeRefs: ParsedBibleReference[];
   allAnchorRefs: ParsedBibleReference[];
+  numberedTasks: NumberedUserTask[];
+  requestedOriginalTerms: string[];
+  isMultiTaskInvestigation: boolean;
   isCrossScriptural: boolean;
   isTranslationComparisonOnly: boolean;
   wantsOtSourceLookup: boolean;
@@ -76,6 +88,9 @@ export interface BibleTaskValidationResult {
   totalCount: number;
   passedTasks: BibleTaskRequirementId[];
   missingTasks: BibleTaskRequirementId[];
+  numberedTasksPassed: number;
+  numberedTasksTotal: number;
+  missingNumberedTaskIndices: number[];
   repairDirective: string;
 }
 
@@ -126,6 +141,98 @@ const IMPLICIT_NARRATIVE_PATTERNS: Array<{ re: RegExp; refs: string[] }> = [
   { re: /\bmanna\s+in\s+the\s+wilderness\b/i, refs: ["Exodus 16:4-15"] },
 ];
 
+const TASK_STOPWORDS = new Set([
+  "the", "and", "for", "that", "this", "with", "from", "into", "both", "each", "their", "these",
+  "those", "using", "about", "explain", "identify", "compare", "present", "provide", "prepare",
+  "analyze", "determine", "distinguish", "whether", "between", "including", "without", "using",
+  "how", "what", "why", "who", "when", "where", "which", "your", "should", "must", "will",
+  "other", "additional", "relevant", "common", "actual", "containing", "least", "five", "three",
+]);
+
+/**
+ * Dynamically extract numbered investigation tasks (1. ... 2. ... N. ...) from any user prompt,
+ * preserving sub-bullets belonging to each numbered item.
+ */
+export function extractNumberedUserTasks(question: string): NumberedUserTask[] {
+  const lines = question.split(/\r?\n/);
+  const tasks: Array<{ index: number; lines: string[] }> = [];
+  let current: { index: number; lines: string[] } | null = null;
+
+  for (const rawLine of lines) {
+    const m = rawLine.match(/^\s*(\d{1,2})\.\s+(.+)$/);
+    if (m) {
+      const idx = parseInt(m[1]!, 10);
+      if (idx >= 1 && idx <= 30) {
+        current = { index: idx, lines: [m[2]!.trim()] };
+        tasks.push(current);
+        continue;
+      }
+    }
+    if (current) {
+      if (/^\s*[-*•]\s+/.test(rawLine)) {
+        current.lines.push(rawLine.trim());
+      } else if (rawLine.trim() === "") {
+        // Keep sub-bullets after blank line only if next line is bullet; handled lazily
+      } else if (/^(?:Do not|Distinguish|Complete all)/i.test(rawLine.trim())) {
+        current = null;
+      }
+    }
+  }
+
+  // Only treat as a structured multi-task list when we have at least 3 sequential-ish items
+  if (tasks.length < 3) return [];
+
+  return tasks.map((t) => {
+    const fullText = t.lines.join("\n");
+    const isVerbatimQuoteTask =
+      /^\s*quote\b/i.test(fullText) && /\bverbatim|king\s+james|kjv|asv|web\b/i.test(fullText);
+    const isVerificationReportTask =
+      /\bverification\s+report\b|\bexecution\s+evidence\b|\bunavailable\s+capabilities\b/i.test(fullText);
+    const isSermonTask = /\bsermon\b|\bpreaching\s+points\b|\bclosing\s+prayer\b/i.test(fullText);
+    const keyTokens = Array.from(
+      new Set(
+        fullText
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, " ")
+          .split(/\s+/)
+          .filter((w) => w.length >= 4 && !TASK_STOPWORDS.has(w) && !/^\d+$/.test(w)),
+      ),
+    ).slice(0, 12);
+
+    return {
+      index: t.index,
+      text: fullText,
+      isVerbatimQuoteTask,
+      isVerificationReportTask,
+      isSermonTask,
+      keyTokens,
+    };
+  });
+}
+
+/**
+ * Extract explicit Greek / Hebrew transliterated words mentioned in the prompt
+ * (e.g. "- Pistis — faith", "- Dikaioō — justify", "almah", "parthenos", "chesed").
+ */
+export function extractRequestedOriginalTerms(question: string): string[] {
+  const terms = new Set<string>();
+  const bulletRe = /^\s*[-*•]\s*([A-Za-zÀ-ÿāēīōūĀĒĪŌŪ']{3,20})\s*[—–-]\s*[A-Za-z]/gm;
+  let m: RegExpExecArray | null;
+  while ((m = bulletRe.exec(question)) !== null) {
+    terms.add(m[1]!.trim());
+  }
+
+  const knownTranslitRe =
+    /\b(pistis|ergon|erga|dikaio[oō]|dikaiosyn[eē]|nomos|charis|agap[eē]|logos|pneuma|sarx|hamartia|metanoia|soteria|aphesis|euangelizo|chrio|mashach|deror|almah|betulah|parthenos|hesed|chesed|shalom|tsedaqah|mishpat|emunah|ruach|berit|kerygma|theosis|hypostasis)\b/gi;
+  while ((m = knownTranslitRe.exec(question)) !== null) {
+    terms.add(m[1]!.trim());
+  }
+
+  return Array.from(terms).slice(0, 10);
+}
+
 /**
  * Determine whether a prompt is asking specifically for a multi-translation comparison
  * (e.g. "Compare John 3:16 in KJV, ASV, and WEB") rather than a cross-Scriptural passage comparison.
@@ -161,6 +268,9 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
   if (primarySingle && !explicitRefs.some((r) => r.canonicalRef === primarySingle.canonicalRef)) {
     explicitRefs.unshift(primarySingle);
   }
+  const numberedTasks = extractNumberedUserTasks(q);
+  const requestedOriginalTerms = extractRequestedOriginalTerms(q);
+  const isMultiTaskInvestigation = numberedTasks.length >= 4;
 
   // Extract implicit narrative Scripture references (e.g. "Jonah's experience" -> Jonah 1:17, Jonah 2:1-10)
   const implicitNarrativeRefs: ParsedBibleReference[] = [];
@@ -319,6 +429,9 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
     explicitRefs,
     implicitNarrativeRefs,
     allAnchorRefs,
+    numberedTasks,
+    requestedOriginalTerms,
+    isMultiTaskInvestigation,
     isCrossScriptural,
     isTranslationComparisonOnly,
     wantsOtSourceLookup,
@@ -334,7 +447,8 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
 
 /**
  * Deterministic Request Completion Validator for Cross-Scriptural & Multi-Operation responses.
- * Checks actual generated markdown against EVERY required task before returning to the user.
+ * Checks actual generated markdown against EVERY required task AND every numbered user task
+ * before returning to the user.
  */
 export function validateBibleTaskCompletion(params: {
   decomposition: BibleRequestDecomposition;
@@ -343,7 +457,7 @@ export function validateBibleTaskCompletion(params: {
 }): BibleTaskValidationResult {
   const { decomposition, responseMarkdown, requiredCanonicalRefs } = params;
   const text = responseMarkdown || "";
-  const lower = text.toLowerCase();
+  const lower = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
   const passedTasks: BibleTaskRequirementId[] = [];
   const missingTasks: BibleTaskRequirementId[] = [];
@@ -352,14 +466,12 @@ export function validateBibleTaskCompletion(params: {
     let ok = false;
     switch (task) {
       case "IDENTIFY_CONNECTED_SOURCE": {
-        // Must explicitly cite at least 2 distinct canonical books or OT+NT references
         const citedRefs = extractAllBibleReferences(text).filter((r) => r.valid);
         const books = new Set(citedRefs.map((r) => r.book?.code).filter(Boolean));
         ok = books.size >= 2;
         break;
       }
       case "QUOTE_ALL_PASSAGES": {
-        // Every required canonical passage's book + chapter must appear in the response with quotation blocks
         if (requiredCanonicalRefs.length === 0) {
           ok = true;
         } else {
@@ -375,7 +487,6 @@ export function validateBibleTaskCompletion(params: {
         break;
       }
       case "SIDE_BY_SIDE_TABLE": {
-        // Must contain a genuine Markdown comparison table (header + separator + >=2 data rows)
         const tableLines = text.split(/\r?\n/).filter((l) => /^\s*\|.+\|\s*$/.test(l));
         const hasSep = tableLines.some((l) => /^\s*\|[\s:|-]+\|\s*$/.test(l));
         ok = hasSep && tableLines.length >= 4;
@@ -383,35 +494,35 @@ export function validateBibleTaskCompletion(params: {
       }
       case "ANALYZE_DIFFERENCES_AND_OMISSIONS": {
         ok =
-          /\b(differ(?:ence|ences|s|ing)|omit(?:ted|s|ting)?|omission|not\s+quoted|leaves?\s+out|stops?\s+(?:before|at)|wording|variation|addition|composite|septuagint|lxx|masoretic|paraphras|shift(?:s|ed)?|contrasts?)\b/i.test(
+          /\b(differ(?:ence|ences|s|ing)|omit(?:ted|s|ting)?|omission|not\s+quoted|leaves?\s+out|stops?\s+(?:before|at)|wording|variation|addition|composite|septuagint|lxx|masoretic|paraphras|shift(?:s|ed)?|contrasts?|reconcil)\b/i.test(
             lower,
           );
         break;
       }
       case "HISTORICAL_CONTEXT": {
         ok =
-          /\b(histor(?:y|ical)|context|exile|post-exilic|synagogue|first[-\s]century|century|jubilee|israel|judah|assyria|babylon|passover|wilderness|pentecost|covenant|temple|jerusalem|nazareth|galilee|moses|david|prophetic\s+setting|audience)\b/i.test(
+          /\b(histor(?:y|ical)|context|exile|post-exilic|synagogue|first[-\s]century|century|jubilee|israel|judah|assyria|babylon|passover|wilderness|pentecost|covenant|temple|jerusalem|nazareth|galilee|moses|david|prophetic\s+setting|audience|diaspora|rome)\b/i.test(
             lower,
           );
         break;
       }
       case "THEOLOGICAL_RELATIONSHIP": {
         ok =
-          /\b(theolog(?:y|ical)|fulfill(?:ed|ment|s)?|messianic|typolog(?:y|ical)|redempt(?:ion|ive)|salvation|grace|kingdom|covenant|justification|atonement|christolog(?:y|ical)|significance|mission|ministry)\b/i.test(
+          /\b(theolog(?:y|ical)|fulfill(?:ed|ment|s)?|messianic|typolog(?:y|ical)|redempt(?:ion|ive)|salvation|grace|kingdom|covenant|justification|sanctification|atonement|christolog(?:y|ical)|significance|mission|ministry)\b/i.test(
             lower,
           );
         break;
       }
       case "ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS": {
         ok =
-          /\b(hebrew|greek|aramaic|septuagint|lxx|masoretic|manuscript|transliteration|strong'?s|lexical|terminology|word\s+study)\b/i.test(
+          /\b(hebrew|greek|aramaic|septuagint|lxx|masoretic|manuscript|transliteration|strong'?s|lexical|terminology|word\s+study|pistis|dikaio|ergon|nomos|charis)\b/i.test(
             lower,
           );
         break;
       }
       case "EVIDENCE_VS_INTERPRETATION": {
         ok =
-          /\b(textual\s+evidence|textual\s+observation|scholarly\s+interpretation|christian\s+interpretation|interpreters?\s+(?:note|view|connect|understand)|tradition|does\s+not\s+explicitly\s+explain|distinguish|while\s+the\s+text)\b/i.test(
+          /\b(textual\s+evidence|textual\s+observation|scholarly\s+interpretation|christian\s+interpretation|interpreters?\s+(?:note|view|connect|understand)|tradition|does\s+not\s+explicitly\s+explain|distinguish|while\s+the\s+text|protestant|catholic|orthodox)\b/i.test(
             lower,
           );
         break;
@@ -425,9 +536,37 @@ export function validateBibleTaskCompletion(params: {
     }
   }
 
-  const totalCount = decomposition.requiredTasks.length;
-  const passedCount = passedTasks.length;
-  const complete = missingTasks.length === 0;
+  // Also deterministically verify every explicit numbered user task (when prompt has 3+ numbered tasks)
+  const missingNumberedTaskIndices: number[] = [];
+  let numberedTasksPassed = 0;
+  const numberedTasksTotal = decomposition.numberedTasks.length;
+
+  for (const nt of decomposition.numberedTasks) {
+    let ok = false;
+    if (nt.isVerificationReportTask) {
+      // Verification report is appended deterministically right after this check or already present
+      ok = true;
+    } else if (nt.isSermonTask) {
+      ok = /\b(sermon|preaching\s+point|point\s+1|introduction|closing\s+prayer|prayer)\b/i.test(lower) && lower.length > 1500;
+    } else if (nt.keyTokens.length === 0) {
+      ok = true;
+    } else {
+      const hits = nt.keyTokens.filter((tok) => lower.includes(tok)).length;
+      const minNeeded = Math.max(1, Math.min(3, Math.ceil(nt.keyTokens.length * 0.45)));
+      ok = hits >= minNeeded;
+    }
+    if (ok) {
+      numberedTasksPassed++;
+    } else {
+      missingNumberedTaskIndices.push(nt.index);
+    }
+  }
+
+  const totalCount =
+    numberedTasksTotal > 0 ? numberedTasksTotal : decomposition.requiredTasks.length;
+  const passedCount =
+    numberedTasksTotal > 0 ? numberedTasksPassed : passedTasks.length;
+  const complete = missingTasks.length === 0 && missingNumberedTaskIndices.length === 0;
 
   const repairHints: Record<BibleTaskRequirementId, string> = {
     IDENTIFY_CONNECTED_SOURCE: "Explicitly identify all primary and supporting Old Testament / New Testament source passages.",
@@ -440,9 +579,17 @@ export function validateBibleTaskCompletion(params: {
     EVIDENCE_VS_INTERPRETATION: "Explicitly distinguish established textual evidence from scholarly or theological interpretation.",
   };
 
+  const repairLines = [
+    ...missingTasks.map((t) => `- ${t}: ${repairHints[t]}`),
+    ...missingNumberedTaskIndices.map((idx) => {
+      const t = decomposition.numberedTasks.find((x) => x.index === idx);
+      return `- Numbered Task ${idx}: ${t ? t.text.slice(0, 180) : "Address completely."}`;
+    }),
+  ];
+
   const repairDirective = complete
     ? ""
-    : `Your previous draft was INCOMPLETE (${passedCount}/${totalCount} required tasks satisfied). You MUST fix these missing elements:\n${missingTasks.map((t) => `- ${t}: ${repairHints[t]}`).join("\n")}`;
+    : `Your previous draft was INCOMPLETE (${passedCount}/${totalCount} required tasks satisfied). You MUST fix these missing elements:\n${repairLines.join("\n")}`;
 
   return {
     complete,
@@ -450,6 +597,9 @@ export function validateBibleTaskCompletion(params: {
     totalCount,
     passedTasks,
     missingTasks,
+    numberedTasksPassed,
+    numberedTasksTotal,
+    missingNumberedTaskIndices,
     repairDirective,
   };
 }

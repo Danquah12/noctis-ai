@@ -498,6 +498,26 @@ export interface DiscoveredCrossScripturalBundle {
 }
 
 /**
+ * Remove redundant sub-references that are already fully contained inside a broader explicit range
+ * in the same prompt (e.g., if both "Romans 3:28" and "Romans 3:21-31" appear, keep "Romans 3:21-31").
+ */
+export function deduplicateSubsumedReferences(refs: ParsedBibleReference[]): ParsedBibleReference[] {
+  return refs.filter((candidate, idx) => {
+    if (!candidate.valid || !candidate.book || candidate.chapter === null) return true;
+    const cStart = candidate.startVerse ?? 1;
+    const cEnd = candidate.endVerse ?? (candidate.startVerse ?? 200);
+    return !refs.some((other, oIdx) => {
+      if (oIdx === idx || !other.valid || !other.book || other.chapter === null) return false;
+      if (other.book.code !== candidate.book!.code || other.chapter !== candidate.chapter) return false;
+      const oStart = other.startVerse ?? 1;
+      const oEnd = other.endVerse ?? (other.startVerse ?? 200);
+      const strictlyBroader = oStart <= cStart && oEnd >= cEnd && (oStart < cStart || oEnd > cEnd);
+      return strictlyBroader;
+    });
+  });
+}
+
+/**
  * Dynamically expand all connected OT / NT passages from:
  *   1. Live PostgreSQL `bible_graph_edges`
  *   2. Live PostgreSQL `bible_cross_references` (cross-testament prioritized)
@@ -511,8 +531,22 @@ export function discoverConnectedPassages(params: {
   wantsNtFulfillmentLookup: boolean;
 }): DiscoveredCrossScripturalBundle {
   const { anchorRefs, graphEdges, crossRefs, wantsOtSourceLookup, wantsNtFulfillmentLookup } = params;
-  const validAnchors = anchorRefs.filter((r) => r.valid && r.book && r.chapter !== null);
+  const validAnchors = deduplicateSubsumedReferences(
+    anchorRefs.filter((r) => r.valid && r.book && r.chapter !== null),
+  );
   const pointers = findIntertextualPointers(validAnchors);
+
+  // When the user ALREADY explicitly specified 3+ distinct biblical passages, do not dilute
+  // the primary verbatim set with extra unrequested passages (still preserve KG/TSK metadata!).
+  if (validAnchors.length >= 3 && !wantsOtSourceLookup && !wantsNtFulfillmentLookup) {
+    return {
+      anchorRefs: validAnchors,
+      discoveredConnectedRefs: [],
+      allPassagesToFetch: validAnchors,
+      intertextualPointers: pointers,
+      expansionSources: graphEdges.length > 0 ? ["Knowledge Graph (PostgreSQL)"] : [],
+    };
+  }
 
   const anchorKeys = new Set(validAnchors.map((r) => `${r.book!.code}:${r.chapter}:${r.startVerse ?? 0}:${r.endVerse ?? 0}`));
   const anchorChapters = new Set(validAnchors.map((r) => `${r.book!.code}:${r.chapter}`));

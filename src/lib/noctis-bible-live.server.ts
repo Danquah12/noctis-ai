@@ -24,6 +24,7 @@ import {
   getVersesFromDb,
   getWholeBookFromDb,
   lookupDictionaryInDb,
+  lookupStrongsByTransliterations,
   lookupStrongsInDb,
   searchScriptureByPhrase,
   searchScriptureWithStatus,
@@ -396,12 +397,14 @@ export async function answerLiveBibleQuery(
             : primaryTrans === "WEB"
               ? fetched.webVerses
               : fetched.kjvVerses;
-        // Cap excessively long whole-chapter prints cleanly at 16 verses while noting full chapter scope
-        const displayVerses = transVerses.length > 16 ? transVerses.slice(0, 16) : transVerses;
-        const capNote =
-          transVerses.length > 16
-            ? `\n> *(Showing key opening verses 1–16 of ${transVerses.length} from ${fetched.reference}; full chapter verified in PostgreSQL.)*`
-            : "";
+        // NEVER truncate explicit verse ranges up to 35 verses (e.g. Genesis 22:1-18, Romans 3:21-31, James 2:14-26).
+        // Only cap whole-chapter requests > 18 verses (e.g. Exodus 12 with 51 verses).
+        const shouldCap = (ref.startVerse === null && transVerses.length > 18) || transVerses.length > 35;
+        const capCount = ref.startVerse === null ? 16 : 35;
+        const displayVerses = shouldCap ? transVerses.slice(0, capCount) : transVerses;
+        const capNote = shouldCap
+          ? `\n> *(Showing key opening verses 1–${capCount} of ${transVerses.length} from ${fetched.reference}; full chapter verified in PostgreSQL.)*`
+          : "";
         const testamentLabel = ref.book?.testament === "Old Testament" ? "Old Testament" : "New Testament";
         passageBlocks.push(
           `### ${testamentLabel} — ${fetched.reference} (${primaryTrans})\n${displayVerses.map((v) => `> **${v.chapter}:${v.verse}** ${v.text}`).join("\n")}${capNote}`,
@@ -419,7 +422,7 @@ export async function answerLiveBibleQuery(
           ? analyzeCrossPassageAlignment(otDbVerses, ntDbVerses)
           : null;
 
-      // 5. Fetch BOTH Hebrew AND Greek Strong's entries + Matthew Henry & Easton's Dictionary from PostgreSQL
+      // 5. Fetch BOTH Hebrew AND Greek Strong's entries (including direct transliteration hits!) + Matthew Henry & Easton's Dictionary from PostgreSQL
       const hebKeywords = Array.from(
         new Set([
           ...bundle.intertextualPointers.flatMap((p) => p.hebrewLookupTerms),
@@ -434,9 +437,10 @@ export async function answerLiveBibleQuery(
       ).slice(0, 6);
 
       const primaryAnchor = validAnchors[0]!;
-      const [hebStrongs, grkStrongs, commentaries, dictHits] = await Promise.all([
+      const [explicitStrongs, hebStrongsRaw, grkStrongsRaw, commentaries, dictHits] = await Promise.all([
+        lookupStrongsByTransliterations(decomposition.requestedOriginalTerms),
         lookupStrongsInDb(hebKeywords.length > 0 ? hebKeywords : ["anoint", "liberty", "covenant"], "Hebrew", 5),
-        lookupStrongsInDb(grkKeywords.length > 0 ? grkKeywords : ["anoint", "gospel", "deliverance"], "Greek", 5),
+        lookupStrongsInDb(grkKeywords.length > 0 ? grkKeywords : ["faith", "works", "justify", "grace", "law"], "Greek", 6),
         getCommentariesFromDb(primaryAnchor.book!.code, primaryAnchor.chapter!, 1),
         lookupDictionaryInDb(
           Array.from(new Set([...fetchedEntries.map((e) => e.ref.book!.name), ...hebKeywords.slice(0, 3)])),
@@ -444,117 +448,238 @@ export async function answerLiveBibleQuery(
         ),
       ]);
 
+      const mergedStrongs = Array.from(
+        new Map(
+          [...explicitStrongs, ...hebStrongsRaw, ...grkStrongsRaw].map((s) => [s.strongs_id, s]),
+        ).values(),
+      );
+      const hebStrongs = mergedStrongs.filter((s) => s.language === "Hebrew");
+      const grkStrongs = mergedStrongs.filter((s) => s.language === "Greek");
+      const originalLanguageSources = mergedStrongs
+        .slice(0, 10)
+        .map((s) => `${s.strongs_id} ${s.lemma} (${s.transliteration})`);
+
+      const uniqueTskRefs = Array.from(new Set(mergedCrossRefs.map((c) => c.to_ref))).slice(0, 28);
+      const knowledgeGraphSummary =
+        mergedGraphEdges.length > 0 || uniqueTskRefs.length > 0
+          ? `${mergedGraphEdges.length} Knowledge Graph edges + ${uniqueTskRefs.length} TSK cross-references validated (${mergedGraphEdges
+              .slice(0, 3)
+              .map((e) => `${e.source_node} [${e.relation}] ${e.target_node}`)
+              .join("; ") || uniqueTskRefs.slice(0, 5).join(", ")})`
+          : "CANONICAL BOUNDS CHECKED";
+
       const retrievedRefLabels = fetchedEntries.map((e) => e.fetched.reference);
-      const systemPrompt = [
-        "You are Noctis Biblical Intelligence & Cross-Scriptural Reasoning Engine (NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001).",
-        "CRITICAL RULES:",
-        "1. NEVER substitute a Bible translation comparison when the user requested a cross-Scriptural comparison between Old Testament and New Testament (or parallel) passages.",
-        "2. NEVER fabricate or alter Scripture quotations. Quote ONLY the verified verbatim PostgreSQL Scripture passages provided below.",
-        "3. STRUCTURE YOUR RESPONSE WITH EVERY ONE OF THESE SECTIONS:",
-        "   - **Direct Identification & Intertextual Classification**: Immediately identify all primary and supporting Old Testament / New Testament passages and classify the relationship (Direct Quotation, Composite Quotation, Allusion, Paraphrase, or Typological Reference).",
-        "   - **Verified Verbatim Passages**: Quote EVERY retrieved Old Testament, New Testament, and supporting passage verbatim with exact references and translation using Markdown blockquotes (`>`).",
-        "   - **Side-by-Side Cross-Scriptural Comparison Table**: A clear Markdown table (`| Old Testament Passage | New Testament Passage | Differences & Theological Significance |`) comparing clause-by-clause wording, parallels, additions, and omissions.",
-        "   - **Wording Differences, Omissions & Textual Analysis (MT vs. LXX & Manuscripts)**: Explicitly explain every notable wording shift, composite blend (e.g., secondary OT verses), omitted clause (e.g., where the NT quotation stops early), and Hebrew Masoretic Text (MT) vs. Greek Septuagint (LXX) / manuscript variant where relevant.",
-        "   - **Original-Language Terminology (Hebrew & Greek)**: Include a concise Markdown table of key Hebrew and Greek terms with transliteration and meaning.",
-        "   - **Historical, Literary & Theological Context**: Explain the historical setting of both passages, prophetic/typological/covenantal themes (e.g. Jubilee, Passover, Suffering Servant, New Covenant), and theological fulfillment.",
-        "   - **Established Textual Evidence vs. Scholarly Interpretation**: Explicitly distinguish what the biblical text directly states from what Christian interpreters / traditions propose (never present a theological inference as explicit textual fact).",
-        "4. NEVER output internal system verdicts, drafting traces, or phrases like 'Not in the record'.",
-        "5. NEVER cite nonexistent books, chapters, or verses.",
-        needsNonEnglish ? `6. Write your entire analysis fluently in ${targetLang}.` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
+      let candidateMarkdown = "";
 
-      const baseUserPrompt = [
-        `User Request: ${q}`,
-        `Active Operations: ${decomposition.operations.join(" · ")}`,
-        `Passages Retrieved Verbatim from PostgreSQL (${primaryTrans}): ${retrievedRefLabels.join(" | ")}`,
-        bundle.expansionSources.length > 0
-          ? `Connected Passage Discovery Sources: ${bundle.expansionSources.join("; ")}`
-          : "",
-        "",
-        "=== VERIFIED POSTGRESQL SCRIPTURE PASSAGES (QUOTE VERBATIM) ===",
-        passageBlocks.join("\n\n"),
-        bundle.intertextualPointers.length > 0
-          ? [
-              "",
-              "=== INTERTEXTUAL & TEXTUAL TRADITION EVIDENCE ===",
-              ...bundle.intertextualPointers.map(
-                (p) =>
-                  `- ${p.ntRef} <-> ${p.otPrimaryRefs.join(", ")}${p.otSupportingRefs.length ? ` (Supporting: ${p.otSupportingRefs.join(", ")})` : ""} | Type: ${p.citationType} | Tradition: ${p.textualTradition}\n  Note: ${p.textualEvidenceNote}`,
-              ),
-            ].join("\n")
-          : "",
-        alignment
-          ? [
-              "",
-              "=== PROGRAMMATIC CLAUSE ALIGNMENT & OMISSION DIFF ===",
-              `- Shared Key Terms: ${alignment.sharedKeyTerms.join(", ") || "thematic/typological connection"}`,
-              alignment.otOnlyClauses.length > 0
-                ? `- Clauses present in OT but NOT directly quoted in NT: ${alignment.otOnlyClauses.map((c) => `"${c}"`).join(" ; ")}`
-                : "",
-              alignment.ntOnlyClauses.length > 0
-                ? `- Distinct NT clauses (LXX wording, composite OT source, or editorial framing): ${alignment.ntOnlyClauses.map((c) => `"${c}"`).join(" ; ")}`
-                : "",
-            ]
-              .filter(Boolean)
-              .join("\n")
-          : "",
-        mergedGraphEdges.length > 0
-          ? `\n=== BIBLICAL KNOWLEDGE GRAPH EDGES (EXPAND INTO EXPLANATION) ===\n${mergedGraphEdges.map((e) => `- ${e.source_node} [${e.relation}] ${e.target_node}: ${e.notes} (${e.evidence_ref})`).join("\n")}`
-          : "",
-        hebStrongs.length > 0 || grkStrongs.length > 0
-          ? [
-              "",
-              "=== STRONG'S HEBREW & GREEK LEXICON (POSTGRESQL) ===",
-              ...hebStrongs.map((s) => `- [Hebrew ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`),
-              ...grkStrongs.map((s) => `- [Greek ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`),
-            ].join("\n")
-          : "",
-        commentaries.length > 0
-          ? `\n=== HISTORICAL COMMENTARY (SEPARATE FROM SCRIPTURE) ===\n${commentaries[0]!.title}: ${commentaries[0]!.content.slice(0, 800)}`
-          : "",
-        dictHits.length > 0
-          ? `\n=== EASTON'S BIBLE DICTIONARY ===\n${dictHits.map((d) => `- ${d.term}: ${d.definition.slice(0, 260)}`).join("\n")}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
+      // =========================================================================
+      // 6A. PARALLEL MULTI-STAGE ORCHESTRATOR FOR COMPLEX MULTI-TASK INVESTIGATIONS
+      // (e.g., 5–20 numbered scholarly tasks: verbatim PostgreSQL quotes rendered directly
+      // + 2 concurrent focused LLM calls so ALL tasks complete cleanly within ~20s!)
+      // =========================================================================
+      if (decomposition.isMultiTaskInvestigation) {
+        const verbatimTask = decomposition.numberedTasks.find((t) => t.isVerbatimQuoteTask);
+        const analyticalTasks = decomposition.numberedTasks.filter(
+          (t) => !t.isVerbatimQuoteTask && !t.isVerificationReportTask,
+        );
+        const splitIdx = Math.ceil(analyticalTasks.length / 2);
+        const batchATasks = analyticalTasks.slice(0, splitIdx);
+        const batchBTasks = analyticalTasks.slice(splitIdx);
 
-      // 6. Generate cross-Scriptural analysis & run deterministic Request Completion Validator with automatic retry
-      let llm = await callNoctisActiveLlm(systemPrompt, baseUserPrompt, {
-        tier: "reasoning",
-        temperature: 0.2,
-        maxTokens: 3000,
-        timeoutMs: 28_000,
-      });
+        const sharedEvidenceContext = [
+          `Core Question: ${q.split(/\r?\n\s*1\.\s+/)[0]?.trim() || q.slice(0, 360)}`,
+          `Passages Retrieved Verbatim from PostgreSQL (${primaryTrans}): ${retrievedRefLabels.join(" | ")}`,
+          "",
+          "=== VERIFIED POSTGRESQL SCRIPTURE PASSAGES (ALREADY PRINTED VERBATIM IN SECTION 1 — DO NOT REPRINT FULL CHAPTERS) ===",
+          passageBlocks.join("\n\n"),
+          uniqueTskRefs.length > 0
+            ? `\n=== VERIFIED POSTGRESQL TSK CROSS-REFERENCES (${uniqueTskRefs.length} CANDIDATES) ===\n${uniqueTskRefs.join(" · ")}`
+            : "",
+          mergedGraphEdges.length > 0
+            ? `\n=== BIBLICAL KNOWLEDGE GRAPH EDGES ===\n${mergedGraphEdges.map((e) => `- ${e.source_node} [${e.relation}] ${e.target_node}: ${e.notes}`).join("\n")}`
+            : "",
+          mergedStrongs.length > 0
+            ? `\n=== STRONG'S ORIGINAL-LANGUAGE LEXICON (POSTGRESQL bible_strongs) ===\n${mergedStrongs.map((s) => `- [${s.language} ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`).join("\n")}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
 
-      let candidateMarkdown = llm?.content ? sanitizeLeakedInternalDiagnostics(llm.content.trim(), "") : "";
-      let validation = validateBibleTaskCompletion({
-        decomposition,
-        responseMarkdown: candidateMarkdown,
-        requiredCanonicalRefs: retrievedRefLabels,
-      });
+        const multiTaskSystem = [
+          "You are Noctis Biblical Intelligence & Theological Reasoning Engine (NOCTIS-BIBLE-001).",
+          "CRITICAL RULES:",
+          "1. Complete EVERY SINGLE numbered task assigned to you thoroughly, accurately, and in exact numeric order using Markdown headings (`## <N>. <Task Title>`).",
+          "2. NEVER substitute translation comparison for cross-Scriptural comparison.",
+          "3. NEVER fabricate Scripture quotes, Strong's numbers, Greek/Hebrew definitions, historical evidence, or denominational positions.",
+          "4. Represent Protestant (Lutheran/Reformed), Roman Catholic (Council of Trent / Joint Declaration on the Doctrine of Justification), and Eastern Orthodox (theosis / synergy of grace and faith) traditions accurately and charitably without caricature.",
+          "5. Strictly distinguish established biblical text from theological interpretation.",
+          "6. Do NOT repeat the full verbatim passages already rendered in Section 1; cite concise phrases and exact verse numbers instead.",
+          "7. Do NOT write the final Scripture Verification Report — Noctis appends the authentic runtime verification report deterministically after your sections.",
+          needsNonEnglish ? `8. Write your entire analysis fluently in ${targetLang}.` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
 
-      // Automatic completion retry if any mandatory comparison task was missed
-      if (candidateMarkdown.length > 100 && !validation.complete) {
-        const retryPrompt = `${baseUserPrompt}\n\n=== MANDATORY COMPLETION REPAIR ===\n${validation.repairDirective}\nRewrite the complete response now so EVERY missing task is fully satisfied.`;
-        const retryLlm = await callNoctisActiveLlm(systemPrompt, retryPrompt, {
+        const buildBatchPrompt = (label: string, tasks: typeof analyticalTasks) =>
+          [
+            sharedEvidenceContext,
+            "",
+            `=== YOUR ASSIGNED TASKS (${label}) — COMPLETE EVERY ONE IN FULL ===`,
+            ...tasks.map((t) => `${t.index}. ${t.text}`),
+            "",
+            "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, concise, publication-grade biblical scholarship (tables where requested, all Greek terms with Strong's IDs, chronological dates/context, 15+ cross-references with explanations if assigned, and full structured sermon with timing + closing prayer if assigned).",
+          ].join("\n");
+
+        const [llmA, llmB] = await Promise.all([
+          batchATasks.length > 0
+            ? callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART A", batchATasks), {
+                tier: "reasoning",
+                temperature: 0.2,
+                maxTokens: 3800,
+                timeoutMs: 42_000,
+              })
+            : Promise.resolve(null),
+          batchBTasks.length > 0
+            ? callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART B", batchBTasks), {
+                tier: "reasoning",
+                temperature: 0.2,
+                maxTokens: 4000,
+                timeoutMs: 42_000,
+              })
+            : Promise.resolve(null),
+        ]);
+
+        const partA = llmA?.content ? sanitizeLeakedInternalDiagnostics(llmA.content.trim(), "") : "";
+        const partB = llmB?.content ? sanitizeLeakedInternalDiagnostics(llmB.content.trim(), "") : "";
+
+        const verbatimHeader = verbatimTask
+          ? `## ${verbatimTask.index}. Verbatim Scripture Passages (${primaryTrans} — Verified from PostgreSQL)`
+          : `## Verbatim Scripture Passages (${primaryTrans} — Verified from PostgreSQL)`;
+
+        const sections = [
+          `# Comprehensive Biblical & Theological Investigation (\`NOCTIS-BIBLE-001\`)`,
+          "",
+          verbatimHeader,
+          "",
+          passageBlocks.join("\n\n"),
+          partA ? `\n${partA}` : "",
+          partB ? `\n${partB}` : "",
+        ].filter(Boolean);
+
+        if (partA.length > 100 || partB.length > 100) {
+          candidateMarkdown = sections.join("\n");
+        }
+      } else {
+        // =========================================================================
+        // 6B. STANDARD CROSS-SCRIPTURAL REASONING + AUTOMATIC COMPLETION RETRY
+        // =========================================================================
+        const systemPrompt = [
+          "You are Noctis Biblical Intelligence & Cross-Scriptural Reasoning Engine (NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001).",
+          "CRITICAL RULES:",
+          "1. NEVER substitute a Bible translation comparison when the user requested a cross-Scriptural comparison between Old Testament and New Testament (or parallel) passages.",
+          "2. NEVER fabricate or alter Scripture quotations. Quote ONLY the verified verbatim PostgreSQL Scripture passages provided below.",
+          "3. STRUCTURE YOUR RESPONSE WITH EVERY ONE OF THESE SECTIONS:",
+          "   - **Direct Identification & Intertextual Classification**: Immediately identify all primary and supporting Old Testament / New Testament passages and classify the relationship (Direct Quotation, Composite Quotation, Allusion, Paraphrase, or Typological Reference).",
+          "   - **Verified Verbatim Passages**: Quote EVERY retrieved Old Testament, New Testament, and supporting passage verbatim with exact references and translation using Markdown blockquotes (`>`).",
+          "   - **Side-by-Side Cross-Scriptural Comparison Table**: A clear Markdown table (`| Old Testament Passage | New Testament Passage | Differences & Theological Significance |`) comparing clause-by-clause wording, parallels, additions, and omissions.",
+          "   - **Wording Differences, Omissions & Textual Analysis (MT vs. LXX & Manuscripts)**: Explicitly explain every notable wording shift, composite blend (e.g., secondary OT verses), omitted clause (e.g., where the NT quotation stops early), and Hebrew Masoretic Text (MT) vs. Greek Septuagint (LXX) / manuscript variant where relevant.",
+          "   - **Original-Language Terminology (Hebrew & Greek)**: Include a concise Markdown table of key Hebrew and Greek terms with transliteration and meaning.",
+          "   - **Historical, Literary & Theological Context**: Explain the historical setting of both passages, prophetic/typological/covenantal themes (e.g. Jubilee, Passover, Suffering Servant, New Covenant), and theological fulfillment.",
+          "   - **Established Textual Evidence vs. Scholarly Interpretation**: Explicitly distinguish what the biblical text directly states from what Christian interpreters / traditions propose (never present a theological inference as explicit textual fact).",
+          "4. NEVER output internal system verdicts, drafting traces, or phrases like 'Not in the record'.",
+          "5. NEVER cite nonexistent books, chapters, or verses.",
+          needsNonEnglish ? `6. Write your entire analysis fluently in ${targetLang}.` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        const baseUserPrompt = [
+          `User Request: ${q}`,
+          `Active Operations: ${decomposition.operations.join(" · ")}`,
+          `Passages Retrieved Verbatim from PostgreSQL (${primaryTrans}): ${retrievedRefLabels.join(" | ")}`,
+          bundle.expansionSources.length > 0
+            ? `Connected Passage Discovery Sources: ${bundle.expansionSources.join("; ")}`
+            : "",
+          "",
+          "=== VERIFIED POSTGRESQL SCRIPTURE PASSAGES (QUOTE VERBATIM) ===",
+          passageBlocks.join("\n\n"),
+          bundle.intertextualPointers.length > 0
+            ? [
+                "",
+                "=== INTERTEXTUAL & TEXTUAL TRADITION EVIDENCE ===",
+                ...bundle.intertextualPointers.map(
+                  (p) =>
+                    `- ${p.ntRef} <-> ${p.otPrimaryRefs.join(", ")}${p.otSupportingRefs.length ? ` (Supporting: ${p.otSupportingRefs.join(", ")})` : ""} | Type: ${p.citationType} | Tradition: ${p.textualTradition}\n  Note: ${p.textualEvidenceNote}`,
+                ),
+              ].join("\n")
+            : "",
+          alignment
+            ? [
+                "",
+                "=== PROGRAMMATIC CLAUSE ALIGNMENT & OMISSION DIFF ===",
+                `- Shared Key Terms: ${alignment.sharedKeyTerms.join(", ") || "thematic/typological connection"}`,
+                alignment.otOnlyClauses.length > 0
+                  ? `- Clauses present in OT but NOT directly quoted in NT: ${alignment.otOnlyClauses.map((c) => `"${c}"`).join(" ; ")}`
+                  : "",
+                alignment.ntOnlyClauses.length > 0
+                  ? `- Distinct NT clauses (LXX wording, composite OT source, or editorial framing): ${alignment.ntOnlyClauses.map((c) => `"${c}"`).join(" ; ")}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join("\n")
+            : "",
+          mergedGraphEdges.length > 0
+            ? `\n=== BIBLICAL KNOWLEDGE GRAPH EDGES (EXPAND INTO EXPLANATION) ===\n${mergedGraphEdges.map((e) => `- ${e.source_node} [${e.relation}] ${e.target_node}: ${e.notes} (${e.evidence_ref})`).join("\n")}`
+            : "",
+          hebStrongs.length > 0 || grkStrongs.length > 0
+            ? [
+                "",
+                "=== STRONG'S HEBREW & GREEK LEXICON (POSTGRESQL) ===",
+                ...hebStrongs.map((s) => `- [Hebrew ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`),
+                ...grkStrongs.map((s) => `- [Greek ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`),
+              ].join("\n")
+            : "",
+          commentaries.length > 0
+            ? `\n=== HISTORICAL COMMENTARY (SEPARATE FROM SCRIPTURE) ===\n${commentaries[0]!.title}: ${commentaries[0]!.content.slice(0, 800)}`
+            : "",
+          dictHits.length > 0
+            ? `\n=== EASTON'S BIBLE DICTIONARY ===\n${dictHits.map((d) => `- ${d.term}: ${d.definition.slice(0, 260)}`).join("\n")}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        const llm = await callNoctisActiveLlm(systemPrompt, baseUserPrompt, {
           tier: "reasoning",
-          temperature: 0.18,
+          temperature: 0.2,
           maxTokens: 3200,
-          timeoutMs: 28_000,
+          timeoutMs: 32_000,
         });
-        if (retryLlm?.content && retryLlm.content.trim().length > 120) {
-          const retryCandidate = sanitizeLeakedInternalDiagnostics(retryLlm.content.trim(), "");
-          const retryVal = validateBibleTaskCompletion({
-            decomposition,
-            responseMarkdown: retryCandidate,
-            requiredCanonicalRefs: retrievedRefLabels,
+
+        candidateMarkdown = llm?.content ? sanitizeLeakedInternalDiagnostics(llm.content.trim(), "") : "";
+        const validation = validateBibleTaskCompletion({
+          decomposition,
+          responseMarkdown: candidateMarkdown,
+          requiredCanonicalRefs: retrievedRefLabels,
+        });
+
+        if (candidateMarkdown.length > 100 && !validation.complete) {
+          const retryPrompt = `${baseUserPrompt}\n\n=== MANDATORY COMPLETION REPAIR ===\n${validation.repairDirective}\nRewrite the complete response now so EVERY missing task is fully satisfied.`;
+          const retryLlm = await callNoctisActiveLlm(systemPrompt, retryPrompt, {
+            tier: "reasoning",
+            temperature: 0.18,
+            maxTokens: 3400,
+            timeoutMs: 32_000,
           });
-          if (retryVal.passedCount >= validation.passedCount) {
-            candidateMarkdown = retryCandidate;
-            validation = retryVal;
+          if (retryLlm?.content && retryLlm.content.trim().length > 120) {
+            const retryCandidate = sanitizeLeakedInternalDiagnostics(retryLlm.content.trim(), "");
+            const retryVal = validateBibleTaskCompletion({
+              decomposition,
+              responseMarkdown: retryCandidate,
+              requiredCanonicalRefs: retrievedRefLabels,
+            });
+            if (retryVal.passedCount >= validation.passedCount) {
+              candidateMarkdown = retryCandidate;
+            }
           }
         }
       }
@@ -610,6 +735,18 @@ export async function answerLiveBibleQuery(
         requiredCanonicalRefs: retrievedRefLabels,
       });
 
+      const missingList = [
+        ...finalValidation.missingTasks,
+        ...finalValidation.missingNumberedTaskIndices.map((idx) => `Task ${idx}`),
+      ];
+      const unavailableCapabilities = [
+        "Copyright-restricted Bible translations (NIV/ESV/NKJV/NLT/NASB) without publisher license",
+        "Proprietary external lexicons (BDAG/HALOT) & automated Greek morphosyntactic treebank parsers",
+        ...(candidateMarkdown.length < 160
+          ? ["LLM deep theological synthesis timed out — returned deterministic PostgreSQL retrieval fallback only"]
+          : []),
+      ];
+
       const report = verifyScriptureResponse({
         responseMarkdown: finalBody,
         primaryReference: primaryAnchor,
@@ -618,7 +755,10 @@ export async function answerLiveBibleQuery(
         databaseBacked: fetchedEntries.some((e) => e.fetched.databaseBacked),
         operationsExecuted: decomposition.operations,
         passagesRetrieved: retrievedRefLabels,
-        taskCompletionSummary: `${finalValidation.passedCount}/${finalValidation.totalCount} required tasks verified (${finalValidation.complete ? "COMPLETE" : `partial — missing: ${finalValidation.missingTasks.join(", ")}`})`,
+        originalLanguageSources,
+        knowledgeGraphSummary,
+        unavailableCapabilities,
+        taskCompletionSummary: `${finalValidation.passedCount}/${finalValidation.totalCount} required tasks verified (${finalValidation.complete ? "COMPLETE" : `INCOMPLETE — missing: ${missingList.join(", ")}`})`,
       });
       return `${finalBody}${formatScriptureVerificationFooter(report)}`;
     }

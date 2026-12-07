@@ -19,10 +19,16 @@ import type { BibleRetrievalStatus } from "./noctis-bible-misattributions.ts";
 
 export interface ScriptureVerificationReport {
   status: "VERIFIED" | "REJECTED_INVALID_REFERENCE" | "WARNING_UNVERIFIED_CITATION";
+  engineSelected: string;
   retrievalStatus: BibleRetrievalStatus;
   operationsExecuted?: string[];
   passagesRetrieved?: string[];
+  individualVersesVerified: number;
+  quotationMismatches: number;
+  originalLanguageSources?: string[];
+  knowledgeGraphSummary?: string;
   taskCompletionSummary?: string;
+  unavailableCapabilities?: string[];
   referencesChecked: number;
   validReferences: string[];
   invalidReferences: Array<{ raw: string; reason: string }>;
@@ -50,7 +56,10 @@ export function verifyScriptureResponse(params: {
   retrievalStatus?: BibleRetrievalStatus;
   operationsExecuted?: string[];
   passagesRetrieved?: string[];
+  originalLanguageSources?: string[];
+  knowledgeGraphSummary?: string;
   taskCompletionSummary?: string;
+  unavailableCapabilities?: string[];
 }): ScriptureVerificationReport {
   const {
     responseMarkdown,
@@ -61,7 +70,10 @@ export function verifyScriptureResponse(params: {
     retrievalStatus: explicitStatus,
     operationsExecuted,
     passagesRetrieved,
+    originalLanguageSources,
+    knowledgeGraphSummary,
     taskCompletionSummary,
+    unavailableCapabilities,
   } = params;
 
   const allRefs = extractAllBibleReferences(responseMarkdown);
@@ -128,12 +140,21 @@ export function verifyScriptureResponse(params: {
         ? "WARNING_UNVERIFIED_CITATION"
         : "VERIFIED";
 
+  const quotationMismatches =
+    dbVerses.length > 0 && exactMatchCount > 0 ? Math.max(0, dbVerses.length - exactMatchCount) : 0;
+
   return {
     status,
+    engineSelected: "Noctis Biblical Intelligence & Theological Reasoning Engine (NOCTIS-BIBLE-001)",
     retrievalStatus,
     operationsExecuted,
     passagesRetrieved,
+    individualVersesVerified: exactMatchCount,
+    quotationMismatches,
+    originalLanguageSources,
+    knowledgeGraphSummary,
     taskCompletionSummary,
+    unavailableCapabilities,
     referencesChecked: allRefs.length + (primaryReference && !primaryReference.valid ? 1 : 0),
     validReferences: Array.from(new Set(validReferences)),
     invalidReferences,
@@ -170,30 +191,44 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
       ? "NONE DETECTED"
       : `${report.fabricatedVersesDetected} FLAGGED (${report.invalidReferences.map((x) => x.raw).join(", ")})`;
 
+  const defaultUnavailable = [
+    "Copyright-restricted translations (NIV/ESV/NKJV/NLT/NASB) without publisher license",
+    "Proprietary external lexicons (BDAG/HALOT) and live external academic journal APIs",
+  ];
+  const unavailableList =
+    report.unavailableCapabilities && report.unavailableCapabilities.length > 0
+      ? report.unavailableCapabilities
+      : defaultUnavailable;
+
   const rows = [
-    "",
-    "",
     "---",
     "### Scripture Verification Report (`NOCTIS-BIBLE-VERIFIER-001`)",
     `| Check | Verified Result |`,
     `| :--- | :--- |`,
+    `| **Engine Selected** | ${report.engineSelected} |`,
     report.operationsExecuted && report.operationsExecuted.length > 0
-      ? `| **Operation(s) Executed** | \`${report.operationsExecuted.join(" · ")}\` |`
+      ? `| **Operations Executed** | \`${report.operationsExecuted.join(" · ")}\` |`
       : "",
-    `| **Retrieval Status** | \`${report.retrievalStatus}\` |`,
+    `| **Database Retrieval Status** | \`${report.retrievalStatus}\` (${report.databaseBacked ? "PostgreSQL Connected — 93,286 canonical verses" : "Fallback / Unavailable"}) |`,
     report.passagesRetrieved && report.passagesRetrieved.length > 0
       ? `| **Passages Retrieved** | ${report.passagesRetrieved.map((p) => `\`${p}\``).join(" · ")} |`
       : "",
+    `| **Individual Verses Verified** | ${report.individualVersesVerified > 0 ? `${report.individualVersesVerified} verses verified verbatim against PostgreSQL` : "0 verbatim verse blocks checked"} |`,
+    report.originalLanguageSources && report.originalLanguageSources.length > 0
+      ? `| **Original-Language Sources** | PostgreSQL Strong's Lexicon (\`bible_strongs\`): ${report.originalLanguageSources.join(" · ")} |`
+      : "",
+    `| **Knowledge Graph Relationships** | ${report.knowledgeGraphSummary || (report.crossReferencesValidated > 0 ? `VALIDATED (${report.crossReferencesValidated} TSK / Knowledge Graph links)` : "CANONICAL BOUNDS CHECKED")} |`,
     `| **Scripture Reference** | ${refBadge} |`,
     `| **Quotation Accuracy** | ${quoteBadge} |`,
+    `| **Quotation Mismatches** | ${report.quotationMismatches} mismatch${report.quotationMismatches === 1 ? "" : "es"} detected |`,
     `| **Translation(s)** | ${transLabel} |`,
-    `| **Cross-References** | ${report.crossReferencesValidated > 0 ? `VALIDATED (${report.crossReferencesValidated} TSK / Knowledge Graph links)` : "CANONICAL BOUNDS CHECKED"} |`,
     report.taskCompletionSummary
-      ? `| **Task Completion** | ${report.taskCompletionSummary} |`
+      ? `| **Task Completion Status** | ${report.taskCompletionSummary} |`
       : "",
     `| **Fabricated Verses** | ${fabricatedLabel} |`,
+    `| **Unavailable Capabilities** | ${unavailableList.join("; ")} |`,
     `| **Interpretation** | CONTEXTUAL ANALYSIS (Established textual evidence separated from scholarly interpretation) |`,
   ].filter(Boolean);
 
-  return rows.join("\n");
+  return `\n\n${rows.join("\n")}`;
 }

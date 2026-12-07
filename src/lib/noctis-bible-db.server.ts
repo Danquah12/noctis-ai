@@ -453,7 +453,7 @@ export async function lookupStrongsInDb(
   const pool = getBiblePool();
   if (!pool) return [];
   try {
-    const query = keywords.slice(0, 5).join(" OR ");
+    const query = keywords.slice(0, 6).join(" OR ");
     const params: unknown[] = [query, limit];
     let langClause = "";
     if (language) {
@@ -473,6 +473,75 @@ export async function lookupStrongsInDb(
   } catch {
     return [];
   }
+}
+
+/**
+ * Direct transliteration-normalized Strong's lookup (e.g. "Pistis" -> G4102, "Dikaioō" -> G1344,
+ * "Ergon" -> G2041, "Nomos" -> G3551, "Charis" -> G5485, "Almah" -> H5959).
+ */
+export async function lookupStrongsByTransliterations(
+  rawTerms: string[],
+  language?: "Hebrew" | "Greek",
+): Promise<DbStrongsEntry[]> {
+  if (!(await isBibleDbAvailable()) || rawTerms.length === 0) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+
+  const normalizedTerms = Array.from(
+    new Set(
+      rawTerms
+        .map((t) =>
+          t
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-zA-Z]/g, "")
+            .toLowerCase()
+            .trim(),
+        )
+        .filter((t) => t.length >= 3),
+    ),
+  ).slice(0, 10);
+
+  if (normalizedTerms.length === 0) return [];
+
+  const results: DbStrongsEntry[] = [];
+  const seen = new Set<string>();
+  const accentFrom = "áéíóúàèìòùâêîôûāēīōūăĕĭŏŭäëïöüýÿçñ'";
+  const accentTo = "aeiouaeiouaeiouaeiouaeiouaeiouyycn ";
+
+  for (const term of normalizedTerms) {
+    try {
+      const params: unknown[] = [term, `${term}%`];
+      let langClause = "";
+      if (language) {
+        params.push(language);
+        langClause = "AND language = $3";
+      }
+      const res = await pool.query<DbStrongsEntry>(
+        `SELECT strongs_id, language, lemma, transliteration, pronunciation, strongs_def, kjv_def
+         FROM bible_strongs
+         WHERE (
+           regexp_replace(lower(translate(transliteration, '${accentFrom}', '${accentTo}')), '[^a-z]', '', 'g') = $1
+           OR regexp_replace(lower(translate(transliteration, '${accentFrom}', '${accentTo}')), '[^a-z]', '', 'g') LIKE $2
+         )
+         ${langClause}
+         ORDER BY
+           CASE WHEN regexp_replace(lower(translate(transliteration, '${accentFrom}', '${accentTo}')), '[^a-z]', '', 'g') = $1 THEN 0 ELSE 1 END,
+           length(transliteration) ASC,
+           strongs_id ASC
+         LIMIT 1`,
+        params,
+      );
+      const hit = res.rows[0];
+      if (hit && !seen.has(hit.strongs_id)) {
+        seen.add(hit.strongs_id);
+        results.push(hit);
+      }
+    } catch {
+      // continue to next term
+    }
+  }
+  return results;
 }
 
 export async function getCommentariesFromDb(

@@ -337,4 +337,67 @@ describe("NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001 — Audit Test 7 Regressio
     assert.equal(invalid.length, 1);
     assert.match(invalid[0]?.raw || "", /Hezekiah 4:12/i);
   });
+
+  it("decomposes 16-task theological investigations, extracts Greek terms, deduplicates subsumed ranges, and rejects incomplete fallbacks (Test 8)", () => {
+    const test8 = `Romans 3:28 teaches that a man is justified by faith without the deeds of the law, while James 2:24 teaches that a man is justified by works and not by faith only.
+1. Quote Romans 3:21–31 and James 2:14–26 verbatim using the King James Version.
+2. Present a side-by-side comparison of Paul's and James's teachings.
+3. Explain the historical, literary and theological context of both passages.
+4. Identify the different audiences and spiritual problems Paul and James were addressing.
+5. Analyze the original Greek words:
+   - Pistis — faith
+   - Ergon — work
+   - Dikaioō — justify
+   - Nomos — law
+   - Charis — grace
+6. Explain how both Paul and James use Abraham as an example.
+7. Compare Genesis 15:6 with Genesis 22:1–18 and explain the chronological and theological relationship.
+8. Explain how Ephesians 2:8–10 relates to both passages.
+9. Distinguish salvation, justification, sanctification, obedience, grace, faith and good works.
+10. Compare Protestant, Roman Catholic and Eastern Orthodox interpretations.
+11. Identify at least 15 additional relevant biblical cross-references.
+12. Determine whether the apparent contradiction can be reconciled.
+13. Explain whether a person can possess genuine saving faith without demonstrating good works.
+14. Identify five common theological misinterpretations.
+15. Prepare a 30-minute sermon titled "Faith That Works" with closing prayer.
+16. Provide a Scripture verification report containing actual execution evidence.`;
+
+    const dec = decomposeBibleRequest(test8);
+    assert.equal(dec.isMultiTaskInvestigation, true);
+    assert.equal(dec.numberedTasks.length, 16);
+    assert.equal(dec.numberedTasks[0]?.isVerbatimQuoteTask, true);
+    assert.equal(dec.numberedTasks[14]?.isSermonTask, true);
+    assert.equal(dec.numberedTasks[15]?.isVerificationReportTask, true);
+
+    const termsLower = dec.requestedOriginalTerms.map((t) => t.toLowerCase());
+    assert.ok(termsLower.includes("pistis"));
+    assert.ok(termsLower.includes("ergon"));
+    assert.ok(termsLower.includes("nomos"));
+    assert.ok(termsLower.includes("charis"));
+
+    const bundle = discoverConnectedPassages({
+      anchorRefs: dec.allAnchorRefs,
+      graphEdges: [],
+      crossRefs: [],
+      wantsOtSourceLookup: false,
+      wantsNtFulfillmentLookup: false,
+    });
+    const refs = bundle.allPassagesToFetch.map((r) => r.canonicalRef);
+    assert.ok(refs.includes("Romans 3:21-31"));
+    assert.ok(refs.includes("James 2:14-26"));
+    assert.ok(refs.includes("Genesis 15:6"));
+    assert.ok(refs.includes("Genesis 22:1-18"));
+    assert.ok(refs.includes("Ephesians 2:8-10"));
+    assert.ok(!refs.includes("Romans 3:28"), "Subsumed Romans 3:28 must be deduplicated into Romans 3:21-31");
+    assert.ok(!refs.includes("James 2:24"), "Subsumed James 2:24 must be deduplicated into James 2:14-26");
+
+    // Incomplete fallback must NOT be falsely marked complete
+    const stubVal = validateBibleTaskCompletion({
+      decomposition: dec,
+      responseMarkdown: "Romans 3:21-31 and James 2:14-26 quoted.",
+      requiredCanonicalRefs: refs,
+    });
+    assert.equal(stubVal.complete, false);
+    assert.ok(stubVal.missingNumberedTaskIndices.length >= 10);
+  });
 });
