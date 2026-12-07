@@ -506,27 +506,27 @@ export async function lookupStrongsByTransliterations(
 
   const results: DbStrongsEntry[] = [];
   const seen = new Set<string>();
-  const accentFrom = "áéíóúàèìòùâêîôûāēīōūăĕĭŏŭäëïöüýÿçñ'";
-  const accentTo = "aeiouaeiouaeiouaeiouaeiouaeiouyycn ";
+  const accentFrom = "áéíóúàèìòùâêîôûāēīōūăĕĭŏŭäëïöüýÿçñ";
+  const accentTo = "aeiouaeiouaeiouaeiouaeiouaeiouyycn";
 
   for (const term of normalizedTerms) {
     try {
-      const params: unknown[] = [term, `${term}%`];
+      const params: unknown[] = [term, `${term}%`, accentFrom, accentTo];
       let langClause = "";
       if (language) {
         params.push(language);
-        langClause = "AND language = $3";
+        langClause = "AND language = $5";
       }
       const res = await pool.query<DbStrongsEntry>(
         `SELECT strongs_id, language, lemma, transliteration, pronunciation, strongs_def, kjv_def
          FROM bible_strongs
          WHERE (
-           regexp_replace(lower(translate(transliteration, '${accentFrom}', '${accentTo}')), '[^a-z]', '', 'g') = $1
-           OR regexp_replace(lower(translate(transliteration, '${accentFrom}', '${accentTo}')), '[^a-z]', '', 'g') LIKE $2
+           regexp_replace(lower(translate(transliteration, $3, $4)), '[^a-z]', '', 'g') = $1
+           OR regexp_replace(lower(translate(transliteration, $3, $4)), '[^a-z]', '', 'g') LIKE $2
          )
          ${langClause}
          ORDER BY
-           CASE WHEN regexp_replace(lower(translate(transliteration, '${accentFrom}', '${accentTo}')), '[^a-z]', '', 'g') = $1 THEN 0 ELSE 1 END,
+           CASE WHEN regexp_replace(lower(translate(transliteration, $3, $4)), '[^a-z]', '', 'g') = $1 THEN 0 ELSE 1 END,
            length(transliteration) ASC,
            strongs_id ASC
          LIMIT 1`,
