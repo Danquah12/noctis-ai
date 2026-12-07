@@ -498,17 +498,24 @@ export interface DiscoveredCrossScripturalBundle {
 }
 
 /**
- * Remove redundant sub-references that are already fully contained inside a broader explicit range
- * in the same prompt (e.g., if both "Romans 3:28" and "Romans 3:21-31" appear, keep "Romans 3:21-31").
+ * Remove redundant sub-references that are already fully contained inside a broader explicit VERSE RANGE
+ * in the same prompt (e.g., "Romans 3:28" inside "Romans 3:21-31").
+ * IMPORTANT: NEVER drop an explicitly requested verse (e.g., "Romans 8:28") in favor of a bare
+ * chapter-only reference ("Romans 8") — instead preserve the explicit verse so relevance selection
+ * guarantees Romans 8:28 is ALWAYS displayed in full!
  */
 export function deduplicateSubsumedReferences(refs: ParsedBibleReference[]): ParsedBibleReference[] {
   return refs.filter((candidate, idx) => {
     if (!candidate.valid || !candidate.book || candidate.chapter === null) return true;
+    // Never drop a specific verse/range just because a bare whole-chapter ref also exists!
+    const candidateHasSpecificVerse = candidate.startVerse !== null;
     const cStart = candidate.startVerse ?? 1;
     const cEnd = candidate.endVerse ?? (candidate.startVerse ?? 200);
     return !refs.some((other, oIdx) => {
       if (oIdx === idx || !other.valid || !other.book || other.chapter === null) return false;
       if (other.book.code !== candidate.book!.code || other.chapter !== candidate.chapter) return false;
+      // Do NOT let a chapter-only ref (startVerse === null) subsume an explicit verse ref!
+      if (candidateHasSpecificVerse && other.startVerse === null) return false;
       const oStart = other.startVerse ?? 1;
       const oEnd = other.endVerse ?? (other.startVerse ?? 200);
       const strictlyBroader = oStart <= cStart && oEnd >= cEnd && (oStart < cStart || oEnd > cEnd);

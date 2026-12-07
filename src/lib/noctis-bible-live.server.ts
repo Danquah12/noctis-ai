@@ -50,9 +50,11 @@ import {
 } from "./noctis-bible-verifier.server.ts";
 import {
   buildScholarshipDisciplineBlock,
+  detectPastoralSufferingContext,
   detectRequestedDenominationalPerspective,
   getContextualMorphologyForTerms,
 } from "./noctis-bible-scholarship.ts";
+import { detectChronologicalComputationNeed } from "./noctis-bible-chronology.ts";
 import {
   generateDedicatedSermon,
   parseSermonRequestSpec,
@@ -520,16 +522,116 @@ export async function answerLiveBibleQuery(
     }
   }
 
+/**
+ * Theological relevance-based chapter verse selector (eliminates arbitrary first-16-verse truncation!).
+ * Prioritizes explicitly requested verses (+/-2 surrounding context), high-relevance thematic verses
+ * matching the query, plus opening and climactic closing verses of the chapter.
+ */
+function selectRelevantChapterVerses(
+  verses: FetchedBibleVerse[],
+  question: string,
+  priorityVerseNumbers: number[] = [],
+  maxVerses = 18,
+): { selected: FetchedBibleVerse[]; summaryLabel: string } {
+  if (verses.length <= maxVerses) {
+    return { selected: verses, summaryLabel: `all ${verses.length} verses` };
+  }
+
+  const qTokens = new Set(
+    question
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 4 && !/^(what|does|that|this|with|from|into|have|about|explain|compare|quote|using|their|these|those|which|when|where|would|could|should|chapter|verse|bible|scripture)$/.test(w)),
+  );
+  const thematicBoostWords = [
+    "suffer", "sufferings", "wicked", "prosper", "prosperity", "sanctuary", "groan", "groaneth",
+    "glory", "spirit", "infirmities", "prayer", "pray", "good", "love", "separate", "tribulation",
+    "distress", "persecution", "strength", "heart", "flesh", "portion", "end", "slippery",
+    "passover", "lamb", "blood", "unleavened", "covenant", "messiah", "weeks", "desolation",
+  ];
+
+  const chosenNums = new Set<number>();
+
+  // 1. Always include EVERY explicitly requested verse + surrounding context (+/- 2 verses)
+  for (const pv of priorityVerseNumbers) {
+    for (let d = -2; d <= 2; d++) {
+      const target = pv + d;
+      if (verses.some((v) => v.verse === target)) chosenNums.add(target);
+    }
+  }
+
+  // 2. Always include opening context (first 3 verses) and climactic closing (last 3 verses)
+  for (const v of verses.slice(0, 3)) chosenNums.add(v.verse);
+  for (const v of verses.slice(-3)) chosenNums.add(v.verse);
+
+  // 3. Score remaining verses by theological relevance to query + thematic turning points
+  const scored = verses
+    .filter((v) => !chosenNums.has(v.verse))
+    .map((v) => {
+      const vLower = v.text.toLowerCase();
+      let score = 0;
+      for (const tok of qTokens) {
+        if (vLower.includes(tok)) score += 3;
+      }
+      for (const bw of thematicBoostWords) {
+        if (vLower.includes(bw)) score += 2;
+      }
+      return { verse: v.verse, score };
+    })
+    .sort((a, b) => b.score - a.score || a.verse - b.verse);
+
+  for (const item of scored) {
+    if (chosenNums.size >= maxVerses) break;
+    if (item.score > 0 || chosenNums.size < Math.min(12, maxVerses)) {
+      chosenNums.add(item.verse);
+    }
+  }
+
+  const selected = verses.filter((v) => chosenNums.has(v.verse)).sort((a, b) => a.verse - b.verse);
+
+  // Build concise range summary (e.g., "1-3, 12-14, 17-19, 23-28")
+  const ranges: string[] = [];
+  for (let i = 0; i < selected.length; i++) {
+    const start = selected[i]!.verse;
+    let end = start;
+    while (i + 1 < selected.length && selected[i + 1]!.verse === end + 1) {
+      i++;
+      end = selected[i]!.verse;
+    }
+    ranges.push(start === end ? `${start}` : `${start}–${end}`);
+  }
+  return { selected, summaryLabel: `relevant verses ${ranges.join(", ")} of ${verses.length}` };
+}
+
   // =========================================================================
   // GATE 3X: OPERATION-AWARE CROSS-SCRIPTURAL & MULTI-PASSAGE REASONING ENGINE
   // (NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001)
   // Handles OT <-> NT quotations, composite quotes, prophecy-fulfillment,
   // multi-passage comparisons, parallel accounts, textual variants (MT vs LXX),
-  // original-language Hebrew/Greek comparisons, and Knowledge Graph expansion.
+  // original-language Hebrew/Greek comparisons, Knowledge Graph expansion,
+  // chronological calculations (Daniel 9), and multi-task theological investigations.
   // =========================================================================
-  if (decomposition.isCrossScriptural && decomposition.allAnchorRefs.some((r) => r.valid && r.book && r.chapter !== null)) {
+  if (
+    (decomposition.isCrossScriptural || decomposition.isMultiTaskInvestigation) &&
+    decomposition.allAnchorRefs.some((r) => r.valid && r.book && r.chapter !== null)
+  ) {
     const primaryTrans: PublicDomainTranslation = requestedPublic[0] || "KJV";
     const validAnchors = decomposition.allAnchorRefs.filter((r) => r.valid && r.book && r.chapter !== null);
+    const pastoralContext = detectPastoralSufferingContext(q);
+    const chronologyContext = detectChronologicalComputationNeed(q);
+
+    // Track explicitly requested verses per book+chapter so whole-chapter display ALWAYS prioritizes them!
+    const priorityVersesByChapter = new Map<string, number[]>();
+    for (const r of decomposition.explicitRefs) {
+      if (r.valid && r.book && r.chapter !== null && r.startVerse !== null) {
+        const key = `${r.book.code}:${r.chapter}`;
+        const list = priorityVersesByChapter.get(key) || [];
+        const end = r.endVerse ?? r.startVerse;
+        for (let v = r.startVerse; v <= end; v++) list.push(v);
+        priorityVersesByChapter.set(key, list);
+      }
+    }
 
     // 1. Query PostgreSQL Knowledge Graph & TSK Cross-References for EVERY anchor passage
     const [allCrossRefsBatches, allGraphEdgeBatches] = await Promise.all([
@@ -563,11 +665,39 @@ export async function answerLiveBibleQuery(
       wantsNtFulfillmentLookup: decomposition.wantsNtFulfillmentLookup,
     });
 
+    // If pastoral/suffering query touches unanswered prayer, also retrieve key unanswered-prayer passages from PostgreSQL
+    const passagesToFetch = [...bundle.allPassagesToFetch];
+    if (pastoralContext.isPastoralSuffering && /\bunanswered\s+prayer/i.test(q)) {
+      for (const refStr of pastoralContext.recommendedSupportingRefs.slice(0, 3)) {
+        const parsedSupp = extractPrimaryBibleReference(refStr);
+        if (
+          parsedSupp &&
+          parsedSupp.valid &&
+          !passagesToFetch.some((p) => p.canonicalRef.toLowerCase() === parsedSupp.canonicalRef.toLowerCase())
+        ) {
+          passagesToFetch.push(parsedSupp);
+        }
+      }
+    }
+
+    // Avoid displaying a separate single-verse passage block when its parent whole chapter is ALREADY in passagesToFetch
+    // (we still keep its verse numbers in priorityVersesByChapter so the parent chapter highlights it!)
+    const chaptersInFetch = new Set(
+      passagesToFetch
+        .filter((r) => r.startVerse === null && r.book && r.chapter !== null)
+        .map((r) => `${r.book!.code}:${r.chapter}`),
+    );
+    const dedupedPassagesToFetch = passagesToFetch.filter((r) => {
+      if (r.startVerse !== null && r.book && r.chapter !== null && chaptersInFetch.has(`${r.book.code}:${r.chapter}`)) {
+        return false;
+      }
+      return true;
+    });
+
     // 3. Retrieve EVERY explicit and connected passage verbatim from PostgreSQL
     const fetchedEntries = (
       await Promise.all(
-        bundle.allPassagesToFetch.map(async (ref) => {
-          // For full-chapter comparisons like Exodus 12 (51 verses), keep focused key verses if > 18 verses while retaining chapter context
+        dedupedPassagesToFetch.map(async (ref) => {
           const fetched = await fetchLiveBiblePassage(ref, [primaryTrans]);
           return fetched ? { ref, fetched } : null;
         }),
@@ -587,17 +717,23 @@ export async function answerLiveBibleQuery(
             : primaryTrans === "WEB"
               ? fetched.webVerses
               : fetched.kjvVerses;
-        // NEVER truncate explicit verse ranges up to 35 verses (e.g. Genesis 22:1-18, Romans 3:21-31, James 2:14-26).
-        // Only cap whole-chapter requests > 18 verses (e.g. Exodus 12 with 51 verses).
-        const shouldCap = (ref.startVerse === null && transVerses.length > 18) || transVerses.length > 35;
-        const capCount = ref.startVerse === null ? 16 : 35;
-        const displayVerses = shouldCap ? transVerses.slice(0, capCount) : transVerses;
-        const capNote = shouldCap
-          ? `\n> *(Showing key opening verses 1–${capCount} of ${transVerses.length} from ${fetched.reference}; full chapter verified in PostgreSQL.)*`
-          : "";
+
+        let displayVerses = transVerses;
+        let selectionNote = "";
+        if (ref.startVerse === null && transVerses.length > 18) {
+          // Relevance-based selection (NEVER arbitrary first-16 truncation!)
+          const prio = ref.book && ref.chapter !== null ? priorityVersesByChapter.get(`${ref.book.code}:${ref.chapter}`) || [] : [];
+          const { selected, summaryLabel } = selectRelevantChapterVerses(transVerses, q, prio, 18);
+          displayVerses = selected;
+          selectionNote = `\n> *(Selected ${summaryLabel} by theological relevance; all ${transVerses.length} verses of ${fetched.reference} retrieved and verified in PostgreSQL.)*`;
+        } else if (transVerses.length > 35) {
+          displayVerses = transVerses.slice(0, 35);
+          selectionNote = `\n> *(Showing verses 1–35 of ${transVerses.length} from ${fetched.reference}; full passage verified in PostgreSQL.)*`;
+        }
+
         const testamentLabel = ref.book?.testament === "Old Testament" ? "Old Testament" : "New Testament";
         passageBlocks.push(
-          `### ${testamentLabel} — ${fetched.reference} (${primaryTrans})\n${displayVerses.map((v) => `> **${v.chapter}:${v.verse}** ${v.text}`).join("\n")}${capNote}`,
+          `### ${testamentLabel} — ${fetched.reference} (${primaryTrans})\n${displayVerses.map((v) => `> **${v.chapter}:${v.verse}** ${v.text}`).join("\n")}${selectionNote}`,
         );
         for (const v of fetched.dbVerses) {
           allDbVerses.push(v);
@@ -665,8 +801,10 @@ export async function answerLiveBibleQuery(
       const contextualMorphology = getContextualMorphologyForTerms(
         relevantStrongsForReport.map((s) => s.strongs_id),
         decomposition.requestedOriginalTerms,
+        q,
       );
       const scholarshipBlock = buildScholarshipDisciplineBlock({
+        question: q,
         perspective,
         morphologyEntries: contextualMorphology,
       });
@@ -681,6 +819,7 @@ export async function answerLiveBibleQuery(
           : "CANONICAL BOUNDS CHECKED";
 
       const retrievedRefLabels = fetchedEntries.map((e) => e.fetched.reference);
+      // Report Strong's Lexicon Retrieval SEPARATELY from Contextual Morphological Analysis (Audit Test 10 Defect 3!)
       const operationLedger: OperationExecutionRecord[] = [
         {
           operation: "SCRIPTURE_RETRIEVAL",
@@ -690,9 +829,35 @@ export async function answerLiveBibleQuery(
         ...(originalLanguageSources.length > 0
           ? [
               {
-                operation: "ORIGINAL_LANGUAGE_MORPHOLOGY",
+                operation: "STRONGS_LEXICON_RETRIEVAL",
                 status: "EXECUTED" as const,
-                evidence: `${originalLanguageSources.length} PostgreSQL Strong's entries + ${contextualMorphology.length} contextual morphology profiles`,
+                evidence: `${originalLanguageSources.length} PostgreSQL Strong's lexicon entries retrieved`,
+              },
+            ]
+          : []),
+        {
+          operation: "CONTEXTUAL_MORPHOLOGY_ANALYSIS",
+          status: contextualMorphology.length > 0 ? "EXECUTED" : "SKIPPED",
+          evidence:
+            contextualMorphology.length > 0
+              ? `${contextualMorphology.length} 6-layer contextual morphology & manuscript profiles applied (${contextualMorphology.map((m) => m.strongsId).join(", ")})`
+              : "No dedicated contextual morphology profile required/matched for this query (lexicon lookup only)",
+        },
+        ...(chronologyContext.needed
+          ? [
+              {
+                operation: "CHRONOLOGICAL_MATHEMATICS",
+                status: "EXECUTED" as const,
+                evidence: "6 BC/AD chronological models computed deterministically (no year zero; solar/lunisolar vs. 360-day assumption separated)",
+              },
+            ]
+          : []),
+        ...(pastoralContext.isPastoralSuffering
+          ? [
+              {
+                operation: "PASTORAL_INTELLIGENCE",
+                status: "EXECUTED" as const,
+                evidence: "Dedicated suffering, unanswered-prayer, lament & compassionate pastoral guidance protocol applied",
               },
             ]
           : []),
@@ -737,6 +902,7 @@ export async function answerLiveBibleQuery(
           relevantStrongsForReport.length > 0
             ? `\n=== STRONG'S ORIGINAL-LANGUAGE LEXICON (POSTGRESQL bible_strongs) ===\n${relevantStrongsForReport.map((s) => `- [${s.language} ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`).join("\n")}`
             : "",
+          chronologyContext.formattedEvidenceBlock ? `\n${chronologyContext.formattedEvidenceBlock}` : "",
           "",
           scholarshipBlock,
         ]
@@ -764,8 +930,13 @@ export async function answerLiveBibleQuery(
             `=== YOUR ASSIGNED TASKS (${label}) — COMPLETE EVERY ONE IN FULL ===`,
             ...tasks.map((t) => `${t.index}. ${t.text}`),
             "",
-            "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, publication-grade biblical scholarship (tables where requested, full Greek/Hebrew grammatical morphology + lexical-vs-theological distinction, explicit biblical chronology separated from scholarly historical estimates, verified primary denominational source citations without universalizing any single tradition, theological exceptions like Luke 23:42-43, and 15+ explained cross-references if assigned).",
-          ].join("\n");
+            "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, publication-grade biblical scholarship (tables where requested, 6-layer Greek/Hebrew morphology + manuscript variants + lexical-vs-theological distinction, explicit biblical chronology separated from scholarly historical estimates, verified topic-relevant primary denominational/Jewish/historical sources without universalizing any single tradition, theological exceptions, and compassionate pastoral guidance where applicable).",
+            label === "PART B" && chronologyContext.needed
+              ? "ALSO INCLUDE a dedicated `## Chronological Calculations Across Major Interpretations` section containing a clear Markdown comparison table of ALL 6 deterministic BC/AD models provided above (starting year BC, calendar assumption — explicitly contrasting 360-day prophetic-year assumption vs. historical Jewish lunisolar/solar calendar — conversion formula accounting for NO year zero, resulting target dates, and historical uncertainties), explicitly separating mathematical arithmetic from theological assumptions."
+              : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
 
         const sermonSpec = sermonTask ? parseSermonRequestSpec(q, sermonTask, { isStandaloneSermon: false }) : null;
         const sermonPromise = sermonSpec

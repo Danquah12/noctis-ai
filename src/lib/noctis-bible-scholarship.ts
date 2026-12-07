@@ -22,9 +22,16 @@ export type DenominationalPerspective =
   | "WESLEYAN_ARMINIAN"
   | "ANGLICAN";
 
+export type ScholarshipTopic =
+  | "JUSTIFICATION_FAITH_WORKS"
+  | "PROVIDENCE_SUFFERING_EVIL"
+  | "PROPHECY_ESCHATOLOGY_DANIEL"
+  | "GENERAL_THEOLOGY";
+
 export interface AuthoritativeDenominationalSource {
   tradition: string;
   perspectiveId: DenominationalPerspective;
+  topics: ScholarshipTopic[];
   primaryDocuments: string[];
   keyEmphases: string;
   distinctiveTerminology: string[];
@@ -50,9 +57,11 @@ export interface ContextualMorphologyEntry {
  * Authoritative primary denominational documents (verified historical confessional texts — zero fabrication).
  */
 export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSource[] = [
+  // ---- JUSTIFICATION, FAITH & WORKS ----
   {
     tradition: "Protestant — Lutheran",
     perspectiveId: "PROTESTANT_LUTHERAN",
+    topics: ["JUSTIFICATION_FAITH_WORKS"],
     primaryDocuments: [
       "Augsburg Confession (1530), Articles IV (Of Justification) & VI (Of New Obedience)",
       "Apology of the Augsburg Confession (1531), Article IV",
@@ -66,6 +75,7 @@ export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSo
   {
     tradition: "Protestant — Reformed",
     perspectiveId: "PROTESTANT_REFORMED",
+    topics: ["JUSTIFICATION_FAITH_WORKS"],
     primaryDocuments: [
       "Westminster Confession of Faith (1646), Chapters XI (Of Justification) & XVI (Of Good Works)",
       "Heidelberg Catechism (1563), Questions 60–64 & 86",
@@ -79,6 +89,7 @@ export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSo
   {
     tradition: "Roman Catholic",
     perspectiveId: "ROMAN_CATHOLIC",
+    topics: ["JUSTIFICATION_FAITH_WORKS"],
     primaryDocuments: [
       "Council of Trent, Session VI — Decree on Justification (1547), Chapters 7–10 & Canons 9–11, 24",
       "Catechism of the Catholic Church (1992/1997), §§1987–2020 (Grace and Justification)",
@@ -91,6 +102,7 @@ export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSo
   {
     tradition: "Eastern Orthodox",
     perspectiveId: "EASTERN_ORTHODOX",
+    topics: ["JUSTIFICATION_FAITH_WORKS"],
     primaryDocuments: [
       "St. Athanasius of Alexandria, On the Incarnation (De Incarnatione, §54)",
       "St. John Chrysostom, Homilies on the Epistle to the Romans (esp. Homily VII on Rom 3)",
@@ -104,6 +116,7 @@ export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSo
   {
     tradition: "Anglican",
     perspectiveId: "ANGLICAN",
+    topics: ["JUSTIFICATION_FAITH_WORKS"],
     primaryDocuments: [
       "Thirty-Nine Articles of Religion (1563/1571), Articles XI (Of the Justification of Man) & XII (Of Good Works)",
       "Book of Homilies (1547), Homily of Salvation",
@@ -115,6 +128,7 @@ export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSo
   {
     tradition: "Wesleyan-Arminian / Methodist",
     perspectiveId: "WESLEYAN_ARMINIAN",
+    topics: ["JUSTIFICATION_FAITH_WORKS"],
     primaryDocuments: [
       "John Wesley, Standard Sermons: 'Salvation by Faith' (1738) & 'Justification by Faith' (1746)",
       "Articles of Religion of the Methodist Church (1784), Articles IX–X",
@@ -122,6 +136,117 @@ export const AUTHORITATIVE_DENOMINATIONAL_SOURCES: AuthoritativeDenominationalSo
     keyEmphases:
       "Prevenient grace enables free human response in faith; justification by faith alone is paired with the new birth and ongoing sanctification ('faith working by love'), recognizing that faith can be shipwrecked if persisted disobedience replaces living trust.",
     distinctiveTerminology: ["prevenient grace", "justifying faith", "Christian perfection / entire sanctification", "faith working by love"],
+  },
+
+  // ---- PROVIDENCE, SUFFERING, THEODICY & EVIL (Topic-Ranked for Test 10!) ----
+  {
+    tradition: "Reformed / Calvinist (Providence & Suffering)",
+    perspectiveId: "PROTESTANT_REFORMED",
+    topics: ["PROVIDENCE_SUFFERING_EVIL"],
+    primaryDocuments: [
+      "Westminster Confession of Faith (1646), Chapter III (Of God's Eternal Decree) & Chapter V (Of Providence, esp. V.4 on God's permissive decree without being the author of sin)",
+      "Heidelberg Catechism (1563), Questions 26–28 (Fatherly Providence & Patience in Adversity)",
+      "John Calvin, Institutes of the Christian Religion (1559), Book I, Chapters 16–18",
+    ],
+    keyEmphases:
+      "God sovereignly governs all creatures and actions—including permitting sin and suffering for wise, holy purposes—without being the author or approver of evil, sustaining believers through secondary causes and affliction.",
+    distinctiveTerminology: ["sovereign providence", "permissive decree", "compatibilism", "concurrence"],
+  },
+  {
+    tradition: "Roman Catholic (Providence, Evil & Redemptive Suffering)",
+    perspectiveId: "ROMAN_CATHOLIC",
+    topics: ["PROVIDENCE_SUFFERING_EVIL"],
+    primaryDocuments: [
+      "Catechism of the Catholic Church (CCC), §§302–314 (Providence and the Scandal of Evil) & §§1500–1505 (Illness & Suffering)",
+      "St. Thomas Aquinas, Summa Theologiae, Part I, Q. 22 (Providence) & Q. 48–49 (Evil as Privation of Good)",
+      "St. Augustine, Enchiridion §§11–13 (God brings good out of evil)",
+      "Pope John Paul II, Salvifici Doloris (1984 — Apostolic Letter on the Christian Meaning of Human Suffering)",
+    ],
+    keyEmphases:
+      "Evil is a privation of due good (privatio boni) permitted to respect creaturely freedom; God never directly wills moral evil, yet brings greater good out of suffering, uniting believers' afflictions redemptively with the Cross of Christ.",
+    distinctiveTerminology: ["privatio boni", "antecedent vs. consequent will", "redemptive suffering", "divine providence"],
+  },
+  {
+    tradition: "Eastern Orthodox (Free Will, Ancestral Corruption & Therapeutic Suffering)",
+    perspectiveId: "EASTERN_ORTHODOX",
+    topics: ["PROVIDENCE_SUFFERING_EVIL"],
+    primaryDocuments: [
+      "St. John of Damascus, Exact Exposition of the Orthodox Faith, Book II Ch. 29 (Providence) & Book IV Ch. 19–21 (God is not the cause of evil)",
+      "St. Irenaeus of Lyons, Against Heresies, Book IV, Chapters 37–39 (Human Freedom & Spiritual Maturation)",
+      "St. Basil the Great, Homily 'That God Is Not the Author of Evils'",
+    ],
+    keyEmphases:
+      "Strongly rejects any notion that God originates evil; distinguishes God's good antecedent will from His permissive concession to creaturely freedom in a fallen, mortal cosmos, emphasizing Christ's descent into suffering to heal and deify creation.",
+    distinctiveTerminology: ["antecedent vs. permissive will", "ancestral corruption/mortality", "soul-making / spiritual maturation", "Christus Victor"],
+  },
+  {
+    tradition: "Wesleyan-Arminian / Free-Will Theodicy",
+    perspectiveId: "WESLEYAN_ARMINIAN",
+    topics: ["PROVIDENCE_SUFFERING_EVIL"],
+    primaryDocuments: [
+      "Jacob Arminius, Declaration of Sentiments (1608, on Divine Providence and Permission of Sin)",
+      "John Wesley, Sermon 'On Divine Providence' (1786) & 'The General Deliverance' (1781)",
+    ],
+    keyEmphases:
+      "Affirms libertarian human freedom enabled by prevenient grace; God permits moral evil rather than decreeing it so genuine love and obedience remain possible, while actively working redemptively within suffering without micromanaging evil acts.",
+    distinctiveTerminology: ["libertarian free will", "permissive providence", "prevenient grace", "cosmic deliverance"],
+  },
+
+  // ---- PROPHECY, DANIEL 9 & JEWISH/CHRISTIAN COMPARATIVE SOURCES (Topic-Ranked for Test 11!) ----
+  {
+    tradition: "Classical & Medieval Jewish Interpretation (Daniel 9)",
+    perspectiveId: "NEUTRAL_COMPARATIVE",
+    topics: ["PROPHECY_ESCHATOLOGY_DANIEL"],
+    primaryDocuments: [
+      "Seder Olam Rabbah, Chapter 28 (Classical Rabbinic Chronology: 70 yrs exile + 420 yrs Second Temple = 490 yrs to AD 70)",
+      "Babylonian Talmud, Megillah 11b–12a & Nazir 32b",
+      "Rashi (Rabbi Shlomo Yitzchaki, 11th c.), Commentary on Daniel 9:24–27 (identifies 'anointed ruler' with Cyrus / later Agrippa II & links cutting off to destruction of Second Temple in AD 70)",
+      "Abraham ibn Ezra (12th c.), Commentary on Daniel 9 (discusses Cyrus/Zerubbabel & Nehemiah/High Priests)",
+    ],
+    keyEmphases:
+      "Reads Hebrew 'mashiach' (anointed one — without definite article) as historical anointed leaders (e.g., Cyrus, Joshua the High Priest, Onias III, or King Agrippa II) rather than Jesus of Nazareth, connecting the 70 weeks directly to the Second Temple era culminating in Rome's destruction of Jerusalem in AD 70.",
+    distinctiveTerminology: ["mashiach (anointed leader)", "atnach accent division (7 weeks vs. 62 weeks)", "Seder Olam chronology", "Second Temple era"],
+  },
+  {
+    tradition: "Traditional Christian Messianic Interpretation (Daniel 9)",
+    perspectiveId: "PROTESTANT_REFORMED",
+    topics: ["PROPHECY_ESCHATOLOGY_DANIEL"],
+    primaryDocuments: [
+      "Eusebius of Caesarea, Demonstratio Evangelica (Book VIII, Ch. 2 — 4th c. messianic chronology)",
+      "St. Jerome, Commentary on Daniel (407 AD — preserves patristic views including Africanus, Hippolytus, Eusebius, & Porphyry)",
+      "John Calvin, Lectures on the Book of Daniel (1561 — christological fulfillment culminating in Christ's ministry & AD 70)",
+    ],
+    keyEmphases:
+      "Identifies 'Messiah the Prince' (Dan 9:25–26) with Jesus Christ, His being 'cut off' with the crucifixion (atoning death), the 'covenant confirmed with many' (v. 27) with the New Covenant making animal sacrifices obsolete, and the destruction of city and sanctuary (v. 26) with Rome under Titus in AD 70.",
+    distinctiveTerminology: ["Artaxerxes 457 BC decree (Ezra 7)", "Christ's crucifixion & New Covenant", "cessation of sacrifice", "AD 70 Roman destruction"],
+  },
+  {
+    tradition: "Futurist / Dispensationalist Interpretation (Daniel 9)",
+    perspectiveId: "PROTESTANT_REFORMED",
+    topics: ["PROPHECY_ESCHATOLOGY_DANIEL"],
+    primaryDocuments: [
+      "St. Hippolytus of Rome, Commentary on Daniel (early 3rd c. — early patristic antecedent of a future final week)",
+      "Sir Robert Anderson, The Coming Prince (1894 — 445 BC + 173,880 days using 360-day prophetic year)",
+      "Harold W. Hoehner, Chronological Aspects of the Life of Christ (1977 — 444 BC + 173,880 days to AD 33)",
+      "John F. Walvoord, Daniel: The Key to Prophetic Revelation (1971)",
+    ],
+    keyEmphases:
+      "Places a parenthetical Church Age gap between week 69 (Christ's Triumphal Entry/crucifixion) and week 70 (a future 7-year Tribulation), attributing the 7-year covenant and mid-week abomination of desolation (v. 27) to a future Antichrist figure linked with Matthew 24:15 and Revelation 11–13.",
+    distinctiveTerminology: ["360-day prophetic year", "parenthetical gap", "70th week Tribulation", "Antichrist covenant"],
+  },
+  {
+    tradition: "Historical-Critical / Maccabean Interpretation (Daniel 9)",
+    perspectiveId: "NEUTRAL_COMPARATIVE",
+    topics: ["PROPHECY_ESCHATOLOGY_DANIEL"],
+    primaryDocuments: [
+      "Porphyry of Tyre (3rd c. AD, preserved in Jerome's Commentary on Daniel — earliest recorded Maccabean reading)",
+      "1 Maccabees 1:54 & 4:52–54 (Historical account of Antiochus IV Epiphanes's 'abomination of desolation' in 167–164 BC)",
+      "John J. Collins, Daniel: A Commentary on the Book of Daniel (Hermeneia, 1993)",
+      "James A. Montgomery, A Critical and Exegetical Commentary on the Book of Daniel (ICC, 1927)",
+    ],
+    keyEmphases:
+      "Dates the final compilation of Daniel to ~167–164 BC during the Maccabean crisis; reads the 7 weeks as 587→538 BC (to Cyrus/Joshua), the 62 weeks as a schematic span to 171 BC (murder of High Priest Onias III — 'an anointed one cut off'), and the final half-week as Antiochus IV Epiphanes halting Temple sacrifices (167–164 BC).",
+    distinctiveTerminology: ["vaticinium ex eventu", "Onias III (171 BC)", "Antiochus IV Epiphanes (167–164 BC)", "schematic sabbatical chronology"],
   },
 ];
 
@@ -313,7 +438,154 @@ export const CONTEXTUAL_MORPHOLOGY_BANK: ContextualMorphologyEntry[] = [
     ],
     lexicalVsTheologicalNote: "Distinguish Hebrew lexical range (ʿalmāh) from the LXX translation choice (parthénos) and Matthew 1:23's Christological fulfillment claim.",
   },
+  {
+    strongsId: "G4903",
+    language: "Greek",
+    lemma: "συνεργέω",
+    transliteration: "synergéō",
+    partOfSpeech: "Verb — Contract (-έω)",
+    lexicalRange: "To work together, cooperate, assist in working, or contribute toward a result.",
+    contextualForms: [
+      {
+        passageRef: "Romans 8:28",
+        inflectedForm: "πάντα συνεργεῖ εἰς ἀγαθόν (TR/Sinaiticus) vs. πάντα συνεργεῖ ὁ θεὸς εἰς ἀγαθόν (P46/Vaticanus B/Alexandrinus A)",
+        parsing: "Present active indicative, 3rd person singular",
+        syntacticalRole:
+          "CRITICAL TEXTUAL & SYNTACTICAL NOTE: Early Alexandrian manuscripts (P46, B, A) include ὁ θεός ('God') as explicit subject ('God works all things together for good'); Sinaiticus (ℵ), Byzantine/TR, and KJV omit ὁ θεός, making neuter plural πάντα ('all things') the grammatical subject (taking singular verb in Greek grammar) or implying God/the Spirit from v. 27.",
+      },
+    ],
+    lexicalVsTheologicalNote:
+      "The present active indicative tense alone does NOT establish a specific doctrine of ongoing divine cooperation; both the manuscript variant (presence/absence of ὁ θεός) and the theological context of Romans 8:28–30 (conformance to Christ's image, not guaranteed earthly comfort) must be distinguished from bare morphology.",
+  },
+  {
+    strongsId: "H7620",
+    language: "Hebrew",
+    lemma: "שָׁבוּעַ",
+    transliteration: "shābûaʿ",
+    partOfSpeech: "Noun — Masculine plural (שָׁבֻעִים שִׁבְעִים, shābuʿîm shibʿîm)",
+    lexicalRange: "Literally a 'seven' or 'heptad' (group of seven — most commonly seven days, i.e., a week, but also seven years as in Gen 29:27 & Lev 25:8 sabbatical cycles).",
+    contextualForms: [
+      {
+        passageRef: "Daniel 9:24",
+        inflectedForm: "שָׁבֻעִים שִׁבְעִים נֶחְתַּךְ",
+        parsing: "Masculine plural noun + numeral + Niphal perfect 3rd masculine singular (נֶחְתַּךְ, 'is decreed / cut out')",
+        syntacticalRole: "Literally 'seventy sevens are decreed'; uses masculine plural suffix -îm (rather than usual feminine plural -ôt for calendar weeks), signaling heptads of years (70 × 7 = 490 years) echoing Jeremiah's 70 years and Leviticus 25–26 sabbatical jubilees.",
+      },
+    ],
+    lexicalVsTheologicalNote: "Lexically means 'seventy sevens'; interpreting each 'seven' as 7 years (490 years) is standard across Jewish and Christian exegesis, while choosing literal solar years vs. 360-day prophetic years vs. schematic/symbolic periods is a theological/historical decision.",
+  },
+  {
+    strongsId: "H4899",
+    language: "Hebrew",
+    lemma: "מָשִׁיחַ",
+    transliteration: "māšîaḥ",
+    partOfSpeech: "Adjective/Noun — Masculine singular (anarthrous — NO definite article)",
+    lexicalRange: "Anointed one — applied in the Hebrew Bible to kings (Saul, David, Cyrus in Isa 45:1), high priests (Lev 4:3), and prophets.",
+    contextualForms: [
+      {
+        passageRef: "Daniel 9:25",
+        inflectedForm: "עַד־מָשִׁיחַ נָגִיד שָׁבֻעִים שִׁבְעָה ֑ וְשָׁבֻעִים שִׁשִּׁים וּשְׁנַיִם",
+        parsing: "Anarthrous masculine singular noun + נָגִיד ('prince/leader') with Masoretic atnach disjunctive accent after 'seven weeks'",
+        syntacticalRole:
+          "CRITICAL PUNCTUATION NOTE: Because the Masoretic Text places an atnach pause after 'seven weeks' (v. 25), Jewish and historical-critical translations read TWO separate periods ('until an anointed prince: seven weeks; and for sixty-two weeks it shall be rebuilt'), whereas KJV/traditional Christian translations join 'seven weeks and threescore and two weeks' (69 weeks) leading to 'Messiah the Prince'.",
+      },
+      {
+        passageRef: "Daniel 9:26",
+        inflectedForm: "יִכָּרֵת מָשִׁיחַ וְאֵין לוֹ",
+        parsing: "Niphal imperfect 3rd masculine singular (כָּרַת H3772, 'shall be cut off') + anarthrous מָשִׁיחַ + וְאֵין לוֹ ('and have nothing / not for himself')",
+        syntacticalRole: "Niphal passive indicates violent removal or judicial/covenantal cutting off; וְאֵין לוֹ is syntactically terse ('and there is nothing to him' / 'no successor' / KJV 'but not for himself').",
+      },
+    ],
+    lexicalVsTheologicalNote: "Anarthrous māšîaḥ does not automatically mean 'the eschatological Messiah'; identifying the figure(s) as Jesus Christ vs. Cyrus/Joshua + Onias III vs. Agrippa II is an interpretive divergence grounded in punctuation and historical framework.",
+  },
+  {
+    strongsId: "H8251",
+    language: "Hebrew",
+    lemma: "שִׁקּוּץ",
+    transliteration: "šiqqûṣ",
+    partOfSpeech: "Noun — Masculine plural (שִׁקּוּצִים מְשֹׁמֵם, paired with Polel participle of שָׁמֵם H8074)",
+    lexicalRange: "Detestable thing, idolatrous abomination; paired with מְשֹׁמֵם ('appalling / causing desolation'), rendered in Greek LXX & Matthew 24:15 as βδέλυγμα τῆς ἐρημώσεως ('abomination of desolation').",
+    contextualForms: [
+      {
+        passageRef: "Daniel 9:27",
+        inflectedForm: "וְעַל כְּנַף שִׁקּוּצִים מְשֹׁמֵם",
+        parsing: "Construct noun ('wing/overspreading') + plural noun + Polel masculine singular participle",
+        syntacticalRole: "Connects intertextually to Daniel 11:31, 12:11, 1 Maccabees 1:54 (Antiochus IV, 167 BC), Matthew 24:15 / Mark 13:14 (AD 70 Roman standards / eschatological sign), and Revelation 13.",
+      },
+    ],
+    lexicalVsTheologicalNote: "Lexically denotes an idolatrous desecration causing horror/desolation; assigning it to 167 BC (Antiochus IV), AD 70 (Rome), or a future Antichrist is an eschatological interpretation.",
+  },
 ];
+
+/**
+ * Classify the dominant theological topic of a query so denominational primary sources
+ * are strictly relevance-ranked (never dumping justification sources into suffering or Daniel 9!).
+ */
+export function detectScholarshipTopic(question: string): ScholarshipTopic {
+  const q = question.toLowerCase();
+  if (/\bdaniel\s+9|seventy\s+weeks|70\s+weeks|490\s+years|antiochus|abomination\s+of\s+desolation|eschatolog|prophecy\s+of\s+the\s+seventy\b/i.test(q)) {
+    return "PROPHECY_ESCHATOLOGY_DANIEL";
+  }
+  if (/\b(suffer(?:ing|s)?|evil|theodicy|providence|unanswered\s+prayer|wicked\s+(?:people\s+)?(?:sometimes\s+)?prosper|job'?s?\s+suffering|psalm\s+73|romans\s+8\s*:\s*28|cancer|bereavement|prosperity\s+gospel|free\s+will|lament)\b/i.test(q)) {
+    return "PROVIDENCE_SUFFERING_EVIL";
+  }
+  if (/\b(justif(?:ied|ication)|romans\s+3\s*:\s*28|james\s+2\s*:\s*24|faith\s+(?:alone|and\s+works|without\s+works)|sola\s+fide)\b/i.test(q)) {
+    return "JUSTIFICATION_FAITH_WORKS";
+  }
+  return "GENERAL_THEOLOGY";
+}
+
+export function selectRelevantDenominationalSources(question: string): AuthoritativeDenominationalSource[] {
+  const topic = detectScholarshipTopic(question);
+  if (topic === "GENERAL_THEOLOGY") {
+    return AUTHORITATIVE_DENOMINATIONAL_SOURCES.filter((s) => s.topics.includes("PROVIDENCE_SUFFERING_EVIL")).slice(0, 4);
+  }
+  return AUTHORITATIVE_DENOMINATIONAL_SOURCES.filter((s) => s.topics.includes(topic));
+}
+
+export function detectPastoralSufferingContext(question: string): {
+  isPastoralSuffering: boolean;
+  recommendedSupportingRefs: string[];
+  pastoralProtocolBlock: string;
+} {
+  const q = question.toLowerCase();
+  const isPastoralSuffering =
+    /\b(suffer(?:ing|s)?|unanswered\s+prayer|cancer|illness|disease|bereavement|grief|imprisonment|financial\s+hardship|trauma|pastoral\s+application|why\s+does\s+god\s+allow|wicked.*prosper)\b/i.test(
+      q,
+    );
+
+  if (!isPastoralSuffering) {
+    return { isPastoralSuffering: false, recommendedSupportingRefs: [], pastoralProtocolBlock: "" };
+  }
+
+  const recommendedSupportingRefs = [
+    "2 Corinthians 12:7-9",
+    "Matthew 26:39-44",
+    "Hebrews 11:35-38",
+    "Psalm 13:1-2",
+    "Habakkuk 1:2-4",
+  ];
+
+  const pastoralProtocolBlock = [
+    "=== DEDICATED PASTORAL INTELLIGENCE & UNANSWERED-PRAYER PROTOCOL ===",
+    "1. KEY UNANSWERED-PRAYER & LAMENT SCRIPTURES TO INTEGRATE (QUOTE ACCURATELY FROM VERIFIED POSTGRESQL TEXT):",
+    "   - 2 Corinthians 12:7–9 (Paul pleads three times for thorn removal; God answers 'My grace is sufficient for thee')",
+    "   - Matthew 26:39–44 (Jesus prays in Gethsemane 'let this cup pass from me: nevertheless not as I will')",
+    "   - Hebrews 11:35–38 (faithful saints tortured/imprisoned without earthly deliverance)",
+    "   - Psalm 13:1–2, Psalm 22:1–2, Habakkuk 1:2–4 (biblical lament over divine silence and injustice)",
+    "2. CONCRETE COMPASSIONATE PASTORAL APPLICATION (NEVER ABSTRACT OR COLD):",
+    "   - Illness / Cancer: Explicitly affirm that cancer or chronic illness is NOT evidence of divine abandonment or insufficient faith; seeking competent medical treatment is fully compatible with prayer and Christian faith.",
+    "   - Bereavement / Grief: Explicitly affirm that grieving the loss of a loved one is biblical (Jesus wept, John 11:35), NEVER spiritual weakness.",
+    "   - Imprisonment: Explicitly affirm that incarceration does NOT erase human dignity or God's presence.",
+    "   - Financial Hardship: Explicitly affirm that poverty or hardship is NOT necessarily divine punishment.",
+    "   - Unanswered Prayers & Lament: Affirm that Christians may bring raw sorrow, confusion, and lament honestly before God without abandoning faith.",
+    "3. EPISTEMIC HUMILITY & BOUNDARIES:",
+    "   - NEVER presume to know God's hidden specific reason for permitting any individual's suffering.",
+    "   - Explicitly distinguish spiritual/pastoral encouragement from licensed medical, psychological, or legal guidance.",
+  ].join("\n");
+
+  return { isPastoralSuffering, recommendedSupportingRefs, pastoralProtocolBlock };
+}
 
 /**
  * Detect whether the user requested a specific denominational perspective or neutral comparative mode.
@@ -333,11 +605,12 @@ export function detectRequestedDenominationalPerspective(question: string): Deno
 }
 
 /**
- * Match contextual morphological entries for requested Strong's IDs or transliterated terms.
+ * Match contextual morphological entries for requested Strong's IDs, transliterated terms, OR cited passages!
  */
 export function getContextualMorphologyForTerms(
   strongsIds: string[],
   rawTerms: string[],
+  questionText = "",
 ): ContextualMorphologyEntry[] {
   const idSet = new Set(strongsIds.map((s) => s.toUpperCase()));
   const termSet = new Set(
@@ -349,6 +622,7 @@ export function getContextualMorphologyForTerms(
         .toLowerCase(),
     ),
   );
+  const qLower = questionText.toLowerCase();
 
   return CONTEXTUAL_MORPHOLOGY_BANK.filter((entry) => {
     if (idSet.has(entry.strongsId.toUpperCase())) return true;
@@ -357,36 +631,58 @@ export function getContextualMorphologyForTerms(
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-z]/gi, "")
       .toLowerCase();
-    return termSet.has(norm);
+    if (termSet.has(norm)) return true;
+    if (
+      qLower &&
+      entry.contextualForms.some((cf) => {
+        const refClean = cf.passageRef.toLowerCase().replace(/[–—]/g, "-");
+        const baseRef = refClean.split(",")[0]!.trim();
+        return (
+          qLower.includes(baseRef) ||
+          (/^daniel\s+9:2[4-7]$/.test(baseRef) && /\bdaniel\s+9\s*:\s*2[4-7]\b|seventy\s+weeks|70\s+weeks/i.test(qLower))
+        );
+      })
+    ) {
+      return true;
+    }
+    return false;
   });
 }
 
 /**
- * Build the mandatory scholarly discipline instructions injected into theological synthesis prompts.
+ * Build the mandatory scholarly discipline instructions injected into theological synthesis prompts,
+ * strictly filtered to topic-relevant denominational & historical sources!
  */
 export function buildScholarshipDisciplineBlock(params: {
+  question?: string;
   perspective: DenominationalPerspective;
   morphologyEntries: ContextualMorphologyEntry[];
 }): string {
-  const { perspective, morphologyEntries } = params;
+  const { question = "", perspective, morphologyEntries } = params;
+  const relevantSources = selectRelevantDenominationalSources(question);
+  const pastoral = detectPastoralSufferingContext(question);
+
   const lines: string[] = [
     "=== NOCTIS ADVANCED BIBLICAL SCHOLARSHIP GUARDRAILS (NOCTIS-BIBLE-SCHOLARSHIP-001) ===",
     "A. CHRONOLOGICAL & HISTORICAL PRECISION (ZERO UNSUPPORTED CLAIMS AS FACT):",
-    "   - Always explicitly distinguish: (1) EXPLICIT BIBLICAL CHRONOLOGY (what the biblical text itself states, e.g., Genesis 15:6 occurs before Isaac's birth in Genesis 21 and circumcision in Genesis 17; Galatians 3:17 notes 430 years from promise to Sinai; Genesis 22 occurs when Isaac can carry firewood — Scripture does NOT specify an exact number of years between Genesis 15 and 22), (2) SCHOLARLY HISTORICAL ESTIMATES (clearly labeled as estimates/debated ranges, e.g., Romans commonly dated ~AD 55–58; James dated by different scholars either early ~AD 45–50 or later ~AD 60s–90s), and (3) CHURCH / RELIGIOUS TRADITIONS (e.g., traditional authorship attribution).",
-    "   - NEVER state an estimated year gap (such as '30–40 years' or 'exact date') as an established biblical fact!",
-    "B. MORPHOLOGICAL & LEXICAL RIGOR:",
-    "   - Analyze grammatical tense, voice, mood, case, number, gender, and syntactical role in context (e.g., present passive infinitive vs. indicative, genitive/dative prepositional contrasts, anarthrous vs. articular nouns).",
-    "   - Explicitly distinguish LEXICAL DEFINITION (semantic range in Koine Greek / Biblical Hebrew) from THEOLOGICAL INTERPRETATION.",
-    "C. NEUTRAL COMPARATIVE THEOLOGY, PRIMARY SOURCES & EXCEPTIONS:",
+    "   - Always explicitly distinguish: (1) EXPLICIT BIBLICAL CHRONOLOGY (what the biblical text itself states), (2) SCHOLARLY HISTORICAL ESTIMATES (clearly labeled as estimates/debated ranges with calendar assumptions), and (3) CHURCH / RELIGIOUS TRADITIONS.",
+    "   - NEVER state an estimated date, year gap, or calendar assumption as an established biblical fact!",
+    "B. 6-LAYER MORPHOLOGICAL & TEXTUAL RIGOR:",
+    "   - Explicitly distinguish: (1) Morphological parsing (tense, voice, mood, case, number, gender), (2) Lexical meaning, (3) Syntactical options/subjects, (4) Manuscript evidence & variants (e.g., P46/B vs. TR on Romans 8:28; Masoretic atnach accent on Daniel 9:25), (5) Theological interpretation, and (6) Scholarly uncertainty.",
+    "C. NEUTRAL COMPARATIVE THEOLOGY & TOPIC-RELEVANT PRIMARY SOURCES:",
     perspective === "NEUTRAL_COMPARATIVE"
-      ? "   - Active Perspective Mode: NEUTRAL COMPARATIVE THEOLOGY. NEVER present Protestant, Roman Catholic, or Eastern Orthodox interpretations as universally accepted across Christianity."
-      : `   - Active Perspective Mode: ${perspective} (while still fairly noting major alternative Christian interpretations without caricature).`,
-    "   - Cite verified authoritative primary denominational documents (e.g., Augsburg Confession 1530 Art. IV/VI, Westminster Confession 1646 Ch. XI/XVI, Heidelberg Catechism Q. 60–64/86, Council of Trent Session VI 1547, Catechism of the Catholic Church §§1987–2020, Joint Declaration on the Doctrine of Justification 1999, Synod of Jerusalem / Confession of Dositheus 1672 Decree XIII, St. John Chrysostom / St. Athanasius).",
-    "   - Always identify theological EXCEPTIONS, contextual limitations, and competing scholarly interpretations (e.g., deathbed conversion / the penitent thief in Luke 23:42–43 as an exception showing saving faith without opportunity for extended works; Reformation vs. New Perspective on Paul on 'works of the law'; whether Abraham's justification in James 2:21 is evidential vs. transformative/final).",
+      ? "   - Active Perspective Mode: NEUTRAL COMPARATIVE THEOLOGY. NEVER present any single Christian or Jewish tradition's view as universally accepted."
+      : `   - Active Perspective Mode: ${perspective} (while fairly noting major alternative interpretations without caricature).`,
+    "   - Cite ONLY topic-relevant primary documents below (NEVER cite justification documents for suffering/providence or prophecy questions!).",
+    "   - Always identify theological EXCEPTIONS, contextual limitations, and competing interpretations (e.g., the penitent thief in Luke 23:42–43 for saving faith without extended opportunity for works, or disputed historical/chronological gaps in prophecy).",
   ];
 
+  if (pastoral.pastoralProtocolBlock) {
+    lines.push("", pastoral.pastoralProtocolBlock);
+  }
+
   if (morphologyEntries.length > 0) {
-    lines.push("", "=== CONTEXTUAL MORPHOLOGY REFERENCE DATA (USE ACCURATELY) ===");
+    lines.push("", "=== CONTEXTUAL MORPHOLOGY REFERENCE DATA (6-LAYER EVIDENCE) ===");
     for (const m of morphologyEntries) {
       lines.push(
         `- ${m.strongsId} ${m.lemma} (${m.transliteration}) [${m.language} · ${m.partOfSpeech}]: Lexical range: ${m.lexicalRange}`,
@@ -398,8 +694,8 @@ export function buildScholarshipDisciplineBlock(params: {
     }
   }
 
-  lines.push("", "=== VERIFIED PRIMARY DENOMINATIONAL SOURCES (CITE ACCURATELY — ZERO FABRICATION) ===");
-  for (const src of AUTHORITATIVE_DENOMINATIONAL_SOURCES.slice(0, 4)) {
+  lines.push("", "=== TOPIC-RELEVANT VERIFIED PRIMARY SOURCES (CITE ACCURATELY — ZERO FABRICATION) ===");
+  for (const src of relevantSources.slice(0, 5)) {
     lines.push(`- ${src.tradition}: ${src.primaryDocuments.join(" ; ")} | Emphases: ${src.keyEmphases}`);
   }
 

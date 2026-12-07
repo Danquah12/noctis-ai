@@ -27,9 +27,19 @@ import {
 import {
   AUTHORITATIVE_DENOMINATIONAL_SOURCES,
   buildScholarshipDisciplineBlock,
+  detectPastoralSufferingContext,
   detectRequestedDenominationalPerspective,
+  detectScholarshipTopic,
   getContextualMorphologyForTerms,
+  selectRelevantDenominationalSources,
 } from "./noctis-bible-scholarship.ts";
+import {
+  addYearsFromBc,
+  computeDaniel70WeeksCalculations,
+  convert360DayYearsToSolar,
+  detectChronologicalComputationNeed,
+} from "./noctis-bible-chronology.ts";
+import { deduplicateSubsumedReferences } from "./noctis-bible-cross-scriptural.ts";
 import {
   formatScriptureVerificationFooter,
   verifyScriptureResponse,
@@ -237,5 +247,66 @@ describe("NOCTIS-SERMON-001 & NOCTIS-BIBLE-SCHOLARSHIP-001 — Executable Accept
     assert.ok(op.operations.includes("KHUTBAH_SERMON_GENERATION"));
     assert.ok(op.systemGuidance.includes("sarf"));
     assert.ok(op.systemGuidance.includes("Asbab al-Nuzul"));
+  });
+
+  it("fixes Test 10 defects: topic-ranked providence sources, pastoral protocol, Romans 8:28 preserved, no unrequested SIDE_BY_SIDE_TABLE, & synergei 6-layer morphology", () => {
+    const test10 = `Why does God allow righteous people to suffer while wicked people sometimes prosper? Explain Psalm 73, Romans 8, Romans 8:28, Ecclesiastes 9:11, John 9:1-3, Luke 13:1-5, Psalm 91.
+1. Explain Job's suffering.
+2. Explain Psalm 73.
+3. Explain unanswered prayers.
+4. Explain Romans 8:28.
+5. Provide compassionate pastoral applications for cancer, bereavement, imprisonment, and financial hardship.`;
+
+    assert.equal(detectScholarshipTopic(test10), "PROVIDENCE_SUFFERING_EVIL");
+    const sources = selectRelevantDenominationalSources(test10);
+    assert.ok(sources.some((s) => s.primaryDocuments.some((d) => /Chapter V.*Providence/i.test(d))));
+    assert.ok(sources.some((s) => s.primaryDocuments.some((d) => /§§302–314/.test(d))));
+    assert.ok(!sources.some((s) => s.primaryDocuments.some((d) => /Council of Trent/i.test(d))), "Justification sources must NOT bleed into suffering/providence queries");
+
+    const pastoral = detectPastoralSufferingContext(test10);
+    assert.equal(pastoral.isPastoralSuffering, true);
+    assert.ok(pastoral.recommendedSupportingRefs.includes("2 Corinthians 12:7-9"));
+    assert.ok(pastoral.pastoralProtocolBlock.includes("medical treatment"));
+
+    const dec = decomposeBibleRequest(test10);
+    assert.ok(!dec.requiredTasks.includes("SIDE_BY_SIDE_TABLE"), "Must NOT require SIDE_BY_SIDE_TABLE when user never requested a table!");
+
+    // Explicitly requested Romans 8:28 must NOT be dropped when bare Romans 8 also appears
+    const deduped = deduplicateSubsumedReferences(dec.explicitRefs);
+    assert.ok(deduped.some((r) => r.canonicalRef === "Romans 8:28"), "Explicit Romans 8:28 must never be subsumed away by bare Romans 8");
+
+    // 6-layer Romans 8:28 synergei morphology profile including P46/B manuscript variant
+    const morph = getContextualMorphologyForTerms([], [], test10);
+    assert.ok(morph.some((m) => m.strongsId === "G4903" && /P46/i.test(m.contextualForms[0]?.inflectedForm || "")));
+  });
+
+  it("computes exact BC/AD chronology with NO year zero and separates 360-day assumption vs. solar/lunisolar calendar (Test 11 — Daniel 9:24-27)", () => {
+    // Verify exact NO year-zero arithmetic
+    assert.equal(addYearsFromBc(457, 483).label, "AD 27");
+    assert.equal(addYearsFromBc(457, 490).label, "AD 34");
+    assert.equal(addYearsFromBc(445, 483).label, "AD 39");
+    assert.equal(addYearsFromBc(444, 476).label, "AD 33");
+    assert.equal(addYearsFromBc(421, 490).label, "AD 70");
+    assert.equal(addYearsFromBc(538, 483).label, "55 BC");
+
+    // Verify exact 360-day prophetic-year conversion
+    const conv = convert360DayYearsToSolar(483);
+    assert.equal(conv.totalDays, 173880);
+    assert.equal(conv.wholeYears, 476);
+
+    const models = computeDaniel70WeeksCalculations();
+    assert.ok(models.length >= 6);
+
+    const test11 = "Conduct a comprehensive historical, mathematical, linguistic and theological investigation of Daniel's prophecy of the seventy weeks in Daniel 9:24-27.";
+    assert.equal(detectScholarshipTopic(test11), "PROPHECY_ESCHATOLOGY_DANIEL");
+    const chrono = detectChronologicalComputationNeed(test11);
+    assert.equal(chrono.needed, true);
+    assert.ok(chrono.formattedEvidenceBlock.includes("NO YEAR ZERO"));
+    assert.ok(chrono.formattedEvidenceBlock.includes("LUNISOLAR"));
+
+    const morph = getContextualMorphologyForTerms([], [], test11);
+    assert.ok(morph.some((m) => m.strongsId === "H7620"));
+    assert.ok(morph.some((m) => m.strongsId === "H4899"));
+    assert.ok(morph.some((m) => m.strongsId === "H8251"));
   });
 });

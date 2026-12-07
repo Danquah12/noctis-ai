@@ -488,9 +488,10 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
   const wantsSideBySideComparison =
     !isStandaloneSermon &&
     isCrossScriptural &&
-    (hasCompareWord || hasMultiplePassages || wantsOtSourceLookup || wantsNtFulfillmentLookup);
+    (hasCompareWord || wantsOtSourceLookup || wantsNtFulfillmentLookup || /\bside[-\s]by[-\s]side\b|\bcomparison\s+table\b/i.test(q)) &&
+    (!isMultiTaskInvestigation || /\bside[-\s]by[-\s]side\b|\bcomparison\s+table\b/i.test(q));
 
-  // Build operation-specific mandatory task checklist (NEVER require side-by-side tables for standalone sermons!)
+  // Build operation-specific mandatory task checklist (NEVER require side-by-side tables unless requested!)
   const requiredTasks: BibleTaskRequirementId[] = [];
   if (isStandaloneSermon) {
     requiredTasks.push("QUOTE_ALL_PASSAGES");
@@ -498,16 +499,20 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
     if (wantsOtSourceLookup || wantsNtFulfillmentLookup) {
       requiredTasks.push("IDENTIFY_CONNECTED_SOURCE");
     }
-    requiredTasks.push(
-      "QUOTE_ALL_PASSAGES",
-      "SIDE_BY_SIDE_TABLE",
-      "ANALYZE_DIFFERENCES_AND_OMISSIONS",
-      "HISTORICAL_CONTEXT",
-      "THEOLOGICAL_RELATIONSHIP",
-      "EVIDENCE_VS_INTERPRETATION",
-    );
-    if (wantsOriginalLanguage || wantsTextualVariants || wantsOtSourceLookup || hasMultiplePassages) {
-      requiredTasks.push("ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS");
+    requiredTasks.push("QUOTE_ALL_PASSAGES");
+    if (wantsSideBySideComparison) {
+      requiredTasks.push("SIDE_BY_SIDE_TABLE");
+    }
+    if (!isMultiTaskInvestigation) {
+      requiredTasks.push(
+        "ANALYZE_DIFFERENCES_AND_OMISSIONS",
+        "HISTORICAL_CONTEXT",
+        "THEOLOGICAL_RELATIONSHIP",
+        "EVIDENCE_VS_INTERPRETATION",
+      );
+      if (wantsOriginalLanguage || wantsTextualVariants || wantsOtSourceLookup || hasMultiplePassages) {
+        requiredTasks.push("ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS");
+      }
     }
   } else if (primaryOperation === "EXACT_QUOTATION" || primaryOperation === "TRANSLATION_COMPARISON") {
     requiredTasks.push("QUOTE_ALL_PASSAGES");
