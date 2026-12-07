@@ -180,6 +180,8 @@ const TASK_STOPWORDS = new Set([
   "analyze", "determine", "distinguish", "whether", "between", "including", "without", "using",
   "how", "what", "why", "who", "when", "where", "which", "your", "should", "must", "will",
   "other", "additional", "relevant", "common", "actual", "containing", "least", "five", "three",
+  "passages", "passage", "relates", "relate", "different", "spiritual", "side", "teachings",
+  "teaching", "addressing", "example", "events", "apparent", "supporting", "person", "possess",
 ]);
 
 /**
@@ -734,14 +736,19 @@ export function validateBibleTaskCompletion(params: {
         reason = "Original-language section missing or incomplete";
       }
     } else {
-      // General semantic section check (requires actual substantive body text >= 35 words, NEVER heading-only!)
+      // General semantic section check (requires genuine substantive body text >= 45 words, NEVER heading-only!)
       const searchSpace = bodyWords >= 20 ? bodyLower : lower;
-      const hits = nt.keyTokens.filter((tok) => searchSpace.includes(tok)).length;
-      const minNeeded = Math.max(1, Math.min(3, Math.ceil(nt.keyTokens.length * 0.45)));
-      if (bodyWords >= 35 && hits >= minNeeded) {
+      const stemMatch = (tok: string) => {
+        if (searchSpace.includes(tok)) return true;
+        if (tok.endsWith("s") && tok.length >= 5 && searchSpace.includes(tok.slice(0, -1))) return true;
+        return false;
+      };
+      const hits = nt.keyTokens.filter(stemMatch).length;
+      const minNeeded = Math.max(1, Math.min(2, Math.ceil(nt.keyTokens.length * 0.35)));
+      if (bodyWords >= 45 && (hits >= minNeeded || nt.keyTokens.length === 0)) {
         status = "COMPLETED";
         reason = `Substantive section verified (${bodyWords} words)`;
-      } else if (bodyWords >= 15 && hits >= 1) {
+      } else if (bodyWords >= 20 && hits >= 1) {
         status = "PARTIALLY_COMPLETED";
         reason = `Brief section (${bodyWords} words) — could be deeper`;
       } else if (bodyWords === 0 && hits >= minNeeded && lower.length > 1500) {

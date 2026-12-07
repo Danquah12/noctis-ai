@@ -285,10 +285,19 @@ export function evaluateSermonQuality(
   const hasTitle = spec.title
     ? new RegExp(spec.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(text)
     : /^#\s+/m.test(text);
-  const hasIntroduction = /\b(introduction|opening|welcome)\b/i.test(text);
+  const hasIntroduction =
+    /\b(introduction|opening|welcome|beloved|brothers\s+and\s+sisters|we\s+gather\s+today|grace\s+and\s+peace)\b/i.test(
+      text.slice(0, 1200),
+    );
   const pointHits =
-    text.match(/(?:^|\n)#{2,4}\s*(?:point\s*[1-6]|part\s*[1-6]|movement\s*[1-6]|[1-6]\.|[ivx]+\.)|\*\*point\s*[1-6]/gi) || [];
-  const hasDevelopedPoints = pointHits.length >= 3 || (/\bpoint\s*1\b/i.test(text) && /\bpoint\s*2\b/i.test(text) && /\bpoint\s*3\b/i.test(text));
+    text.match(
+      /(?:^|\n)#{2,4}\s*(?:point\s*[1-6]|part\s*[1-6]|movement\s*[1-6]|[1-6]\.|[ivx]+\.)|\*\*(?:point|movement|part)\s*[1-6]\b/gi,
+    ) || [];
+  const hasDevelopedPoints =
+    pointHits.length >= 3 ||
+    (/\b(?:point|movement)\s*1\b/i.test(text) &&
+      /\b(?:point|movement)\s*2\b/i.test(text) &&
+      /\b(?:point|movement)\s*3\b/i.test(text));
   const hasIllustrations =
     /\b(illustration|hypothetical|imagine\s+(?:a|two|someone|standing)|picture\s+a|consider\s+a|suppose\s+a|like\s+a\s+(?:prisoner|seed|tree|bridge|watch|gold|furnace|courtroom|storm|anchor|compass))\b/i.test(
       text,
@@ -304,11 +313,16 @@ export function evaluateSermonQuality(
       text,
     );
   const hasApplications =
-    /\b(practical\s+application|application|this\s+week|tomorrow\s+morning|in\s+your\s+(?:cell|dorm|block|home|life|walk)|how\s+do\s+we\s+live|step\s+of\s+obedience)\b/i.test(
+    /\b(practical\s+application|application|this\s+week|tomorrow\s+morning|in\s+your\s+(?:cell|dorm|block|home|life|walk)|how\s+do\s+we\s+live|step\s+of\s+obedience|daily\s+choices)\b/i.test(
       text,
     );
-  const hasConclusion = /\b(conclusion|in\s+closing|final\s+word|to\s+conclude|invitation|spiritual\s+commitment)\b/i.test(text);
-  const hasClosingPrayer = /\b(closing\s+prayer|amen)\b/i.test(text);
+  const hasClosingPrayer =
+    /\bclosing\s+prayer\b/i.test(text) ||
+    (/\blet\s+us\s+pray\b/i.test(text) && /\bamen\.?\b/i.test(text)) ||
+    (/\b(?:heavenly\s+father|lord\s+god|our\s+father)\b/i.test(text.slice(-1400)) && /\bamen\.?\b/i.test(text.slice(-300)));
+  const hasConclusion =
+    /\b(conclusion|in\s+closing|final\s+word|to\s+conclude|invitation|spiritual\s+commitment)\b/i.test(text) ||
+    (hasClosingPrayer && wordCount >= 1200 && /\b(beloved|remember|hope|eternal|christ\s+himself|grace)\b/i.test(text.slice(-2200)));
 
   const pageMatches = text.match(/(?:^|\n)#{1,3}\s*Page\s+\d+\b/gi) || [];
   const pagesDetected = pageMatches.length;
