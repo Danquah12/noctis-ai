@@ -36,6 +36,7 @@ const NoctisPluginExecutorModal = lazyWithRetry(() => import("@/components/nocti
 const MusicShelfPanel = lazyWithRetry(() => import("@/components/music/MusicShelfPanel").then((m) => ({ default: m.MusicShelfPanel })));
 const NoctisMusicDock = lazyWithRetry(() => import("@/components/music/MusicShelfPanel").then((m) => ({ default: m.NoctisMusicDock })));
 const BooksShelfPanel = lazyWithRetry(() => import("@/components/books/BooksHall").then((m) => ({ default: m.BooksShelfPanel })));
+const EcosystemShowcaseStrip = lazyWithRetry(() => import("@/components/noctis/EcosystemShowcaseStrip").then((m) => ({ default: m.EcosystemShowcaseStrip })));
 import type { FeedPost } from "@/lib/feed-data";
 import { DISTRIBUTED_PLUGINS, getPluginsForShelf, type DistributedPluginItem } from "@/lib/noctis-distributed-plugins";
 import { NoctisCodeInterpreter } from "@/components/noctis/NoctisCodeInterpreter";
@@ -4744,6 +4745,7 @@ export function NoctisDesk() {
   const [suitesExpanded, setSuitesExpanded] = useState(false);
   const [consolesExpanded, setConsolesExpanded] = useState(false);
   const [mediaExpanded, setMediaExpanded] = useState(true);
+  const [libraryExpanded, setLibraryExpanded] = useState(true);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [threatRadarOpen, setThreatRadarOpen] = useState(false);
   const [studioMenuOpen, setStudioMenuOpen] = useState(false);
@@ -8648,30 +8650,81 @@ export function NoctisDesk() {
             onClick={() => setMediaExpanded((v) => !v)}
             className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200 transition"
           >
-            <span>{"Workspace & Media (6)"}</span>
+            <span>{"Workspace & Media (4)"}</span>
             <ChevronDown className={cn("size-3 transition-transform", showMedia ? "" : "-rotate-90")} />
           </button>
           {showMedia ? (
             <div className="mt-0.5 space-y-0.5">
-              <button type="button" onClick={() => openShelf("music")} className={item(desk === "chat" && shelf === "music")}>
-                <Music2 className={cn("size-4 shrink-0 text-[#e4b86a]", playingMusic && "animate-pulse")} />
-                <span>Music</span>
-                <span className={cn("ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold", playingMusic ? "bg-[#e4b86a] text-[#0b1220]" : "bg-[#e4b86a]/15 text-[#e4b86a]")}>
-                  {playingMusic ? "LIVE" : "90+"}
-                </span>
-              </button>
-              <button type="button" onClick={() => openShelf("books")} className={item(desk === "chat" && shelf === "books")}>
-                <BookOpen className="size-4 shrink-0 text-emerald-400" />
-                <span>Books</span>
-                <span className="ml-auto rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">66+</span>
-              </button>
+              <div>
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLibraryExpanded(true);
+                      openShelf("library");
+                    }}
+                    className={cn(
+                      item(desk === "chat" && (shelf === "library" || shelf === "music" || shelf === "books")),
+                      "flex-1",
+                    )}
+                  >
+                    <Library className="size-4 shrink-0 text-[#e4b86a]" />
+                    <span>Library</span>
+                    {playingMusic ? (
+                      <span className="ml-auto rounded-full bg-[#e4b86a] px-1.5 py-0.5 text-[10px] font-semibold text-[#0b1220]">
+                        LIVE
+                      </span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={libraryExpanded ? "Collapse Library items" : "Expand Library items"}
+                    onClick={() => setLibraryExpanded((v) => !v)}
+                    className="grid size-7 shrink-0 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-zinc-100 transition"
+                  >
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 transition-transform",
+                        libraryExpanded || shelf === "library" || shelf === "music" || shelf === "books" ? "" : "-rotate-90",
+                      )}
+                    />
+                  </button>
+                </div>
+                {libraryExpanded || shelf === "library" || shelf === "music" || shelf === "books" ? (
+                  <div className="mt-0.5 ml-4 space-y-0.5 border-l border-white/10 pl-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openShelf("music")}
+                      className={item(desk === "chat" && shelf === "music")}
+                    >
+                      <Music2 className={cn("size-3.5 shrink-0 text-[#e4b86a]", playingMusic && "animate-pulse")} />
+                      <span>Music</span>
+                      <span
+                        className={cn(
+                          "ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                          playingMusic ? "bg-[#e4b86a] text-[#0b1220]" : "bg-[#e4b86a]/15 text-[#e4b86a]",
+                        )}
+                      >
+                        {playingMusic ? "LIVE" : "90+"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShelf("books")}
+                      className={item(desk === "chat" && shelf === "books")}
+                    >
+                      <BookOpen className="size-3.5 shrink-0 text-emerald-400" />
+                      <span>Books</span>
+                      <span className="ml-auto rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        66+
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
               <button type="button" onClick={() => openShelf("pictures")} className={item(desk === "chat" && shelf === "pictures")}>
                 <Image className="size-4 shrink-0" />
                 Pictures
-              </button>
-              <button type="button" onClick={() => openShelf("library")} className={item(desk === "chat" && shelf === "library")}>
-                <Library className="size-4 shrink-0" />
-                Library
               </button>
               <button type="button" onClick={() => openShelf("tools")} className={item(desk === "chat" && shelf === "tools")}>
                 <Wrench className="size-4 shrink-0" />
@@ -8689,7 +8742,7 @@ export function NoctisDesk() {
                 className={item(desk === "chat" && shelf === "more")}
               >
                 <MoreHorizontal className="size-4 shrink-0" />
-                <span>More & Business</span>
+                <span>{"More & Business"}</span>
               </button>
             </div>
           ) : null}
@@ -10064,17 +10117,70 @@ export function NoctisDesk() {
                 {shelf === "pictures"
                   ? "Pictures & Creative Studio"
                   : shelf === "music"
-                  ? "Music Hall · Global Songs & Hymns"
+                  ? "Library · Music Hall (90+ Songs & Hymns)"
                   : shelf === "books"
-                  ? "Books · World Library & Open Textbooks"
+                  ? "Library · World Books & Open Textbooks"
                   : shelf === "library"
-                  ? "Library & Knowledge"
+                  ? "Library · Knowledge, Music & Books"
                   : shelf === "tools"
                   ? "Tools & Developer Systems"
                   : shelf === "more"
                   ? "Business & Operations"
                   : "What's on your mind?"}
               </h1>
+              )}
+              {(shelf === "library" || shelf === "music" || shelf === "books") && (
+                <div
+                  role="tablist"
+                  aria-label="Library sections"
+                  className="flex shrink-0 flex-wrap items-center justify-center gap-2 rounded-full border border-white/10 bg-[#181c26] p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shelf === "library"}
+                    onClick={() => openShelf("library")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition",
+                      shelf === "library"
+                        ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
+                        : "text-zinc-300 hover:bg-white/10 hover:text-white",
+                    )}
+                  >
+                    <Library className="size-3.5" />
+                    <span>{"Knowledge & Docs"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shelf === "music"}
+                    onClick={() => openShelf("music")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition",
+                      shelf === "music"
+                        ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
+                        : "text-zinc-300 hover:bg-white/10 hover:text-white",
+                    )}
+                  >
+                    <Music2 className={cn("size-3.5", playingMusic && "animate-pulse")} />
+                    <span>{playingMusic ? "Music (LIVE)" : "Music (90+)"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shelf === "books"}
+                    onClick={() => openShelf("books")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition",
+                      shelf === "books"
+                        ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
+                        : "text-zinc-300 hover:bg-white/10 hover:text-white",
+                    )}
+                  >
+                    <BookOpen className="size-3.5" />
+                    <span>Books (66+)</span>
+                  </button>
+                </div>
               )}
               {shelf === "music" ? (
                 <div className="w-full max-w-5xl pb-28">
@@ -10128,8 +10234,52 @@ export function NoctisDesk() {
                   />
                 </div>
               ) : shelf === "library" ? (
-                <div className="w-full max-w-3xl space-y-4">
-                  <div className="grid w-full max-w-lg mx-auto gap-2 sm:grid-cols-2">
+                <div className="w-full max-w-4xl space-y-5 pb-12">
+                  {/* Direct Music & Books Cards inside Library */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => openShelf("music")}
+                      className="group flex items-center gap-3.5 rounded-2xl border border-[#e4b86a]/30 bg-gradient-to-br from-[#231d13] to-[#171b26] p-4 text-left transition hover:border-[#e4b86a] hover:shadow-[0_0_24px_rgba(228,184,106,0.16)]"
+                    >
+                      <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-[#e4b86a]/15 text-[#e4b86a] group-hover:bg-[#e4b86a] group-hover:text-[#0b1220] transition">
+                        <Music2 className={cn("size-6", playingMusic && "animate-pulse")} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-zinc-100">Music Hall</span>
+                          <span className="rounded-full bg-[#e4b86a]/20 px-2 py-0.5 text-[10px] font-bold text-[#e4b86a]">
+                            {playingMusic ? "LIVE NOW" : "90+ Tracks"}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          {"Christian hymns, Gospel, Afrobeat, Jazz, Soul, Classical & Study — plays inside Noctis Cinema."}
+                        </p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShelf("books")}
+                      className="group flex items-center gap-3.5 rounded-2xl border border-emerald-400/30 bg-gradient-to-br from-[#12221c] to-[#171b26] p-4 text-left transition hover:border-emerald-400 hover:shadow-[0_0_24px_rgba(52,211,153,0.16)]"
+                    >
+                      <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-300 group-hover:bg-emerald-400 group-hover:text-[#0b1220] transition">
+                        <BookOpen className="size-6" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-zinc-100">World Books</span>
+                          <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                            66+ Classics + 20M+
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          {"Curated world books, science, engineering, scripture & live Open Library search."}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="grid w-full max-w-2xl mx-auto gap-2 sm:grid-cols-2">
                     {LIBRARY_DESKS.map((row) => (
                       <button
                         key={row.label}
@@ -10142,6 +10292,9 @@ export function NoctisDesk() {
                       </button>
                     ))}
                   </div>
+                  <Suspense fallback={null}>
+                    <EcosystemShowcaseStrip compact />
+                  </Suspense>
                   <NoctisShelfPluginSection
                     shelfKey="library"
                     title="Knowledge & Academic Plugins"
@@ -10213,7 +10366,13 @@ export function NoctisDesk() {
                   />
                 </div>
               ) : shelf === "more" ? (
-                <div className="w-full max-w-3xl space-y-4">
+                <div className="w-full max-w-4xl space-y-5 pb-12">
+                  <Suspense fallback={null}>
+                    <EcosystemShowcaseStrip
+                      title="VibeLoop Market & Bazaar Verified Products"
+                      subtitle="Shop featured creator gear, home luxury & tech bundles · Code WELCOME10 for 10% off"
+                    />
+                  </Suspense>
                   <NoctisShelfPluginSection
                     shelfKey="more"
                     title="Business, Operations & Finance Plugins"

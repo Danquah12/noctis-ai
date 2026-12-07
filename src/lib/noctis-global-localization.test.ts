@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import {
   COUNTRY_BY_CODE,
@@ -16,7 +18,13 @@ import {
 import { architectIntelligenceGadget } from "./noctis-architect-engine.ts";
 import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
 import { BOOKS_CATALOG, BOOK_CATEGORIES, buildBookStudyPrompt, countBooksByCategory } from "./books-catalog.ts";
-import { evaluateMusicAdTrigger, pickAdPairForTrack } from "./noctis-music-adverts.ts";
+import {
+  BAZAAR_ADVERTS,
+  FEATURED_ECOSYSTEM_PRODUCTS,
+  VIBELOOP_ADVERTS,
+  evaluateMusicAdTrigger,
+  pickAdPairForTrack,
+} from "./noctis-music-adverts.ts";
 
 describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
   it("covers 195+ countries across all 7 regions and 105+ world languages with valid defaults and RTL flags", () => {
@@ -187,5 +195,36 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
       evaluateMusicAdTrigger({ currentTime: 200, duration: 200, elapsedPlayingSec: 200, playerState: 0, midRollDone: true, endRollDone: true }),
       null,
     );
+  });
+
+  it("bundles real human studio MP3 voiceovers for all VibeLoop & Bazaar product adverts, uses right-side PiP, and nests Music & Books under Library", () => {
+    const allSpots = [...VIBELOOP_ADVERTS, ...BAZAAR_ADVERTS];
+    assert.ok(allSpots.length >= 6, `Expected >= 6 product advert spots, got ${allSpots.length}`);
+    assert.equal(FEATURED_ECOSYSTEM_PRODUCTS.length, 6);
+
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    for (const spot of allSpots) {
+      assert.match(spot.audioUrl, /^\/audio\/adverts\/[a-z0-9-]+\.mp3$/);
+      assert.match(spot.priceLabel, /^\$\d+/);
+      assert.ok(spot.coverUrl.startsWith("https://"), `Missing coverUrl for ${spot.id}`);
+      assert.ok(spot.videoUrl.startsWith("https://"), `Missing videoUrl for ${spot.id}`);
+      const diskPath = path.join(repoRoot, "public", spot.audioUrl.replace(/^\//, ""));
+      assert.ok(fs.existsSync(diskPath), `Missing pre-rendered human audio file: ${diskPath}`);
+      assert.ok(fs.statSync(diskPath).size > 20_000, `Audio file too small: ${diskPath}`);
+    }
+
+    const musicPanelSrc = fs.readFileSync(
+      path.join(repoRoot, "src/components/music/MusicShelfPanel.tsx"),
+      "utf8",
+    );
+    assert.equal(musicPanelSrc.includes("speechSynthesis"), false, "MusicShelfPanel must never use robotic window.speechSynthesis");
+    assert.ok(musicPanelSrc.includes("fixed bottom-4 right-4 z-50"), "Music PiP dock must be positioned on the bottom-right");
+
+    const deskSrc = fs.readFileSync(
+      path.join(repoRoot, "src/components/noctis/NoctisDesk.tsx"),
+      "utf8",
+    );
+    assert.ok(deskSrc.includes('Workspace & Media (4)'), "Sidebar should consolidate Music & Books under Library");
+    assert.ok(deskSrc.includes('aria-label="Library sections"'), "Library view must expose Knowledge, Music, and Books tabs inside Library");
   });
 });

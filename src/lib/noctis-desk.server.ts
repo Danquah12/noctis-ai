@@ -4595,12 +4595,58 @@ function normalizeSpokenScript(script: string): string {
   return input;
 }
 
+const GEMINI_HUMAN_VOICE_MAP: Record<string, string> = {
+  marin: "Sulafat",
+  coral: "Aoede",
+  nova: "Kore",
+  sage: "Vindemiatrix",
+  shimmer: "Leda",
+  alloy: "Autonoe",
+  cedar: "Umbriel",
+  ash: "Charon",
+  onyx: "Alnilam",
+  echo: "Puck",
+  verse: "Achird",
+  ballad: "Despina",
+  fable: "Schedar",
+};
+
+function extractGeminiAudioOutput(payload: unknown): { data: string; mimeType: string } | null {
+  if (!payload || typeof payload !== "object") return null;
+  const obj = payload as Record<string, unknown>;
+  const direct = obj.output_audio as { data?: string; mime_type?: string } | undefined;
+  if (direct?.data) {
+    return { data: direct.data, mimeType: direct.mime_type || "audio/wav" };
+  }
+  const outputs = Array.isArray(obj.outputs) ? obj.outputs : [];
+  for (const item of outputs) {
+    if (item && typeof item === "object") {
+      const rec = item as { type?: string; data?: string; mime_type?: string };
+      if (rec.type === "audio" && typeof rec.data === "string" && rec.data.length > 0) {
+        return { data: rec.data, mimeType: rec.mime_type || "audio/wav" };
+      }
+    }
+  }
+  const steps = Array.isArray(obj.steps) ? obj.steps : [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i] as { content?: unknown[] } | undefined;
+    const content = Array.isArray(step?.content) ? step.content : [];
+    for (const part of content) {
+      if (part && typeof part === "object") {
+        const rec = part as { type?: string; data?: string; mime_type?: string };
+        if (rec.type === "audio" && typeof rec.data === "string" && rec.data.length > 0) {
+          return { data: rec.data, mimeType: rec.mime_type || "audio/wav" };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export async function vibeSayBinary(
   script: string,
   options: { keyOverride?: string; voice?: string; speed?: number; instructions?: string } = {},
 ): Promise<{ buffer: Uint8Array; model: string; voice: string; contentType: string } | { error: string }> {
-  const key = openAiKey(options.keyOverride || "");
-  if (!key) return { error: "Human neural speech synthesis requires an active OpenAI key." };
   const input = normalizeSpokenScript(script);
   if (input.length < 2) return { error: "There was nothing to say." };
 
@@ -4609,49 +4655,147 @@ export async function vibeSayBinary(
   const instructions = options.instructions?.trim() || HUMAN_VOICE_INSTRUCTIONS;
   const speed = typeof options.speed === "number" && options.speed >= 0.7 && options.speed <= 1.25 ? options.speed : undefined;
 
-  try {
-    const res = await fetch("https://api.openai.com/v1/audio/speech", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(45000),
-      body: JSON.stringify({
-        model: "gpt-4o-mini-tts",
-        voice,
-        input,
-        instructions,
-        response_format: "mp3",
-        ...(speed ? { speed } : {}),
-      }),
-    });
-    if (res.ok) {
-      const buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.byteLength > 0) {
-        return { buffer: buf, model: "gpt-4o-mini-tts", voice, contentType: "audio/mpeg" };
+  const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  const openaiKeyVal = openAiKey(options.keyOverride || "");
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+
+  if (!geminiKey && !openaiKeyVal && !groqKey) {
+    return { error: "Human neural speech synthesis requires an active Gemini, OpenAI, or Groq key." };
+  }
+
+  // 1. Primary: Gemini 3.8 Flash TTS (ultra-expressive real-human studio speech via Interactions API)
+  if (geminiKey) {
+    const geminiVoice = GEMINI_HUMAN_VOICE_MAP[voice] || "Sulafat";
+    for (const model of ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]) {
+      try {
+        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": geminiKey,
+            "Content-Type": "application/json",
+          },
+          signal: AbortSignal.timeout(35000),
+          body: JSON.stringify({
+            model,
+            store: false,
+            input: [
+              {
+                type: "user_input",
+                content: [
+                  {
+                    type: "text",
+                    text: input,
+                    annotations: [
+                      {
+                        type: "speech_metadata",
+                        style: instructions,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            response_format: { type: "audio" },
+            generation_config: {
+              speech_config: [{ voice: geminiVoice }],
+            },
+          }),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as unknown;
+          const extracted = extractGeminiAudioOutput(json);
+          if (extracted?.data) {
+            const buf = new Uint8Array(Buffer.from(extracted.data, "base64"));
+            if (buf.byteLength > 0) {
+              return {
+                buffer: buf,
+                model,
+                voice: geminiVoice,
+                contentType: extracted.mimeType || "audio/wav",
+              };
+            }
+          }
+        }
+      } catch {
+        /* cascade to next human neural TTS provider */
       }
     }
-
-    // Resilient high-definition fallback if gpt-4o-mini-tts rejects a parameter or transiently errors
-    const hdVoice = ["cedar", "ash", "verse", "onyx", "echo"].includes(voice) ? "onyx" : "nova";
-    const fallbackRes = await fetch("https://api.openai.com/v1/audio/speech", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(45000),
-      body: JSON.stringify({
-        model: "tts-1-hd",
-        voice: hdVoice,
-        input,
-        response_format: "mp3",
-        ...(speed ? { speed } : {}),
-      }),
-    });
-    if (!fallbackRes.ok) return { error: "Human speech synthesis request failed." };
-    const hdBuf = new Uint8Array(await fallbackRes.arrayBuffer());
-    return hdBuf.byteLength > 0
-      ? { buffer: hdBuf, model: "tts-1-hd", voice: hdVoice, contentType: "audio/mpeg" }
-      : { error: "Human speech synthesis returned empty audio." };
-  } catch {
-    return { error: "Human speech synthesis service unavailable." };
   }
+
+  // 2. Secondary: OpenAI Studio Neural TTS (gpt-4o-mini-tts -> tts-1-hd)
+  if (openaiKeyVal) {
+    try {
+      const res = await fetch("https://api.openai.com/v1/audio/speech", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${openaiKeyVal}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(35000),
+        body: JSON.stringify({
+          model: "gpt-4o-mini-tts",
+          voice,
+          input,
+          instructions,
+          response_format: "mp3",
+          ...(speed ? { speed } : {}),
+        }),
+      });
+      if (res.ok) {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.byteLength > 0) {
+          return { buffer: buf, model: "gpt-4o-mini-tts", voice, contentType: "audio/mpeg" };
+        }
+      }
+
+      const hdVoice = ["cedar", "ash", "verse", "onyx", "echo"].includes(voice) ? "onyx" : "nova";
+      const fallbackRes = await fetch("https://api.openai.com/v1/audio/speech", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${openaiKeyVal}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(35000),
+        body: JSON.stringify({
+          model: "tts-1-hd",
+          voice: hdVoice,
+          input,
+          response_format: "mp3",
+          ...(speed ? { speed } : {}),
+        }),
+      });
+      if (fallbackRes.ok) {
+        const hdBuf = new Uint8Array(await fallbackRes.arrayBuffer());
+        if (hdBuf.byteLength > 0) {
+          return { buffer: hdBuf, model: "tts-1-hd", voice: hdVoice, contentType: "audio/mpeg" };
+        }
+      }
+    } catch {
+      /* cascade to Groq Orpheus */
+    }
+  }
+
+  // 3. Tertiary: Groq Orpheus Expressive Human Speech
+  if (groqKey) {
+    try {
+      const orpheusVoice = ["cedar", "ash", "verse", "onyx", "echo"].includes(voice) ? "dan" : "tara";
+      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${groqKey}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({
+          model: "canopylabs/orpheus-v1-english",
+          voice: orpheusVoice,
+          input: input.slice(0, 1200),
+          response_format: "wav",
+        }),
+      });
+      if (res.ok) {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.byteLength > 0) {
+          return { buffer: buf, model: "canopylabs/orpheus-v1-english", voice: orpheusVoice, contentType: "audio/wav" };
+        }
+      }
+    } catch {
+      /* exhausted providers */
+    }
+  }
+
+  return { error: "Human speech synthesis request failed." };
 }
 
 export async function vibeSay(
@@ -4664,5 +4808,5 @@ export async function vibeSay(
   const result = await vibeSayBinary(script, { keyOverride, voice, speed, instructions });
   if ("error" in result) return result;
   const raw = bytesToBase64(result.buffer);
-  return raw ? { audio: `data:audio/mpeg;base64,${raw}` } : { error: "Vibe could not speak that." };
+  return raw ? { audio: `data:${result.contentType};base64,${raw}` } : { error: "Vibe could not speak that." };
 }

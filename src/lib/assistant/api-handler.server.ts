@@ -479,11 +479,11 @@ export async function handleAssistantV2Request(request: Request): Promise<Respon
       }
       return jsonRes({
         ...spec,
-        voiceEngine: "openai-gpt4o-mini-tts-human",
+        voiceEngine: `${audioRes.model}-human`,
         model: audioRes.model,
         neuralVoice: audioRes.voice,
         byteLength: audioRes.buffer.byteLength,
-        audio: `data:audio/mpeg;base64,${Buffer.from(audioRes.buffer).toString("base64")}`,
+        audio: `data:${audioRes.contentType};base64,${Buffer.from(audioRes.buffer).toString("base64")}`,
       });
     }
     return jsonRes({

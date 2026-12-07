@@ -1121,9 +1121,10 @@ async function fetchHumanNeuralAudioBlob(
     const inner = bag.result && typeof bag.result === "object" ? (bag.result as { audio?: unknown }) : bag;
     const audioUrl = typeof inner.audio === "string" ? inner.audio : "";
     if (audioUrl && audioUrl.startsWith("data:audio/")) {
+      const mime = audioUrl.match(/^data:(audio\/[^;]+);/i)?.[1] || "audio/mpeg";
       const b64 = audioUrl.split(",")[1] || "";
       const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const blob = new Blob([raw], { type: "audio/mpeg" });
+      const blob = new Blob([raw], { type: mime });
       if (blob.size > 0) {
         if (chunkText.length <= 280) rememberCachedAudioBlob(cacheKey, blob);
         return blob;

@@ -27,6 +27,7 @@ import {
   type MusicAdvertSpot,
 } from "@/lib/noctis-music-adverts";
 import { playSovereignChime } from "@/lib/noctis-audio-synth";
+import { EcosystemShowcaseStrip } from "@/components/noctis/EcosystemShowcaseStrip";
 import type { FeedPost } from "@/lib/feed-data";
 import { cn } from "@/lib/utils";
 
@@ -98,6 +99,8 @@ export function NoctisMusicDock({
   onClose: () => void;
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const adAudioRef = useRef<HTMLAudioElement | null>(null);
+  const adAudioUrlRef = useRef<string | null>(null);
   const trackCountRef = useRef(0);
   const [adSeed, setAdSeed] = useState(0);
   const [activeAd, setActiveAd] = useState<ActiveAdvertState | null>(null);
@@ -130,13 +133,67 @@ export function NoctisMusicDock({
   }, []);
 
   const stopVoiceover = useCallback(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.speechSynthesis?.cancel();
-    } catch {
-      /* ignore speechSynthesis unavailability */
+    if (adAudioRef.current) {
+      try {
+        adAudioRef.current.pause();
+        adAudioRef.current.currentTime = 0;
+        adAudioRef.current.src = "";
+      } catch {
+        /* ignore audio cleanup errors */
+      }
+      adAudioRef.current = null;
+    }
+    if (adAudioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(adAudioUrlRef.current);
+      } catch {
+        /* ignore revoke errors */
+      }
+      adAudioUrlRef.current = null;
     }
   }, []);
+
+  const playHumanAdvertVoice = useCallback(
+    async (spot: MusicAdvertSpot) => {
+      stopVoiceover();
+      if (typeof window === "undefined") return;
+      try {
+        const audio = new Audio(spot.audioUrl);
+        audio.preload = "auto";
+        audio.volume = 0.94;
+        adAudioRef.current = audio;
+        await audio.play();
+        return;
+      } catch {
+        /* fallback to live server human neural TTS endpoint (never robotic browser speech) */
+      }
+      try {
+        const res = await fetch("/api/v2/assistant/voice/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: spot.voiceover,
+            personaId: spot.brand === "bazaar" ? "onyx" : "nova",
+            languageCode: "en-US",
+            binary: true,
+          }),
+        });
+        const ct = res.headers.get("content-type") || "";
+        if (!res.ok || !ct.includes("audio/")) return;
+        const blob = await res.blob();
+        if (!blob.size) return;
+        const url = URL.createObjectURL(blob);
+        adAudioUrlRef.current = url;
+        const audio = new Audio(url);
+        audio.volume = 0.94;
+        adAudioRef.current = audio;
+        await audio.play();
+      } catch {
+        /* stay silent rather than ever falling back to robotic AI voice */
+      }
+    },
+    [stopVoiceover],
+  );
 
   const triggerAdvert = useCallback(
     (slot: MusicAdvertSlot, spot: MusicAdvertSpot) => {
@@ -149,23 +206,12 @@ export function NoctisMusicDock({
         remainingSec: spot.durationSec,
         elapsedSec: 0,
       });
-      try {
-        if (!adVoiceMuted) {
-          void playSovereignChime();
-          if (typeof window !== "undefined" && "speechSynthesis" in window) {
-            window.speechSynthesis.cancel();
-            const utt = new SpeechSynthesisUtterance(spot.voiceover);
-            utt.rate = 1.02;
-            utt.pitch = 1.0;
-            utt.volume = 0.85;
-            window.speechSynthesis.speak(utt);
-          }
-        }
-      } catch {
-        /* graceful silent fallback */
+      if (!adVoiceMuted) {
+        void playSovereignChime();
+        void playHumanAdvertVoice(spot);
       }
     },
-    [adVoiceMuted, sendYtCommand],
+    [adVoiceMuted, playHumanAdvertVoice, sendYtCommand],
   );
 
   // Reset per-track timers & rotate VibeLoop / Bazaar order on every new track
@@ -345,7 +391,7 @@ export function NoctisMusicDock({
         cinematic
           ? "absolute inset-0 z-40 flex flex-col overflow-y-auto noctis-thin-scroll bg-[#070a11]"
           : cn(
-              "fixed bottom-4 left-4 z-50 w-[min(88vw,320px)] overflow-hidden rounded-2xl border bg-[#0d111a]/95 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-xl",
+              "fixed bottom-4 right-4 z-50 w-[min(88vw,320px)] overflow-hidden rounded-2xl border bg-[#0d111a]/95 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-xl",
               activeAd ? "border-amber-400/80" : "border-[#e4b86a]/55",
             ),
       )}
@@ -501,19 +547,34 @@ export function NoctisMusicDock({
             allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
           />
 
-          {/* Full-Bleed VibeLoop / Bazaar Sponsor Advert Overlay (renders in BOTH Cinema and Bottom-Left PiP!) */}
+          {/* Full-Bleed VibeLoop / Bazaar Product Sponsor Advert Overlay (renders in BOTH Cinema and Bottom-Right PiP!) */}
           {activeAd ? (
             <div
               className={cn(
-                "absolute inset-0 flex flex-col justify-between bg-gradient-to-br text-white animate-in fade-in duration-300",
-                cinematic ? "p-6 sm:p-10" : "p-3",
+                "absolute inset-0 flex flex-col justify-between overflow-hidden bg-gradient-to-br text-white animate-in fade-in duration-300",
+                cinematic ? "p-6 sm:p-9" : "p-3",
                 activeAd.spot.gradient,
               )}
             >
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
+              {/* Background real product commercial video (muted so studio human voiceover shines cleanly) */}
+              {activeAd.spot.videoUrl ? (
+                <video
+                  key={activeAd.spot.id}
+                  src={activeAd.spot.videoUrl}
+                  poster={activeAd.spot.coverUrl}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="pointer-events-none absolute inset-0 size-full object-cover opacity-35"
+                />
+              ) : null}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-black/70" />
+
+              <div className="relative z-10 flex flex-wrap items-center justify-between gap-1.5">
                 <span
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full bg-black/45 font-bold uppercase tracking-wider text-amber-200 ring-1 ring-white/15",
+                    "inline-flex items-center gap-1.5 rounded-full bg-black/60 font-bold uppercase tracking-wider text-amber-200 ring-1 ring-white/20 backdrop-blur-sm",
                     cinematic ? "px-3.5 py-1.5 text-xs" : "px-2 py-0.5 text-[9px]",
                   )}
                 >
@@ -522,11 +583,11 @@ export function NoctisMusicDock({
                   ) : (
                     <Sparkles className={cinematic ? "size-3.5" : "size-2.5"} />
                   )}
-                  {cinematic ? activeAd.spot.badge : activeAd.spot.brandName}
+                  {cinematic ? activeAd.spot.badge : `${activeAd.spot.brandName} · ${activeAd.spot.priceLabel}`}
                 </span>
                 <span
                   className={cn(
-                    "rounded-full bg-black/50 font-mono font-semibold tabular-nums text-white ring-1 ring-white/15",
+                    "rounded-full bg-black/65 font-mono font-semibold tabular-nums text-white ring-1 ring-white/20 backdrop-blur-sm",
                     cinematic ? "px-3.5 py-1 text-xs" : "px-2 py-0.5 text-[10px]",
                   )}
                 >
@@ -536,44 +597,66 @@ export function NoctisMusicDock({
                 </span>
               </div>
 
-              <div className={cn("my-auto", cinematic ? "max-w-2xl space-y-3 py-4" : "space-y-1 py-1")}>
-                {cinematic ? (
-                  <p className="text-xs font-bold uppercase tracking-[0.22em] text-amber-200/90">
-                    {activeAd.slot === "midroll" ? "Noctis Music · Mid-Track Spotlight" : "Noctis Music · Featured Ecosystem Partner"}
-                  </p>
+              <div
+                className={cn(
+                  "relative z-10 my-auto flex items-center gap-4",
+                  cinematic ? "py-3" : "py-1",
+                )}
+              >
+                {activeAd.spot.coverUrl ? (
+                  <img
+                    src={activeAd.spot.coverUrl}
+                    alt={activeAd.spot.productTitle}
+                    className={cn(
+                      "shrink-0 rounded-2xl border border-white/25 object-cover shadow-2xl",
+                      cinematic ? "hidden size-32 sm:block md:size-40" : "size-12 rounded-xl",
+                    )}
+                  />
                 ) : null}
-                <h2
-                  className={cn(
-                    "font-display font-bold leading-tight text-white",
-                    cinematic ? "text-2xl sm:text-4xl" : "text-sm line-clamp-2",
-                  )}
-                >
-                  {activeAd.spot.headline}
-                </h2>
-                <p
-                  className={cn(
-                    "leading-relaxed text-white/90",
-                    cinematic ? "text-sm sm:text-base" : "text-[11px] line-clamp-2",
-                  )}
-                >
-                  {activeAd.spot.tagline}
-                </p>
-                {cinematic ? (
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    {activeAd.spot.highlights.map((chip) => (
-                      <span
-                        key={chip}
-                        className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm"
-                      >
-                        ✦ {chip}
+                <div className={cn("min-w-0 flex-1", cinematic ? "space-y-2.5" : "space-y-0.5")}>
+                  {cinematic ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-[0.2em] text-amber-200">
+                        {activeAd.slot === "midroll" ? "Mid-Track Product Spotlight" : "Featured Product Partner"}
                       </span>
-                    ))}
-                  </div>
-                ) : null}
+                      <span className="rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/40">
+                        {activeAd.spot.priceLabel} · Code {activeAd.spot.promoCode}
+                      </span>
+                    </div>
+                  ) : null}
+                  <h2
+                    className={cn(
+                      "font-display font-bold leading-tight text-white drop-shadow",
+                      cinematic ? "text-xl sm:text-3xl" : "text-xs line-clamp-2",
+                    )}
+                  >
+                    {activeAd.spot.productTitle}
+                  </h2>
+                  <p
+                    className={cn(
+                      "leading-relaxed text-white/90",
+                      cinematic ? "text-sm sm:text-base line-clamp-2" : "text-[10px] line-clamp-1",
+                    )}
+                  >
+                    {activeAd.spot.tagline}
+                  </p>
+                  {cinematic ? (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {activeAd.spot.highlights.map((chip) => (
+                        <span
+                          key={chip}
+                          className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm"
+                        >
+                          ✦ {chip}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
               </div>
 
-              <div className={cinematic ? "space-y-3" : "space-y-1.5"}>
-                <div className={cn("w-full overflow-hidden rounded-full bg-black/40", cinematic ? "h-1.5" : "h-1")}>
+              <div className={cn("relative z-10", cinematic ? "space-y-3" : "space-y-1.5")}>
+                <div className={cn("w-full overflow-hidden rounded-full bg-black/50", cinematic ? "h-1.5" : "h-1")}>
                   <div
                     className="h-full rounded-full bg-amber-300 transition-all duration-1000"
                     style={{
@@ -587,11 +670,11 @@ export function NoctisMusicDock({
                     target="_blank"
                     rel="noreferrer"
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full bg-white font-bold text-[#0b1220] shadow hover:bg-amber-100 transition",
+                      "inline-flex items-center gap-1.5 rounded-full bg-white font-bold text-[#0b1220] shadow-lg hover:bg-amber-100 transition",
                       cinematic ? "min-h-10 px-5 text-xs sm:text-sm" : "px-2.5 py-1 text-[10px]",
                     )}
                   >
-                    {activeAd.spot.ctaLabel}
+                    {activeAd.spot.ctaLabel} · {activeAd.spot.priceLabel}
                     <ExternalLink className={cinematic ? "size-3.5" : "size-2.5"} />
                   </a>
                   <button
@@ -599,7 +682,7 @@ export function NoctisMusicDock({
                     disabled={!canSkipAd}
                     onClick={() => finishAdvert(activeAd.slot)}
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-full bg-black/50 font-semibold text-white ring-1 ring-white/30 hover:bg-black/70 disabled:opacity-60 transition",
+                      "inline-flex items-center gap-1 rounded-full bg-black/60 font-semibold text-white ring-1 ring-white/30 hover:bg-black/80 disabled:opacity-60 transition",
                       cinematic ? "min-h-10 px-4 text-xs sm:text-sm" : "px-2.5 py-1 text-[10px]",
                     )}
                   >
@@ -936,6 +1019,13 @@ export function MusicShelfPanel({
           })}
         </div>
       )}
+
+      <EcosystemShowcaseStrip
+        compact
+        title="Shop Featured VibeLoop Market & Bazaar Drops"
+        subtitle="Real creator gear & verified marketplace deals · Use code WELCOME10 for 10% off"
+        className="mt-4"
+      />
     </div>
   );
 }
