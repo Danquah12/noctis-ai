@@ -1724,10 +1724,16 @@ export const Route = createFileRoute("/api/noctis")({
             (request.headers.get("accept") || "").includes("text/event-stream");
 
           // Conversational Artifact Follow-Up Fast Path (edit Page N, add company logo, convert report->PPTX, inline CSV->XLSX)
+          // Use unclipped raw body.turns so trailing `<!-- noctis-artifacts:[...] -->` tags on long replies are never truncated!
+          const rawTurnsForArtifacts = Array.isArray(body?.turns)
+            ? body.turns
+                .filter((t) => t && (t.role === "user" || t.role === "assistant") && typeof t.content === "string")
+                .map((t) => ({ role: t.role, content: t.content }))
+            : turns;
           try {
             const { tryHandleConversationalArtifactFollowUp } = await import("@/lib/noctis-artifact-store.server");
             const followUp = await tryHandleConversationalArtifactFollowUp({
-              turns,
+              turns: rawTurnsForArtifacts,
               latestPrompt: latestUserText,
               tenantId: memoryScope,
             });

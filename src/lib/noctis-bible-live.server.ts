@@ -679,15 +679,18 @@ function selectRelevantChapterVerses(
   // original-language Hebrew/Greek comparisons, Knowledge Graph expansion,
   // chronological calculations (Daniel 9), and multi-task theological investigations.
   // =========================================================================
+  const earlyActivatedModules = detectActivatedBibleModules(q);
   if (
-    (decomposition.isCrossScriptural || decomposition.isMultiTaskInvestigation) &&
+    (decomposition.isCrossScriptural ||
+      decomposition.isMultiTaskInvestigation ||
+      earlyActivatedModules.length > 0) &&
     decomposition.allAnchorRefs.some((r) => r.valid && r.book && r.chapter !== null)
   ) {
     const primaryTrans: PublicDomainTranslation = requestedPublic[0] || "KJV";
     const validAnchors = decomposition.allAnchorRefs.filter((r) => r.valid && r.book && r.chapter !== null);
     const pastoralContext = detectPastoralSufferingContext(q);
     const chronologyContext = detectChronologicalComputationNeed(q);
-    const activatedModules = detectActivatedBibleModules(q);
+    const activatedModules = earlyActivatedModules;
     const formalLogic = runFormalTheologicalLogicVerification(q);
     const measurementMath = computeBiblicalMeasurements(q);
 
@@ -1275,6 +1278,9 @@ function selectRelevantChapterVerses(
           chronologyContext.formattedEvidenceBlock ? `\n${chronologyContext.formattedEvidenceBlock}` : "",
           formalLogic.formattedEvidenceBlock ? `\n${formalLogic.formattedEvidenceBlock}` : "",
           measurementMath.formattedEvidenceBlock ? `\n${measurementMath.formattedEvidenceBlock}` : "",
+          activatedModules.length > 0
+            ? `\n=== ACTIVATED SPECIALIST BIBLICAL INTELLIGENCE MODULES ===\n${activatedModules.map((m) => `- ${m.label} (${m.moduleId}): ${m.reason}`).join("\n")}`
+            : "",
           `\n${scholarshipBlock}`,
           commentaries.length > 0
             ? `\n=== HISTORICAL COMMENTARY (SEPARATE FROM SCRIPTURE) ===\n${commentaries[0]!.title}: ${commentaries[0]!.content.slice(0, 800)}`
@@ -1393,12 +1399,16 @@ function selectRelevantChapterVerses(
         evidence: statusLine,
       });
 
+      const activeEngineSuffix =
+        activatedModules.length > 0 ? ` · ${activatedModules.map((m) => m.moduleId).join(", ")}` : "";
+
       const report = verifyScriptureResponse({
         responseMarkdown: finalBody,
         primaryReference: primaryAnchor,
         dbVerses: allDbVerses,
         crossRefsCount: mergedCrossRefs.length + mergedGraphEdges.length,
         databaseBacked: fetchedEntries.some((e) => e.fetched.databaseBacked),
+        engineSelected: `Noctis Biblical Intelligence & Theological Reasoning Engine (NOCTIS-BIBLE-001${activeEngineSuffix})`,
         operationsExecuted: decomposition.operations,
         operationLedger,
         passagesRetrieved: retrievedRefLabels,
