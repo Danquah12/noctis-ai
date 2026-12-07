@@ -612,10 +612,10 @@ export async function generateDedicatedSermon(params: {
     .join("\n");
 
   const llm = await callNoctisActiveLlm(commonRules, userPrompt, {
-    tier: "reasoning",
+    tier: spec.isStandaloneSermon ? "reasoning" : "fast",
     temperature: 0.35,
-    maxTokens: 3400,
-    timeoutMs: 42_000,
+    maxTokens: 3200,
+    timeoutMs: spec.isStandaloneSermon ? 42_000 : 25_000,
   });
 
   const cleaned = llm?.content ? sanitizeLeakedInternalDiagnostics(llm.content.trim(), "") : "";

@@ -20,6 +20,7 @@ import { hasMultiDocumentPayload } from "./noctis-long-rag.server.ts";
 import { isPlainEnglishMultiStepAgentTask } from "./noctis-autonomous-react-agent.server.ts";
 import { isPlainEnglishSweBenchTask } from "./noctis-swebench-agent.server.ts";
 import { planOperationalIntent, type ExecutionContract } from "./noctis-intent-contract.server.ts";
+import { classifyBiblicalIntent } from "./noctis-bible-intent.ts";
 
 export type SmartAutoToolId =
   | "intent_contract"
@@ -79,6 +80,10 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
 
   // Explicit slash commands are handled directly by their dedicated routers
   if (q.startsWith("/")) return null;
+
+  // Biblical/Theological Intelligence Veto: NEVER let Math/SymPy/Stats/DeepSearch hijack
+  // biblical investigations (e.g., Resurrection + Bayesian sensitivity, Revelation + 1,260 math, or adversarial Bible traps!)
+  if (classifyBiblicalIntent(q).isBiblical) return null;
 
   // Strict non-hijack safety vetoes:
   // 1) Exempt pure Bayesian sensitivity/specificity/prevalence math problems from clinical triage veto

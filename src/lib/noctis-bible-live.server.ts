@@ -1009,16 +1009,15 @@ function selectRelevantChapterVerses(
         const analyticalTasks = decomposition.numberedTasks.filter(
           (t) => !t.isVerbatimQuoteTask && !t.isVerificationReportTask && !t.isSermonTask,
         );
-        // Split large investigations cleanly into 2–5 concurrent batches (~4–5 tasks each)
-        // so 15-, 20-, and 25-task investigations complete rapidly without hitting provider timeouts!
+        // Split large investigations cleanly into 2–4 staggered batches (~4–6 tasks each)
+        // Capping at 4 batches with a 300ms launch stagger prevents upstream 429 burst throttling
+        // while keeping 15-, 20-, and 25-task investigations fast and 100% complete!
         const batchCount =
-          analyticalTasks.length >= 20
-            ? 5
-            : analyticalTasks.length >= 15
-              ? 4
-              : analyticalTasks.length >= 10
-                ? 3
-                : 2;
+          analyticalTasks.length >= 16
+            ? 4
+            : analyticalTasks.length >= 10
+              ? 3
+              : 2;
         const batchSize = Math.ceil(analyticalTasks.length / batchCount);
         const taskBatches: Array<{ label: string; isLast: boolean; tasks: typeof analyticalTasks }> = [];
         for (let b = 0; b < batchCount; b++) {
@@ -1104,14 +1103,15 @@ function selectRelevantChapterVerses(
 
         const [batchResultsRaw, sermonRes] = await Promise.all([
           Promise.all(
-            taskBatches.map((batch) =>
-              callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(batch), {
-                tier: "reasoning",
+            taskBatches.map(async (batch, bIdx) => {
+              if (bIdx > 0) await new Promise((r) => setTimeout(r, bIdx * 300));
+              return callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(batch), {
+                tier: bIdx % 2 === 0 ? "reasoning" : "fast",
                 temperature: 0.2,
-                maxTokens: 2800,
-                timeoutMs: 30_000,
-              }),
-            ),
+                maxTokens: 3200,
+                timeoutMs: 32_000,
+              });
+            }),
           ),
           sermonPromise,
         ]);
@@ -1120,24 +1120,33 @@ function selectRelevantChapterVerses(
           res?.content ? sanitizeLeakedInternalDiagnostics(res.content.trim(), "") : "",
         );
 
-        // Concurrent fast-tier recovery for any batch that timed out or returned empty
-        const missingIndices = renderedParts
-          .map((txt, idx) => (txt.length < 100 ? idx : -1))
-          .filter((idx) => idx >= 0);
-        if (missingIndices.length > 0) {
+        // Concurrent staggered recovery (up to 2 passes) for any batch that timed out or dropped tasks
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const missingIndices = renderedParts
+            .map((txt, idx) => {
+              if (txt.length < 150) return idx;
+              const expectedTasks = taskBatches[idx]?.tasks || [];
+              const missingHeadings = expectedTasks.filter(
+                (t) => !new RegExp(`(?:^|\\n)#{1,4}\\s*${t.index}\\.\\s`, "m").test(txt),
+              );
+              return missingHeadings.length > 0 ? idx : -1;
+            })
+            .filter((idx) => idx >= 0);
+          if (missingIndices.length === 0) break;
           const recovered = await Promise.all(
-            missingIndices.map((idx) =>
-              callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(taskBatches[idx]!), {
+            missingIndices.map(async (idx, pos) => {
+              if (pos > 0) await new Promise((r) => setTimeout(r, pos * 250));
+              return callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(taskBatches[idx]!), {
                 tier: "fast",
                 temperature: 0.2,
-                maxTokens: 2800,
-                timeoutMs: 22_000,
-              }),
-            ),
+                maxTokens: 3200,
+                timeoutMs: 24_000,
+              });
+            }),
           );
           recovered.forEach((res, i) => {
             const idx = missingIndices[i]!;
-            if (res?.content) {
+            if (res?.content && res.content.trim().length > renderedParts[idx]!.length) {
               renderedParts[idx] = sanitizeLeakedInternalDiagnostics(res.content.trim(), "");
             }
           });
