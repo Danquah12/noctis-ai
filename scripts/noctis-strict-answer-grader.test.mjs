@@ -92,3 +92,80 @@ test("rational mode preserves strict reference and final-answer checks", () => {
   assert.equal(gradeMathRational("Final Answer: 1/2\nFinal Answer: 0.5", ["0.5"]), "invalid_format");
   assert.throws(() => gradeMathRational("Final Answer: 1/2", []));
 });
+
+
+// Synthetic records only; these fixtures are not model outputs.
+import { compareRecordedGrades } from "./noctis-strict-answer-grader.mjs";
+const hash = "a".repeat(64);
+function comparisonFixture(outcomes = ["pass", "no_match", "unmeasured"]) {
+  const records = outcomes.map((outcome, i) => ({
+    id: "case-" + i, benchmark: ["math", "science", "code"][i], outcome,
+    ...(i < 2 ? { promptSha256: hash } : {}),
+    ...(outcome !== "unmeasured" ? { responseSha256: hash } : {}),
+  }));
+  return {
+    schema: "NOCTIS-STRICT-PUBLIC-EVAL-v3",
+    attribution: "application_route_only_actual_model_unverified",
+    grading: "exact_final_answer_or_bounded_rational_equivalence_not_general_symbolic",
+    datasets: records.map(r => ({ dataset: r.benchmark, config: "default",
+      split: "test", offset: 0, count: 1, rowSnapshotSha256: hash,
+      approvedSnapshotSha256: hash, snapshotPinMatched: true })),
+    records, ...summarizeGrades(records),
+  };
+}
+test("paired comparison reports gains and regressions without a full delta for missing code", () => {
+  const a = comparisonFixture(), b = comparisonFixture(["no_match", "pass", "unmeasured"]);
+  const c = compareRecordedGrades(a, b);
+  assert.equal(c.improved, 1);
+  assert.equal(c.regressed, 1);
+  assert.equal(c.pairedMeasured, 2);
+  assert.equal(c.neitherMeasured, 1);
+  assert.equal(c.fullDeltaPercentagePoints, null);
+  assert.equal(c.pairedSubsetDeltaPercentagePoints, 0);
+  assert.equal(c.modelImprovementVerified, false);
+});
+test("asymmetric missing responses do not count as model gains or losses", () => {
+  const a = comparisonFixture(), b = comparisonFixture(["unmeasured", "pass", "unmeasured"]);
+  const c = compareRecordedGrades(a, b);
+  assert.equal(c.baselineOnlyMeasured, 1);
+  assert.equal(c.improved, 1);
+  assert.equal(c.pairedMeasured, 1);
+  assert.equal(c.pairedSubsetDeltaPercentagePoints, 100);
+  assert.equal(c.fullDeltaPercentagePoints, null);
+  const reverse = compareRecordedGrades(b, a);
+  assert.equal(reverse.candidateOnlyMeasured, 1);
+  assert.equal(reverse.regressed, 1);
+});
+test("comparison rejects different grading versions, snapshots, prompts and case identities", () => {
+  const a = comparisonFixture();
+  for (const mutate of [
+    b => { b.schema = "NOCTIS-STRICT-PUBLIC-EVAL-v2"; },
+    b => { b.datasets[0].rowSnapshotSha256 = b.datasets[0].approvedSnapshotSha256 = "b".repeat(64); },
+    b => { b.records[0].promptSha256 = "b".repeat(64); },
+    b => { b.records[0].id = "replacement"; },
+    b => { b.datasets[0].snapshotPinMatched = false; },
+  ]) {
+    const b = comparisonFixture(); mutate(b);
+    assert.throws(() => compareRecordedGrades(a, b));
+  }
+});
+test("comparison rejects inconsistent totals, missing records and measured evidence", () => {
+  const a = comparisonFixture();
+  for (const mutate of [
+    b => { b.passed = 9; },
+    b => { b.records.pop(); Object.assign(b, summarizeGrades(b.records)); },
+    b => { delete b.records[0].responseSha256; },
+    b => { b.records[1].id = b.records[0].id; },
+  ]) {
+    const b = comparisonFixture(); mutate(b);
+    assert.throws(() => compareRecordedGrades(a, b));
+  }
+});
+test("no common measured outcomes means no delta, not zero improvement", () => {
+  const a = comparisonFixture(["unmeasured", "unmeasured", "unmeasured"]);
+  const b = comparisonFixture();
+  const c = compareRecordedGrades(a, b);
+  assert.equal(c.pairedMeasured, 0);
+  assert.equal(c.pairedSubsetDeltaPercentagePoints, null);
+  assert.equal(c.fullDeltaPercentagePoints, null);
+});
