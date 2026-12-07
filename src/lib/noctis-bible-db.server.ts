@@ -49,6 +49,23 @@ export interface DbGraphEdge {
   notes: string;
 }
 
+export interface DbCommentaryEntry {
+  commentary_id: string;
+  source: string;
+  book_code: string;
+  book_name: string;
+  chapter: number;
+  title: string;
+  content: string;
+}
+
+export interface DbDictionaryEntry {
+  entry_id: string;
+  source: string;
+  term: string;
+  definition: string;
+}
+
 let cachedPool: pg.Pool | null = null;
 let readyPromise: Promise<boolean> | null = null;
 let tablesReady = false;
@@ -310,6 +327,62 @@ export async function lookupStrongsInDb(
        ORDER BY ts_rank_cd(to_tsvector('english', transliteration || ' ' || strongs_def || ' ' || kjv_def), websearch_to_tsquery('english', $1)) DESC
        LIMIT $2`,
       params,
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function getCommentariesFromDb(
+  bookCode: string,
+  chapter: number | null,
+  limit = 2,
+): Promise<DbCommentaryEntry[]> {
+  if (!(await isBibleDbAvailable())) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  try {
+    const ch = chapter ?? 0;
+    const res = await pool.query<DbCommentaryEntry>(
+      `SELECT commentary_id, source, book_code, book_name, chapter, title, content
+       FROM bible_commentaries
+       WHERE book_code = $1 AND chapter IN ($2, 0)
+       ORDER BY CASE WHEN chapter = $2 THEN 0 ELSE 1 END
+       LIMIT $3`,
+      [bookCode.toUpperCase(), ch, limit],
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
+
+export async function lookupDictionaryInDb(
+  terms: string[],
+  limit = 4,
+): Promise<DbDictionaryEntry[]> {
+  if (!(await isBibleDbAvailable()) || terms.length === 0) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  const cleaned = terms
+    .map((t) => t.replace(/[^a-zA-Z0-9\s'-]/g, " ").trim())
+    .filter((t) => t.length >= 3)
+    .slice(0, 6);
+  if (cleaned.length === 0) return [];
+  try {
+    const lowerExact = cleaned.map((t) => t.toLowerCase());
+    const ftsQuery = cleaned.join(" OR ");
+    const res = await pool.query<DbDictionaryEntry>(
+      `SELECT entry_id, source, term, definition
+       FROM bible_dictionaries
+       WHERE lower(term) = ANY($1::text[])
+          OR to_tsvector('english', term || ' ' || definition) @@ websearch_to_tsquery('english', $2)
+       ORDER BY
+         CASE WHEN lower(term) = ANY($1::text[]) THEN 0 ELSE 1 END,
+         ts_rank_cd(to_tsvector('english', term || ' ' || definition), websearch_to_tsquery('english', $2)) DESC
+       LIMIT $3`,
+      [lowerExact, ftsQuery, limit],
     );
     return res.rows;
   } catch {

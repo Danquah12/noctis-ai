@@ -18,10 +18,12 @@ import {
   type PublicDomainTranslation,
 } from "./noctis-bible-canon.ts";
 import {
+  getCommentariesFromDb,
   getCrossReferencesFromDb,
   getKnowledgeGraphForPassage,
   getVersesFromDb,
   getWholeBookFromDb,
+  lookupDictionaryInDb,
   lookupStrongsInDb,
   searchScriptureByPhrase,
   type DbBibleVerse,
@@ -352,14 +354,18 @@ export async function answerLiveBibleQuery(
         return `${body}${formatScriptureVerificationFooter(report)}`;
       }
 
-      // 3b. Deep 7-Layer Passage Understanding / Sermon / Study grounded in PostgreSQL verses + Strong's + TSK + Knowledge Graph
+      // 3b. Deep 7-Layer Passage Understanding / Sermon / Study grounded in PostgreSQL verses + Strong's + TSK + Knowledge Graph + Matthew Henry + Easton's Dictionary
       const strongsLang: "Hebrew" | "Greek" = parsedRef.book.testament === "Old Testament" ? "Hebrew" : "Greek";
       const sampleWords = (fetched.kjvText || fetched.webText)
         .toLowerCase()
         .replace(/[^a-z\s]/g, " ")
         .split(/\s+/)
         .filter((w) => w.length >= 5 && !/^(which|their|there|where|shall|would|could|should|about|against|before|after|these|those|because|therefore|behold|neither|cannot|between)$/.test(w));
-      const strongsHits = await lookupStrongsInDb(Array.from(new Set(sampleWords)).slice(0, 5), strongsLang, 4);
+      const [strongsHits, commentaries, dictHits] = await Promise.all([
+        lookupStrongsInDb(Array.from(new Set(sampleWords)).slice(0, 5), strongsLang, 4),
+        getCommentariesFromDb(parsedRef.book.code, parsedRef.chapter, 1),
+        lookupDictionaryInDb([parsedRef.book.name, ...Array.from(new Set(sampleWords)).slice(0, 3)], 3),
+      ]);
 
       const isSermonReq = /\b(sermon|preach|pulpit|manuscript|outline)\b/i.test(q);
       const systemPrompt = [
@@ -389,6 +395,12 @@ export async function answerLiveBibleQuery(
           : "",
         strongsHits.length > 0
           ? `\nRelevant Strong's ${strongsLang} Lexicon Entries:\n${strongsHits.map((s) => `- ${s.strongs_id} (${s.lemma} / ${s.transliteration}): ${s.strongs_def || s.kjv_def}`).join("\n")}`
+          : "",
+        commentaries.length > 0
+          ? `\n[Historical Commentary — Distinct from Canonical Scripture] ${commentaries[0]!.title}:\n${commentaries[0]!.content.slice(0, 1200)}`
+          : "",
+        dictHits.length > 0
+          ? `\n[Historical Reference — Easton's Bible Dictionary]:\n${dictHits.map((d) => `- ${d.term}: ${d.definition.slice(0, 320)}`).join("\n")}`
           : "",
       ]
         .filter(Boolean)

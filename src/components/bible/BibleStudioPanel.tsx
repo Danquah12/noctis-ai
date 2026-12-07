@@ -60,6 +60,17 @@ type PassageResponse = {
     strongs_def: string;
     kjv_def: string;
   }>;
+  commentaries?: Array<{
+    title: string;
+    source: string;
+    chapter: number;
+    excerpt: string;
+  }>;
+  dictionary?: Array<{
+    term: string;
+    source: string;
+    definition: string;
+  }>;
   results?: Array<{
     verse_id: string;
     book: string;
@@ -288,7 +299,7 @@ export function BibleStudioPanel({
                 NOCTIS-BIBLE-001 · PostgreSQL Verified
               </span>
               <span className="text-[11px] text-zinc-400">
-                {"66 Books · 93,286 Verses (KJV/ASV/WEB) · 102k Cross-Refs · 14k Strong's"}
+                {"66 Books · 93k Verses (KJV/ASV/WEB) · 102k Cross-Refs · 14k Strong's · 3.9k Easton's · 1.2k Matthew Henry"}
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-300">
@@ -556,6 +567,56 @@ export function BibleStudioPanel({
                       </div>
                     ))}
                   </div>
+                </div>
+              ) : null}
+
+              {/* Historical Commentary & Easton's Dictionary (Explicitly Separated from Canonical Scripture) */}
+              {(readerData.commentaries && readerData.commentaries.length > 0) ||
+              (readerData.dictionary && readerData.dictionary.length > 0) ? (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {readerData.commentaries && readerData.commentaries.length > 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-[#141824] p-4">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                          {"Matthew Henry Commentary"}
+                        </p>
+                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-zinc-300">
+                          Commentary (Not Scripture)
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {readerData.commentaries.map((c, idx) => (
+                          <div key={idx} className="rounded-xl bg-white/5 p-3 text-xs leading-relaxed text-zinc-200">
+                            <p className="font-semibold text-zinc-100">{c.title}</p>
+                            <p className="mt-1 line-clamp-6 text-[11px] text-zinc-300">{c.excerpt}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {readerData.dictionary && readerData.dictionary.length > 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-[#141824] p-4">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                          {"Easton's Bible Dictionary"}
+                        </p>
+                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-zinc-300">
+                          Historical Reference
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {readerData.dictionary.map((d, idx) => (
+                          <div key={idx} className="rounded-xl bg-white/5 p-3 text-xs">
+                            <p className="font-semibold text-emerald-200">{d.term}</p>
+                            <p className="mt-1 line-clamp-4 text-[11px] leading-relaxed text-zinc-300">
+                              {d.definition}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

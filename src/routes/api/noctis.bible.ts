@@ -7,9 +7,11 @@ import {
   type PublicDomainTranslation,
 } from "@/lib/noctis-bible-canon";
 import {
+  getCommentariesFromDb,
   getCrossReferencesFromDb,
   getKnowledgeGraphForPassage,
   getVersesFromDb,
+  lookupDictionaryInDb,
   lookupStrongsInDb,
   searchScriptureByPhrase,
   type DbBibleVerse,
@@ -182,7 +184,11 @@ async function handleAction(body: Record<string, unknown>) {
       .replace(/[^a-z\s]/g, " ")
       .split(/\s+/)
       .filter((w) => w.length >= 5 && !/^(which|their|there|where|shall|would|could|should|about|against|before|after|these|those|because|therefore|behold|neither|cannot|between)$/.test(w));
-    const strongs = await lookupStrongsInDb(Array.from(new Set(words)).slice(0, 5), strongsLang, 5);
+    const [strongs, commentaries, dictionary] = await Promise.all([
+      lookupStrongsInDb(Array.from(new Set(words)).slice(0, 5), strongsLang, 5),
+      getCommentariesFromDb(parsed.book.code, parsed.chapter, 2),
+      lookupDictionaryInDb([parsed.book.name, ...Array.from(new Set(words)).slice(0, 3)], 4),
+    ]);
 
     return json({
       ok: true,
@@ -206,6 +212,17 @@ async function handleAction(body: Record<string, unknown>) {
       crossReferences: crossRefs,
       knowledgeGraph: graphEdges,
       strongs,
+      commentaries: commentaries.map((c) => ({
+        title: c.title,
+        source: c.source,
+        chapter: c.chapter,
+        excerpt: c.content.slice(0, 1400),
+      })),
+      dictionary: dictionary.map((d) => ({
+        term: d.term,
+        source: d.source,
+        definition: d.definition.slice(0, 600),
+      })),
     });
   }
 
