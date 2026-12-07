@@ -538,13 +538,13 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
   };
 }
 
-function extractNumberedSectionBody(markdown: string, taskIndex: number): string {
+function extractNumberedSectionWithHeading(markdown: string, taskIndex: number): { heading: string; body: string } {
   const re = new RegExp(
-    `(?:^|\\n)#{1,4}\\s*(?:Task\\s+)?${taskIndex}\\.\\s+[^\\n]*\\n([\\s\\S]*?)(?=(?:\\n#{1,4}\\s*(?:Task\\s+)?\\d{1,2}\\.\\s+)|(?:\\n---\\s*\\n###\\s*Scripture\\s+Verification)|$)`,
+    `(?:^|\\n)(#{1,4}\\s*(?:Task\\s+)?${taskIndex}\\.\\s+[^\\n]*)\\n([\\s\\S]*?)(?=(?:\\n#{1,4}\\s*(?:Task\\s+)?\\d{1,2}\\.\\s+)|(?:\\n---\\s*\\n###\\s*Scripture\\s+Verification)|$)`,
     "i",
   );
   const m = markdown.match(re);
-  return m ? m[1]!.trim() : "";
+  return m ? { heading: m[1]!.trim(), body: m[2]!.trim() } : { heading: "", body: "" };
 }
 
 /**
@@ -658,8 +658,10 @@ export function validateBibleTaskCompletion(params: {
   const numberedTasksTotal = decomposition.numberedTasks.length;
 
   for (const nt of decomposition.numberedTasks) {
-    const body = extractNumberedSectionBody(text, nt.index);
+    const sec = extractNumberedSectionWithHeading(text, nt.index);
+    const body = sec.body;
     const bodyLower = body.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const secLower = `${sec.heading}\n${body}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const bodyWords = body.split(/\s+/).filter(Boolean).length;
     let status: TaskSemanticStatus = "FAILED";
     let reason = "Section missing or empty";
@@ -737,7 +739,7 @@ export function validateBibleTaskCompletion(params: {
       }
     } else {
       // General semantic section check (requires genuine substantive body text >= 45 words, NEVER heading-only!)
-      const searchSpace = bodyWords >= 20 ? bodyLower : lower;
+      const searchSpace = bodyWords >= 20 ? secLower : lower;
       const stemMatch = (tok: string) => {
         if (searchSpace.includes(tok)) return true;
         if (tok.endsWith("s") && tok.length >= 5 && searchSpace.includes(tok.slice(0, -1))) return true;
