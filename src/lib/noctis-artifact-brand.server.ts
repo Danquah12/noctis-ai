@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import pg from "pg";
 
 export interface NoctisBrandKit {
   id: string;
@@ -50,19 +50,37 @@ export interface UpsertBrandKitInput {
 const MAX_LOGO_BYTES = 512 * 1024; // 512 KB PNG safety cap
 const memBrandKits = new Map<string, NoctisBrandKit>();
 
-let pgPool: Pool | null = null;
+let pgPool: pg.Pool | null = null;
 let brandTableReady = false;
 
-function getPool(): Pool | null {
-  const url = process.env.DATABASE_URL;
+function resolveBrandDbUrl(): string {
+  const raw = (
+    process.env.SB_POSTGRES_URL ||
+    process.env.SB_POSTGRES_URL_NON_POOLING ||
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    ""
+  ).trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return raw;
+  }
+}
+
+function getPool(): pg.Pool | null {
+  const url = resolveBrandDbUrl();
   if (!url) return null;
   if (!pgPool) {
-    pgPool = new Pool({
+    pgPool = new pg.Pool({
       connectionString: url,
       max: 4,
-      idleTimeoutMillis: 20_000,
-      connectionTimeoutMillis: 5_000,
-      ssl: url.includes("sslmode=require") || url.includes("neon.tech") ? { rejectUnauthorized: false } : undefined,
+      idleTimeoutMillis: 25_000,
+      connectionTimeoutMillis: 10_000,
+      ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false },
     });
   }
   return pgPool;

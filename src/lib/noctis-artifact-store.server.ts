@@ -98,14 +98,34 @@ const memJobs = new Map<string, { jobId: string; status: "COMPLETED" | "FAILED";
 let tablesReady = false;
 let artifactPool: pg.Pool | null = null;
 
+function resolveArtifactDbUrl(): string {
+  const raw = (
+    process.env.SB_POSTGRES_URL ||
+    process.env.SB_POSTGRES_URL_NON_POOLING ||
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    ""
+  ).trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return raw;
+  }
+}
+
 function getPool(): pg.Pool | null {
   if (artifactPool) return artifactPool;
-  const conn = (process.env.DATABASE_URL || process.env.POSTGRES_URL || "").trim();
+  const conn = resolveArtifactDbUrl();
   if (!conn) return null;
   try {
     artifactPool = new pg.Pool({
       connectionString: conn,
-      max: 4,
+      max: 6,
+      idleTimeoutMillis: 25_000,
+      connectionTimeoutMillis: 10_000,
       ssl: /localhost|127\.0\.0\.1/.test(conn) ? undefined : { rejectUnauthorized: false },
     });
     return artifactPool;
