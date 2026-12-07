@@ -1221,14 +1221,16 @@ export function buildDynamicBibleQueryResponse(question: string): string {
     return buildJosephBibleStudyLesson(durMatch ? parseInt(durMatch[1], 10) : 45);
   }
 
-  // Extract passage reference if present (e.g., "Romans 8:28-39", "Psalm 23", "John 3:16", "Genesis 1")
+  // Extract passage reference if present (e.g., "Romans 8:28-39", "Isaiah 59: 1-3", "Psalm 23", "John 3:16", "Genesis 1")
   const passageMatch = q.match(
-    /\b((?:[1-3]\s*)?(?:Genesis|Exodus|Leviticus|Numbers|Deuteronomy|Joshua|Judges|Ruth|Samuel|Kings|Chronicles|Ezra|Nehemiah|Esther|Job|Psalms?|Proverbs|Ecclesiastes|Song\s+of\s+(?:Solomon|Songs)|Isaiah|Jeremiah|Lamentations|Ezekiel|Daniel|Hosea|Joel|Amos|Obadiah|Jonah|Micah|Nahum|Habakkuk|Zephaniah|Haggai|Zechariah|Malachi|Matthew|Mark|Luke|John|Acts|Romans|Corinthians|Galatians|Ephesians|Philippians|Colossians|Thessalonians|Timothy|Titus|Philemon|Hebrews|James|Peter|Jude|Revelation)(?:\s+\d+(?::\d+(?:[–-]\d+)?)?)?)\b/i
+    /\b((?:[1-3]\s*)?(?:Genesis|Exodus|Leviticus|Numbers|Deuteronomy|Joshua|Judges|Ruth|Samuel|Kings|Chronicles|Ezra|Nehemiah|Esther|Job|Psalms?|Proverbs|Ecclesiastes|Song\s+of\s+(?:Solomon|Songs)|Isaiah|Jeremiah|Lamentations|Ezekiel|Daniel|Hosea|Joel|Amos|Obadiah|Jonah|Micah|Nahum|Habakkuk|Zephaniah|Haggai|Zechariah|Malachi|Matthew|Mark|Luke|John|Acts|Romans|Corinthians|Galatians|Ephesians|Philippians|Colossians|Thessalonians|Timothy|Titus|Philemon|Hebrews|James|Peter|Jude|Revelation)(?:\s+\d+(?:\s*:\s*\d+(?:\s*[–-]\s*\d+)?)?)?)\b/i
   );
   const targetPassage = passageMatch
     ? passageMatch[1]
         .trim()
         .replace(/\s+/g, " ")
+        .replace(/\s*:\s*/g, ":")
+        .replace(/\s*([–-])\s*/g, "$1")
         .replace(/\b([a-z])([a-z]*)\b/gi, (m, first: string, rest: string) =>
           m.toLowerCase() === "of" ? "of" : first.toUpperCase() + rest.toLowerCase()
         )

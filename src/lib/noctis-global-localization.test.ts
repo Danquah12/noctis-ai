@@ -25,6 +25,7 @@ import {
   evaluateMusicAdTrigger,
   pickAdPairForTrack,
 } from "./noctis-music-adverts.ts";
+import { extractBiblePassageReference } from "./noctis-bible-live.server.ts";
 
 describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
   it("covers 195+ countries across all 7 regions and 105+ world languages with valid defaults and RTL flags", () => {
@@ -227,5 +228,17 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
     assert.ok(deskSrc.includes('Workspace & Media (2)'), "Sidebar should fold Music, Books, Pictures, and Tools under Library");
     assert.ok(deskSrc.includes('aria-expanded={libraryExpanded}'), "Library sidebar row must toggle fold/unfold cleanly");
     assert.ok(deskSrc.includes('aria-label="Library sections"'), "Library view must expose Knowledge, Music, Books, Pictures, and Tools tabs inside Library");
+  });
+
+  it("extracts exact Bible verse references (including spaced colons like Isaiah 59: 1-3) and routes all 66 books to live verbatim scripture lookup", () => {
+    assert.equal(extractBiblePassageReference("what does Isaiah 59: 1-3 says"), "Isaiah 59:1-3");
+    assert.equal(extractBiblePassageReference("Explain 2 Timothy 3 : 16 - 17 in context"), "2 Timothy 3:16-17");
+    assert.equal(extractBiblePassageReference("What does Jeremiah 29:11 say?"), "Jeremiah 29:11");
+    assert.equal(extractBiblePassageReference("Read Psalm 91:1-4"), "Psalm 91:1-4");
+    assert.equal(extractBiblePassageReference("Explain Micah 6:8"), "Micah 6:8");
+
+    assert.equal(classifyNoctisIntent("what does Isaiah 59: 1-3 says").routeId, "bible");
+    assert.equal(classifyNoctisIntent("What does Jeremiah 29:11 say?").routeId, "bible");
+    assert.equal(classifyNoctisIntent("Explain 2 Timothy 3:16-17").routeId, "bible");
   });
 });

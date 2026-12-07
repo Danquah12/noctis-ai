@@ -1536,12 +1536,13 @@ async function executeVibeReply(
       }
 
       if (routeId === "bible") {
-        const { handleNaturalBibleQuery, buildDynamicBibleQueryResponse } = await import("./noctis-bible-engine.ts");
-        const bibleOut = handleNaturalBibleQuery(promptText) || buildDynamicBibleQueryResponse(promptText);
+        const { answerLiveBibleQuery } = await import("./noctis-bible-live.server.ts");
+        const bibleLang = languageNow(promptText, style.language || "");
+        const bibleOut = await answerLiveBibleQuery(promptText, { language: bibleLang });
         const verifiedBible = verifyAndEnrichSpecialistDomainOutput("bible", promptText, bibleOut);
         return {
           text: verifiedBible.verifiedMarkdown,
-          summary: `Explicit ${overrideCmd || "/bible"} override executed Noctis Bible Exegesis & Study Engine (NOCTIS-BIBLE-001).`,
+          summary: `Explicit ${overrideCmd || "/bible"} override executed Noctis Bible Exegesis & Study Engine (NOCTIS-BIBLE-001) with live verified scripture lookup.`,
         };
       }
 
@@ -2266,12 +2267,16 @@ async function executeVibeReply(
   }
 
   if (!intent.override && intent.routeId === "bible") {
-    const { handleNaturalBibleQuery, buildDynamicBibleQueryResponse } = await import("./noctis-bible-engine.ts");
-    const bibleOut = handleNaturalBibleQuery(effectiveLatest) || buildDynamicBibleQueryResponse(effectiveLatest);
+    const { answerLiveBibleQuery } = await import("./noctis-bible-live.server.ts");
+    const bibleLang = languageNow(effectiveLatest, style.language || "");
+    const bibleOut = await answerLiveBibleQuery(effectiveLatest, { language: bibleLang });
     const verifiedBible = verifyAndEnrichSpecialistDomainOutput("bible", effectiveLatest, bibleOut);
     return {
       text: finishText(
-        withThink(verifiedBible.verifiedMarkdown, "Executed Noctis Bible Exegesis & Study Intelligence Engine (NOCTIS-BIBLE-001)."),
+        withThink(
+          verifiedBible.verifiedMarkdown,
+          "Executed Noctis Bible Exegesis & Study Intelligence Engine (NOCTIS-BIBLE-001) with live verified scripture lookup.",
+        ),
         "bible",
       ),
     };

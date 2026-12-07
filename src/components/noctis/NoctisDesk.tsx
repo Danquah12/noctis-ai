@@ -4435,7 +4435,7 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
               }`}
             >
               <Sparkles className="size-3" />
-              Simplify &amp; Respond
+              {"Simplify & Respond"}
             </button>
           </div>
           <span className="text-[11px] text-zinc-400">
@@ -4487,14 +4487,14 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
               onClick={() => setActiveResponseTab("simplify")}
               className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
             >
-              Open Simplify &amp; Respond →
+              {"Open Simplify & Respond →"}
             </button>
           </div>
           <p className="text-sm font-medium leading-6 text-zinc-100">{execSummary.headline}</p>
           <NoctisSandboxArtifactGallery markdown={lesson} />
           {execSummary.keyFindings.length > 0 ? (
             <div className="space-y-1.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Core Findings &amp; Sections</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{"Core Findings & Sections"}</p>
               <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm leading-6 text-zinc-200">
                 {execSummary.keyFindings.map((item, idx) => (
                   <li key={idx}>{item}</li>
