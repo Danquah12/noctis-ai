@@ -50,7 +50,7 @@ export interface DbGraphEdge {
 }
 
 let cachedPool: pg.Pool | null = null;
-let tablesReadyChecked = false;
+let readyPromise: Promise<boolean> | null = null;
 let tablesReady = false;
 
 function resolveBibleDbUrl(): string {
@@ -76,28 +76,33 @@ function getBiblePool(): pg.Pool | null {
   if (!url) return null;
   cachedPool = new pg.Pool({
     connectionString: url,
-    max: 6,
-    idleTimeoutMillis: 20_000,
-    connectionTimeoutMillis: 4_500,
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 12_000,
     ssl: { rejectUnauthorized: false },
   });
   return cachedPool;
 }
 
 export async function isBibleDbAvailable(): Promise<boolean> {
-  if (tablesReadyChecked) return tablesReady;
+  if (tablesReady) return true;
+  if (readyPromise) return readyPromise;
   const pool = getBiblePool();
   if (!pool) return false;
-  try {
-    const res = await pool.query(
-      `SELECT COUNT(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bible_verses'`,
-    );
-    tablesReady = Number(res.rows[0]?.cnt || 0) > 0;
-    tablesReadyChecked = true;
-    return tablesReady;
-  } catch {
-    return false;
-  }
+  readyPromise = (async () => {
+    try {
+      const res = await pool.query(
+        `SELECT COUNT(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bible_verses'`,
+      );
+      tablesReady = Number(res.rows[0]?.cnt || 0) > 0;
+      return tablesReady;
+    } catch {
+      return false;
+    } finally {
+      if (!tablesReady) readyPromise = null;
+    }
+  })();
+  return readyPromise;
 }
 
 export async function getVersesFromDb(
