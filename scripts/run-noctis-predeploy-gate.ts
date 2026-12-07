@@ -23,6 +23,7 @@ const UNIT_SUITES = [
   "src/lib/noctis-bible-benchmark.test.ts",
   "src/lib/noctis-bible-adversarial.test.ts",
   "src/lib/noctis-bible-cross-scriptural.test.ts",
+  "src/lib/noctis-sermon-scholarship.test.ts",
   "src/lib/noctis-statistics-causal.test.ts",
   "src/lib/noctis-quant-finance.test.ts",
   "src/lib/noctis-swebench-memory-sse.test.ts",

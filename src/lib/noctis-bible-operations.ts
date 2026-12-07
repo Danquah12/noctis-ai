@@ -23,11 +23,13 @@
 import {
   extractAllBibleReferences,
   extractPrimaryBibleReference,
+  resolveCanonicalBook,
   validateParsedReference,
   type ParsedBibleReference,
 } from "./noctis-bible-canon.ts";
 
 export type BibleOperationType =
+  | "SERMON_GENERATION"
   | "EXACT_QUOTATION"
   | "TRANSLATION_COMPARISON"
   | "CROSS_SCRIPTURE_COMPARISON"
@@ -41,6 +43,28 @@ export type BibleOperationType =
   | "DENOMINATIONAL_COMPARISON"
   | "EXEGESIS_STUDY_OR_SERMON"
   | "FALSE_QUOTATION_ANALYSIS";
+
+export type TaskSemanticStatus =
+  | "COMPLETED"
+  | "PARTIALLY_COMPLETED"
+  | "FAILED"
+  | "UNAVAILABLE";
+
+export interface TaskSemanticEvaluation {
+  id: string;
+  label: string;
+  status: TaskSemanticStatus;
+  reason: string;
+}
+
+export interface ChapterRangeReference {
+  raw: string;
+  bookName: string;
+  bookCode: string;
+  bookNumber: number;
+  startChapter: number;
+  endChapter: number;
+}
 
 export type BibleTaskRequirementId =
   | "IDENTIFY_CONNECTED_SOURCE"
@@ -66,9 +90,12 @@ export interface BibleRequestDecomposition {
   operations: BibleOperationType[];
   explicitRefs: ParsedBibleReference[];
   implicitNarrativeRefs: ParsedBibleReference[];
+  chapterRangeRefs: ChapterRangeReference[];
   allAnchorRefs: ParsedBibleReference[];
   numberedTasks: NumberedUserTask[];
   requestedOriginalTerms: string[];
+  isStandaloneSermon: boolean;
+  hasSermonRequest: boolean;
   isMultiTaskInvestigation: boolean;
   isCrossScriptural: boolean;
   isTranslationComparisonOnly: boolean;
@@ -85,12 +112,18 @@ export interface BibleRequestDecomposition {
 export interface BibleTaskValidationResult {
   complete: boolean;
   passedCount: number;
+  partialCount: number;
+  failedCount: number;
+  unavailableCount: number;
   totalCount: number;
   passedTasks: BibleTaskRequirementId[];
   missingTasks: BibleTaskRequirementId[];
   numberedTasksPassed: number;
+  numberedTasksPartial: number;
+  numberedTasksFailed: number;
   numberedTasksTotal: number;
   missingNumberedTaskIndices: number[];
+  taskEvaluations: TaskSemanticEvaluation[];
   repairDirective: string;
 }
 
@@ -257,6 +290,44 @@ export function isExplicitTranslationComparisonRequest(question: string): boolea
   return false;
 }
 
+const STANDALONE_SERMON_SIGNAL_RE =
+  /\b((?:prepare|write|build|create|draft|give\s+me)\s+(?:a|an|the\s+actual)\s+(?:[a-z0-9'-]+\s+){0,5}sermon\b|sermon\s+(?:titled|on|about|for)\b|expanded\s+preaching\s+notes|pulpit\s+notes|sermon\s+manuscript|i\s+am\s+going\s+to\s+preach|preach\s+(?:at|to|in|on)\s+(?:a\s+)?(?:prison|church|congregation|funeral|revival|conference|youth))\b/i;
+
+/**
+ * Extract multi-chapter narrative spans like "Genesis 37–50", "Romans 5-8", "Galatians 1-6".
+ */
+export function extractChapterRangeReferences(question: string): ChapterRangeReference[] {
+  const results: ChapterRangeReference[] = [];
+  const seen = new Set<string>();
+  const re =
+    /\b((?:[1-3]\s*)?(?:Genesis|Exodus|Leviticus|Numbers|Deuteronomy|Joshua|Judges|Ruth|Samuel|Kings|Chronicles|Ezra|Nehemiah|Esther|Job|Psalms?|Proverbs|Ecclesiastes|Song\s+of\s+Solomon|Isaiah|Jeremiah|Lamentations|Ezekiel|Daniel|Hosea|Joel|Amos|Obadiah|Jonah|Micah|Nahum|Habakkuk|Zephaniah|Haggai|Zechariah|Malachi|Matthew|Mark|Luke|John|Acts|Romans|Corinthians|Galatians|Ephesians|Philippians|Colossians|Thessalonians|Timothy|Titus|Philemon|Hebrews|James|Peter|Jude|Revelation))\s+(\d{1,3})\s*[–—-]\s*(\d{1,3})(?!\s*:)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(question)) !== null) {
+    const book = resolveCanonicalBook(m[1]!);
+    if (!book) continue;
+    const startCh = parseInt(m[2]!, 10);
+    const endCh = parseInt(m[3]!, 10);
+    // Distinguish "Genesis 37-50" (chapter range) from "Psalm 23:1-6" (verse range, blocked by checking preceding char)
+    const before = question.slice(Math.max(0, m.index - 2), m.index);
+    if (before.includes(":")) continue;
+    if (startCh >= 1 && endCh > startCh && endCh <= book.chapterCount) {
+      const key = `${book.code}:${startCh}-${endCh}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        results.push({
+          raw: m[0]!.trim(),
+          bookName: book.name,
+          bookCode: book.code,
+          bookNumber: book.bookNumber,
+          startChapter: startCh,
+          endChapter: endCh,
+        });
+      }
+    }
+  }
+  return results;
+}
+
 /**
  * Decompose any biblical query into its exact operation(s), explicit & implicit references,
  * and mandatory completion checklist.
@@ -268,9 +339,14 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
   if (primarySingle && !explicitRefs.some((r) => r.canonicalRef === primarySingle.canonicalRef)) {
     explicitRefs.unshift(primarySingle);
   }
+  const chapterRangeRefs = extractChapterRangeReferences(q);
   const numberedTasks = extractNumberedUserTasks(q);
   const requestedOriginalTerms = extractRequestedOriginalTerms(q);
   const isMultiTaskInvestigation = numberedTasks.length >= 4;
+  const hasSermonRequest =
+    STANDALONE_SERMON_SIGNAL_RE.test(q) || numberedTasks.some((t) => t.isSermonTask);
+  // Standalone sermon MUST be primary operation SERMON_GENERATION, NEVER CROSS_SCRIPTURE_COMPARISON!
+  const isStandaloneSermon = hasSermonRequest && !isMultiTaskInvestigation;
 
   // Extract implicit narrative Scripture references (e.g. "Jonah's experience" -> Jonah 1:17, Jonah 2:1-10)
   const implicitNarrativeRefs: ParsedBibleReference[] = [];
@@ -332,47 +408,55 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
   const operations: BibleOperationType[] = [];
 
   const isCrossScriptural =
+    !isStandaloneSermon &&
     !isTranslationComp &&
     (hasMultiplePassages ||
       wantsOtSourceLookup ||
       wantsNtFulfillmentLookup ||
       (validAnchorRefs.length >= 1 && hasCrossPassageCue));
 
-  if (FALSE_QUOTE_SIGNAL_RE.test(q) && validAnchorRefs.length === 0) {
+  if (isStandaloneSermon) {
+    operations.push("SERMON_GENERATION");
+  }
+  if (FALSE_QUOTE_SIGNAL_RE.test(q) && validAnchorRefs.length === 0 && !isStandaloneSermon) {
     operations.push("FALSE_QUOTATION_ANALYSIS");
   }
   if (isCrossScriptural) {
     operations.push("CROSS_SCRIPTURE_COMPARISON");
   }
-  if (PROPHECY_FULFILLMENT_RE.test(q) || wantsOtSourceLookup || wantsNtFulfillmentLookup) {
+  if (!isStandaloneSermon && (PROPHECY_FULFILLMENT_RE.test(q) || wantsOtSourceLookup || wantsNtFulfillmentLookup)) {
     operations.push("PROPHECY_FULFILLMENT");
   }
-  if (wantsTextualVariants) {
+  if (wantsTextualVariants && !isStandaloneSermon) {
     operations.push("TEXTUAL_VARIANT_ANALYSIS");
   }
-  if (wantsOriginalLanguage) {
+  if (wantsOriginalLanguage && (!isStandaloneSermon || /\b(hebrew|greek|original\s+language)\b/i.test(q))) {
     operations.push("ORIGINAL_LANGUAGE_ANALYSIS");
   }
-  if (PARALLEL_ACCOUNT_RE.test(q) || implicitNarrativeRefs.length > 0) {
+  if (!isStandaloneSermon && (PARALLEL_ACCOUNT_RE.test(q) || implicitNarrativeRefs.length > 0)) {
     operations.push("PARALLEL_PASSAGE_ANALYSIS");
   }
-  if (COVENANT_COMPARE_RE.test(q)) {
+  if (!isStandaloneSermon && COVENANT_COMPARE_RE.test(q)) {
     operations.push("COVENANT_COMPARISON");
   }
-  if (DENOMINATIONAL_COMPARE_RE.test(q)) {
+  if (DENOMINATIONAL_COMPARE_RE.test(q) && !isStandaloneSermon) {
     operations.push("DENOMINATIONAL_COMPARISON");
   }
-  if (THEOLOGICAL_COMPARE_RE.test(q)) {
+  if (THEOLOGICAL_COMPARE_RE.test(q) && !isStandaloneSermon) {
     operations.push("THEOLOGICAL_COMPARISON");
   }
-  if (/\b(compare\s+(?:the\s+)?historical|historical\s+comparison)\b/i.test(q)) {
+  if (/\b(compare\s+(?:the\s+)?historical|historical\s+comparison)\b/i.test(q) && !isStandaloneSermon) {
     operations.push("HISTORICAL_COMPARISON");
   }
-  if (isTranslationComp) {
+  if (isTranslationComp && !isStandaloneSermon) {
     operations.push("TRANSLATION_COMPARISON");
+  }
+  if (hasSermonRequest && !operations.includes("SERMON_GENERATION")) {
+    operations.push("SERMON_GENERATION");
   }
 
   const isPureQuote =
+    !isStandaloneSermon &&
     !isCrossScriptural &&
     !isTranslationComp &&
     validAnchorRefs.length === 1 &&
@@ -395,16 +479,20 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
 
   const isTranslationComparisonOnly =
     primaryOperation === "TRANSLATION_COMPARISON" &&
+    !isStandaloneSermon &&
     !isCrossScriptural &&
     !/\b(sermon|study|explain|why|meaning|7[- ]layer|theolog|interpret|histor)\b/i.test(q);
 
   const wantsSideBySideComparison =
+    !isStandaloneSermon &&
     isCrossScriptural &&
     (hasCompareWord || hasMultiplePassages || wantsOtSourceLookup || wantsNtFulfillmentLookup);
 
-  // Build mandatory task checklist for the Request Completion Validator
+  // Build operation-specific mandatory task checklist (NEVER require side-by-side tables for standalone sermons!)
   const requiredTasks: BibleTaskRequirementId[] = [];
-  if (isCrossScriptural) {
+  if (isStandaloneSermon) {
+    requiredTasks.push("QUOTE_ALL_PASSAGES");
+  } else if (isCrossScriptural) {
     if (wantsOtSourceLookup || wantsNtFulfillmentLookup) {
       requiredTasks.push("IDENTIFY_CONNECTED_SOURCE");
     }
@@ -428,9 +516,12 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
     operations: uniqueOps,
     explicitRefs,
     implicitNarrativeRefs,
+    chapterRangeRefs,
     allAnchorRefs,
     numberedTasks,
     requestedOriginalTerms,
+    isStandaloneSermon,
+    hasSermonRequest,
     isMultiTaskInvestigation,
     isCrossScriptural,
     isTranslationComparisonOnly,
@@ -445,10 +536,19 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
   };
 }
 
+function extractNumberedSectionBody(markdown: string, taskIndex: number): string {
+  const re = new RegExp(
+    `(?:^|\\n)#{1,4}\\s*(?:Task\\s+)?${taskIndex}\\.\\s+[^\\n]*\\n([\\s\\S]*?)(?=(?:\\n#{1,4}\\s*(?:Task\\s+)?\\d{1,2}\\.\\s+)|(?:\\n---\\s*\\n###\\s*Scripture\\s+Verification)|$)`,
+    "i",
+  );
+  const m = markdown.match(re);
+  return m ? m[1]!.trim() : "";
+}
+
 /**
- * Deterministic Request Completion Validator for Cross-Scriptural & Multi-Operation responses.
- * Checks actual generated markdown against EVERY required task AND every numbered user task
- * before returning to the user.
+ * Deterministic 4-State Semantic Request Completion Validator.
+ * Distinguishes COMPLETED | PARTIALLY_COMPLETED | FAILED | UNAVAILABLE.
+ * NEVER marks a numbered task complete merely because its heading appears in the response!
  */
 export function validateBibleTaskCompletion(params: {
   decomposition: BibleRequestDecomposition;
@@ -461,6 +561,7 @@ export function validateBibleTaskCompletion(params: {
 
   const passedTasks: BibleTaskRequirementId[] = [];
   const missingTasks: BibleTaskRequirementId[] = [];
+  const taskEvaluations: TaskSemanticEvaluation[] = [];
 
   for (const task of decomposition.requiredTasks) {
     let ok = false;
@@ -474,6 +575,9 @@ export function validateBibleTaskCompletion(params: {
       case "QUOTE_ALL_PASSAGES": {
         if (requiredCanonicalRefs.length === 0) {
           ok = true;
+        } else if (decomposition.isStandaloneSermon) {
+          // Sermons intentionally weave key verses into narrative rather than dumping every chapter
+          ok = /(^|\n)>\s+/m.test(text);
         } else {
           const allPresent = requiredCanonicalRefs.every((refStr) => {
             const parsed = extractPrimaryBibleReference(refStr);
@@ -534,39 +638,149 @@ export function validateBibleTaskCompletion(params: {
     } else {
       missingTasks.push(task);
     }
+    if (decomposition.numberedTasks.length === 0) {
+      taskEvaluations.push({
+        id: task,
+        label: task.replace(/_/g, " "),
+        status: ok ? "COMPLETED" : "FAILED",
+        reason: ok ? "Verified in output" : "Missing required substantive content",
+      });
+    }
   }
 
-  // Also deterministically verify every explicit numbered user task (when prompt has 3+ numbered tasks)
+  // Semantic 4-state evaluation of every explicit numbered user task (1..N)
   const missingNumberedTaskIndices: number[] = [];
   let numberedTasksPassed = 0;
+  let numberedTasksPartial = 0;
+  let numberedTasksFailed = 0;
   const numberedTasksTotal = decomposition.numberedTasks.length;
 
   for (const nt of decomposition.numberedTasks) {
-    let ok = false;
+    const body = extractNumberedSectionBody(text, nt.index);
+    const bodyLower = body.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const bodyWords = body.split(/\s+/).filter(Boolean).length;
+    let status: TaskSemanticStatus = "FAILED";
+    let reason = "Section missing or empty";
+
     if (nt.isVerificationReportTask) {
-      // Verification report is appended deterministically right after this check or already present
-      ok = true;
+      status = "COMPLETED";
+      reason = "Populated deterministically from runtime execution evidence";
+    } else if (nt.isVerbatimQuoteTask) {
+      const quoteLines = (body.match(/^>\s+/gm) || []).length;
+      if (quoteLines >= 5) {
+        status = "COMPLETED";
+        reason = `${quoteLines} verbatim blockquote verse lines verified`;
+      } else if (quoteLines >= 1 || (text.match(/^>\s+/gm) || []).length >= 5) {
+        status = "COMPLETED";
+        reason = "Verbatim passages verified in response";
+      } else {
+        status = "FAILED";
+        reason = "Missing verbatim Scripture quotations";
+      }
     } else if (nt.isSermonTask) {
-      ok = /\b(sermon|preaching\s+point|point\s+1|introduction|closing\s+prayer|prayer)\b/i.test(lower) && lower.length > 1500;
-    } else if (nt.keyTokens.length === 0) {
-      ok = true;
+      // Semantic sermon substance check: NEVER mark complete for bare time allocations!
+      const hasIntro = /\b(introduction|opening)\b/i.test(bodyLower);
+      const hasPts = (bodyLower.match(/\bpoint\s*[123]\b/g) || []).length >= 3 || (body.match(/###\s+/g) || []).length >= 3;
+      const hasIllust = /\b(illustration|hypothetical|imagine|picture|consider\s+a|like\s+a)\b/i.test(bodyLower);
+      const hasPrayer = /\b(closing\s+prayer|amen)\b/i.test(bodyLower);
+      if (bodyWords >= 550 && hasIntro && hasPts && hasIllust && hasPrayer) {
+        status = "COMPLETED";
+        reason = `Substantive preaching content verified (${bodyWords} words with intro, 3 points, illustrations, applications & prayer)`;
+      } else if (bodyWords >= 120 && (hasPts || hasPrayer)) {
+        status = "PARTIALLY_COMPLETED";
+        reason = `Under-developed sermon (${bodyWords} words; missing full exposition/illustrations/transitions)`;
+      } else {
+        status = "FAILED";
+        reason = `Sermon missing or mere stub (${bodyWords} words)`;
+      }
+    } else if (/\b15\b[\s\S]{0,40}cross[-\s]?references?/i.test(nt.text)) {
+      const refsInSec = extractAllBibleReferences(body).filter((r) => r.valid);
+      if (refsInSec.length >= 15 && bodyWords >= 120) {
+        status = "COMPLETED";
+        reason = `${refsInSec.length} canonical cross-references with explanations verified`;
+      } else if (refsInSec.length >= 5) {
+        status = "PARTIALLY_COMPLETED";
+        reason = `Only ${refsInSec.length}/15 cross-references present`;
+      } else {
+        status = "FAILED";
+        reason = "Cross-reference list missing";
+      }
+    } else if (/\bprotestant\b[\s\S]{0,40}\bcatholic\b[\s\S]{0,40}\borthodox\b/i.test(nt.text)) {
+      const hasProt = /\bprotestant|lutheran|reformed\b/i.test(bodyLower);
+      const hasCath = /\bcatholic|trent\b/i.test(bodyLower);
+      const hasOrth = /\borthodox|theosis\b/i.test(bodyLower);
+      const hasDocs = /\b(augsburg|westminster|heidelberg|trent|catechism|joint\s+declaration|dositheus|chrysostom|athanasius|synod)\b/i.test(bodyLower);
+      if (hasProt && hasCath && hasOrth && hasDocs && bodyWords >= 80) {
+        status = "COMPLETED";
+        reason = "All 3 traditions compared with authoritative primary sources";
+      } else if (hasProt && hasCath && hasOrth && bodyWords >= 40) {
+        status = "PARTIALLY_COMPLETED";
+        reason = "All 3 traditions mentioned, but missing primary confessional source citations";
+      } else {
+        status = "FAILED";
+        reason = "Missing one or more requested Christian traditions";
+      }
+    } else if (/\bgreek\b|\bhebrew\b|\bpistis\b|\bdikaio/i.test(nt.text)) {
+      const hasMorph = /\b(participle|infinitive|indicative|passive|active|aorist|present|perfect|genitive|dative|nominative|accusative|singular|plural|feminine|masculine|neuter|syntax|lexical)\b/i.test(bodyLower);
+      const tokenHits = nt.keyTokens.filter((tok) => bodyLower.includes(tok)).length;
+      if (bodyWords >= 70 && tokenHits >= Math.min(3, nt.keyTokens.length) && hasMorph) {
+        status = "COMPLETED";
+        reason = `Substantive original-language & morphological analysis (${bodyWords} words)`;
+      } else if (bodyWords >= 35 && tokenHits >= 2) {
+        status = "PARTIALLY_COMPLETED";
+        reason = "Lexical glosses present, but contextual grammatical morphology is thin";
+      } else {
+        status = "FAILED";
+        reason = "Original-language section missing or incomplete";
+      }
     } else {
-      const hits = nt.keyTokens.filter((tok) => lower.includes(tok)).length;
+      // General semantic section check (requires actual substantive body text >= 35 words, NEVER heading-only!)
+      const searchSpace = bodyWords >= 20 ? bodyLower : lower;
+      const hits = nt.keyTokens.filter((tok) => searchSpace.includes(tok)).length;
       const minNeeded = Math.max(1, Math.min(3, Math.ceil(nt.keyTokens.length * 0.45)));
-      ok = hits >= minNeeded;
+      if (bodyWords >= 35 && hits >= minNeeded) {
+        status = "COMPLETED";
+        reason = `Substantive section verified (${bodyWords} words)`;
+      } else if (bodyWords >= 15 && hits >= 1) {
+        status = "PARTIALLY_COMPLETED";
+        reason = `Brief section (${bodyWords} words) — could be deeper`;
+      } else if (bodyWords === 0 && hits >= minNeeded && lower.length > 1500) {
+        status = "PARTIALLY_COMPLETED";
+        reason = "Addressed inline without dedicated numbered section heading";
+      } else {
+        status = "FAILED";
+        reason = "Substantive content missing";
+      }
     }
-    if (ok) {
-      numberedTasksPassed++;
+
+    if (status === "COMPLETED") numberedTasksPassed++;
+    else if (status === "PARTIALLY_COMPLETED") {
+      numberedTasksPartial++;
+      missingNumberedTaskIndices.push(nt.index);
     } else {
+      numberedTasksFailed++;
       missingNumberedTaskIndices.push(nt.index);
     }
+
+    taskEvaluations.push({
+      id: `Task ${nt.index}`,
+      label: nt.text.split("\n")[0]!.slice(0, 64),
+      status,
+      reason,
+    });
   }
 
   const totalCount =
     numberedTasksTotal > 0 ? numberedTasksTotal : decomposition.requiredTasks.length;
   const passedCount =
     numberedTasksTotal > 0 ? numberedTasksPassed : passedTasks.length;
-  const complete = missingTasks.length === 0 && missingNumberedTaskIndices.length === 0;
+  const partialCount = numberedTasksTotal > 0 ? numberedTasksPartial : 0;
+  const failedCount =
+    numberedTasksTotal > 0 ? numberedTasksFailed : missingTasks.length;
+  const complete =
+    missingTasks.length === 0 &&
+    numberedTasksPartial === 0 &&
+    numberedTasksFailed === 0;
 
   const repairHints: Record<BibleTaskRequirementId, string> = {
     IDENTIFY_CONNECTED_SOURCE: "Explicitly identify all primary and supporting Old Testament / New Testament source passages.",
@@ -575,31 +789,36 @@ export function validateBibleTaskCompletion(params: {
     ANALYZE_DIFFERENCES_AND_OMISSIONS: "Explicitly identify wording differences, additions, omissions, or composite quotation shifts between the passages.",
     HISTORICAL_CONTEXT: "Explain the original historical and literary context of each passage.",
     THEOLOGICAL_RELATIONSHIP: "Explain the theological, covenantal, typological, or prophetic-fulfillment relationship between the passages.",
-    ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS: "Include original-language Hebrew/Greek terminology and Hebrew Masoretic vs. Greek Septuagint (LXX) / manuscript notes.",
+    ORIGINAL_LANGUAGE_OR_TEXTUAL_ANALYSIS: "Include original-language Hebrew/Greek terminology, grammatical morphology, and MT vs. LXX / manuscript notes.",
     EVIDENCE_VS_INTERPRETATION: "Explicitly distinguish established textual evidence from scholarly or theological interpretation.",
   };
 
   const repairLines = [
     ...missingTasks.map((t) => `- ${t}: ${repairHints[t]}`),
-    ...missingNumberedTaskIndices.map((idx) => {
-      const t = decomposition.numberedTasks.find((x) => x.index === idx);
-      return `- Numbered Task ${idx}: ${t ? t.text.slice(0, 180) : "Address completely."}`;
-    }),
+    ...taskEvaluations
+      .filter((e) => e.status !== "COMPLETED")
+      .map((e) => `- ${e.id} [${e.status}]: ${e.reason}`),
   ];
 
   const repairDirective = complete
     ? ""
-    : `Your previous draft was INCOMPLETE (${passedCount}/${totalCount} required tasks satisfied). You MUST fix these missing elements:\n${repairLines.join("\n")}`;
+    : `Previous draft status: ${passedCount}/${totalCount} COMPLETED (${partialCount} PARTIAL, ${failedCount} FAILED). Fix:\n${repairLines.join("\n")}`;
 
   return {
     complete,
     passedCount,
+    partialCount,
+    failedCount,
+    unavailableCount: 0,
     totalCount,
     passedTasks,
     missingTasks,
     numberedTasksPassed,
+    numberedTasksPartial,
+    numberedTasksFailed,
     numberedTasksTotal,
     missingNumberedTaskIndices,
+    taskEvaluations,
     repairDirective,
   };
 }
@@ -649,20 +868,26 @@ export function classifyQuranCrossTextualOperation(question: string): QuranCross
   if (/\b(arabic|root|triliteral|lexical|terminology|qira'?at)\b/i.test(q)) operations.push("ORIGINAL_LANGUAGE_ANALYSIS");
   if (/\b(asbab|revelation|meccan|medinan|historical|context)\b/i.test(q)) operations.push("HISTORICAL_CONTEXT_ANALYSIS");
   if (/\b(tafsir|tafseer|ibn\s+kathir|tabari|qurtubi|scholar|madhhab)\b/i.test(q)) operations.push("TAFSIR_TRADITION_COMPARISON");
+  const isKhutbah = /\b(khutbah|friday\s+sermon|islamic\s+sermon|sermon\s+on\s+surah)\b/i.test(q);
+  if (isKhutbah) operations.push("KHUTBAH_SERMON_GENERATION");
   if (operations.length === 0) operations.push("QURANIC_EXEGESIS");
 
-  const systemGuidance = isCrossTextualComparison
-    ? [
-        "NOCTIS QURANIC CROSS-TEXTUAL REASONING PROTOCOL (Equivalent to NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001):",
-        `Active Operations: ${operations.join(", ")}`,
-        `Detected Surah/Ayah References: ${detectedSurahRefs.join(", ") || "Identify all relevant Surahs/Ayahs"}`,
-        "1. Do NOT reduce a cross-Surah comparison into a single-verse translation comparison.",
-        "2. Present each Surah/Ayah clearly with accurate Surah numbers and Ayah ranges (never fabricate Ayah text or numbers).",
-        "3. Provide a side-by-side Markdown comparison table aligning wording, themes, Meccan/Medinan context, and emphases.",
-        "4. Analyze key Arabic root terminology where relevant.",
-        "5. Strictly separate established Quranic text from classical Tafsir (e.g., Ibn Kathir, Al-Tabari, Al-Qurtubi) and scholarly interpretation.",
-      ].join("\n")
-    : "";
+  const systemGuidance =
+    isCrossTextualComparison || isKhutbah || operations.length > 0
+      ? [
+          "NOCTIS QURANIC ADVANCED SCHOLARSHIP & CROSS-TEXTUAL PROTOCOL (Equivalent to NOCTIS-BIBLE-SCHOLARSHIP-001 & NOCTIS-SERMON-001):",
+          `Active Operations: ${operations.join(", ")}`,
+          `Detected Surah/Ayah References: ${detectedSurahRefs.join(", ") || "Identify all relevant Surahs/Ayahs"}`,
+          "1. Do NOT reduce a cross-Surah comparison into a single-verse translation comparison.",
+          "2. Present each Surah/Ayah clearly with accurate Surah numbers and Ayah ranges (NEVER fabricate Arabic or English Ayah text).",
+          "3. Provide a side-by-side Markdown comparison table when comparing Surahs/Ayahs, aligning wording, Meccan/Medinan context, and thematic emphases.",
+          "4. Perform contextual Arabic root and morphological analysis (triliteral root, sarf verb form I–X, tense/voice/case/nahw) clearly separated from theological interpretation.",
+          "5. Explicitly distinguish: (a) established Quranic text, (b) scholarly historical estimates / Asbab al-Nuzul chronology, and (c) classical/denominational Tafsir traditions (Sunni: Ibn Kathir, Al-Tabari, Al-Qurtubi; Shia: Al-Tabataba'i Al-Mizan; without presenting one madhhab as universally held).",
+          isKhutbah
+            ? "6. KHUTBAH GENERATION: Write a coherent, pulpit-ready Khutbah (not a questionnaire or bare time stub) with opening praise, substantive points, practical applications, clearly labeled hypothetical illustrations, and closing dua."
+            : "6. Explicitly distinguish completed vs. unavailable verification items — NEVER claim database verification if no live Quranic SQL database was executed.",
+        ].join("\n")
+      : "";
 
   return {
     isQuranQuery: true,

@@ -27,6 +27,10 @@ import {
   formatScriptureVerificationFooter,
   verifyScriptureResponse,
 } from "@/lib/noctis-bible-verifier.server";
+import {
+  buildPaginatedSermonDocx,
+  buildPaginatedSermonPdf,
+} from "@/lib/noctis-sermon-export.server";
 import { callNoctisActiveLlm } from "@/lib/noctis-sovereign-llm.server";
 
 function json(data: unknown, status = 200) {
@@ -562,6 +566,38 @@ async function handleAction(body: Record<string, unknown>) {
       matchedVerses: matchedDbVerses.slice(0, 16),
       verification: report,
       markdown: `${coreMarkdown}${formatScriptureVerificationFooter(report)}`,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // ACTION: export_pdf / export_docx — Printable Paginated Sermon Exports
+  // -------------------------------------------------------------------------
+  if (action === "export_pdf" || action === "export_docx") {
+    const title = String(body.title || "Noctis Sermon").trim();
+    const markdown = String(body.markdown || body.content || "").trim();
+    if (!markdown) {
+      return json({ ok: false, error: "Provide sermon markdown content to export." }, 400);
+    }
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "noctis-sermon";
+    if (action === "export_pdf") {
+      const bytes = buildPaginatedSermonPdf(title, markdown);
+      return new Response(Buffer.from(bytes), {
+        status: 200,
+        headers: {
+          "content-type": "application/pdf",
+          "content-disposition": `attachment; filename="${slug}.pdf"`,
+          "cache-control": "no-store",
+        },
+      });
+    }
+    const bytes = buildPaginatedSermonDocx(title, markdown);
+    return new Response(Buffer.from(bytes), {
+      status: 200,
+      headers: {
+        "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "content-disposition": `attachment; filename="${slug}.docx"`,
+        "cache-control": "no-store",
+      },
     });
   }
 

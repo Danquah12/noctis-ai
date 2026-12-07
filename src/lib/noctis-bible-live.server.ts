@@ -46,7 +46,18 @@ import {
 import {
   formatScriptureVerificationFooter,
   verifyScriptureResponse,
+  type OperationExecutionRecord,
 } from "./noctis-bible-verifier.server.ts";
+import {
+  buildScholarshipDisciplineBlock,
+  detectRequestedDenominationalPerspective,
+  getContextualMorphologyForTerms,
+} from "./noctis-bible-scholarship.ts";
+import {
+  generateDedicatedSermon,
+  parseSermonRequestSpec,
+  type GeneratedSermonResult,
+} from "./noctis-bible-sermon-engine.server.ts";
 import { sanitizeLeakedInternalDiagnostics } from "./noctis-response-completeness.server.ts";
 import { buildDynamicBibleQueryResponse, handleNaturalBibleQuery } from "./noctis-bible-engine.ts";
 import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
@@ -331,6 +342,185 @@ export async function answerLiveBibleQuery(
   }
 
   // =========================================================================
+  // GATE 2S: INDEPENDENT SERMON INTELLIGENCE ENGINE (NOCTIS-SERMON-001)
+  // Primary Operation: SERMON_GENERATION
+  // Handles natural conversational sermon requests (e.g., 45-min 4-page prison sermon on
+  // Genesis 37-50, Galatians 5 sermon, Psalm 23 sermon) cleanly without misclassifying as
+  // CROSS_SCRIPTURE_COMPARISON or interrupting the sermon with research dumps.
+  // =========================================================================
+  if (decomposition.isStandaloneSermon) {
+    const tSermonStart = Date.now();
+    const sermonSpec = parseSermonRequestSpec(q, null, { isStandaloneSermon: true });
+    const primaryTrans: PublicDomainTranslation = requestedPublic[0] || sermonSpec.translation || "KJV";
+    const ledger: OperationExecutionRecord[] = [];
+
+    const tDb = Date.now();
+    const sermonDbVerses: DbBibleVerse[] = [];
+    const seenIds = new Set<string>();
+    const retrievedPassages: string[] = [];
+
+    const pushVerses = (verses: DbBibleVerse[], label?: string) => {
+      if (verses.length === 0) return;
+      if (label && !retrievedPassages.includes(label)) retrievedPassages.push(label);
+      for (const v of verses) {
+        if (!seenIds.has(v.verse_id)) {
+          seenIds.add(v.verse_id);
+          sermonDbVerses.push(v);
+        }
+      }
+    };
+
+    // 1. Multi-chapter narrative spans (e.g. "Genesis 37–50" -> retrieve key narrative verses across the span from PostgreSQL!)
+    for (const cr of decomposition.chapterRangeRefs) {
+      const spanLen = cr.endChapter - cr.startChapter + 1;
+      const sampleChapters: number[] = [];
+      if (cr.bookCode === "GEN" && cr.startChapter <= 37 && cr.endChapter >= 50) {
+        // Key narrative chapters of Joseph's arc in Genesis 37–50 (all retrieved verbatim from PostgreSQL)
+        const josephArcRefs = [
+          "Genesis 37:3-4",
+          "Genesis 37:19-20",
+          "Genesis 37:28",
+          "Genesis 39:2-3",
+          "Genesis 39:7-9",
+          "Genesis 39:20-23",
+          "Genesis 40:14-15",
+          "Genesis 40:23",
+          "Genesis 41:14-16",
+          "Genesis 41:38-41",
+          "Genesis 45:4-8",
+          "Genesis 50:19-21",
+        ];
+        const batches = await Promise.all(
+          josephArcRefs.map((refStr) => fetchLiveBiblePassage(refStr, [primaryTrans])),
+        );
+        for (const b of batches) {
+          if (b) pushVerses(b.dbVerses, b.reference);
+        }
+      } else {
+        // Generalized multi-chapter sampler for ANY Book Ch1–Ch2 narrative span
+        const step = Math.max(1, Math.floor(spanLen / 5));
+        for (let ch = cr.startChapter; ch <= cr.endChapter && sampleChapters.length < 5; ch += step) {
+          sampleChapters.push(ch);
+        }
+        if (!sampleChapters.includes(cr.endChapter)) sampleChapters.push(cr.endChapter);
+        const batches = await Promise.all(
+          sampleChapters.map((ch) => getVersesFromDb(cr.bookNumber, ch, 1, 8, [primaryTrans])),
+        );
+        for (let i = 0; i < sampleChapters.length; i++) {
+          pushVerses(batches[i] || [], `${cr.bookName} ${sampleChapters[i]}:1-8`);
+        }
+      }
+    }
+
+    // 2. Explicit passage anchors (e.g. "Psalm 23", "Galatians 5:1-26", "Romans 8:28")
+    const validAnchors = decomposition.allAnchorRefs.filter((r) => r.valid && r.book && r.chapter !== null);
+    if (validAnchors.length > 0 && decomposition.chapterRangeRefs.length === 0) {
+      const anchorBatches = await Promise.all(
+        validAnchors.slice(0, 5).map((ref) => fetchLiveBiblePassage(ref, [primaryTrans])),
+      );
+      for (const b of anchorBatches) {
+        if (b) pushVerses(b.dbVerses, b.reference);
+      }
+    }
+
+    // 3. Topical fallback search if no passage was cited explicitly
+    if (sermonDbVerses.length === 0) {
+      const topHits = await searchScriptureByPhrase(sermonSpec.topic || q, primaryTrans, 8);
+      pushVerses(topHits, topHits[0] ? `${topHits[0].book} ${topHits[0].chapter}:${topHits[0].verse}` : undefined);
+    }
+
+    const dbElapsed = Date.now() - tDb;
+    ledger.push({
+      operation: "SCRIPTURE_RETRIEVAL",
+      status: sermonDbVerses.length > 0 ? "EXECUTED" : "PARTIAL",
+      evidence: `${sermonDbVerses.length} ${primaryTrans} verses retrieved from PostgreSQL across ${retrievedPassages.length} passage anchor(s)`,
+      elapsedMs: dbElapsed,
+    });
+
+    // Only query Strong's for a sermon if the user explicitly requested original-language / Hebrew / Greek insights
+    let strongsContext = "";
+    let sermonStrongsSources: string[] | undefined = undefined;
+    if (/\b(hebrew|greek|aramaic|original\s+language|strong'?s|lexical)\b/i.test(q)) {
+      const tLex = Date.now();
+      const firstBook = validAnchors[0]?.book || (decomposition.chapterRangeRefs[0] ? { testament: decomposition.chapterRangeRefs[0]!.bookNumber <= 39 ? "Old Testament" : "New Testament" } : null);
+      const lang: "Hebrew" | "Greek" = firstBook?.testament === "Old Testament" ? "Hebrew" : "Greek";
+      const lexHits =
+        decomposition.requestedOriginalTerms.length > 0
+          ? await lookupStrongsByTransliterations(decomposition.requestedOriginalTerms, lang)
+          : await lookupStrongsInDb(
+              sermonDbVerses
+                .slice(0, 4)
+                .flatMap((v) => v.text.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/))
+                .filter((w) => w.length >= 6 && !/^(because|therefore|through|against|without|between|neither|nothing|wherefore)$/.test(w))
+                .slice(0, 4),
+              lang,
+              4,
+            );
+      if (lexHits.length > 0) {
+        strongsContext = lexHits.map((s) => `- [${s.language} ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`).join("\n");
+        sermonStrongsSources = lexHits.map((s) => `${s.strongs_id} ${s.lemma} (${s.transliteration})`);
+        ledger.push({
+          operation: "ORIGINAL_LANGUAGE_ANALYSIS",
+          status: "EXECUTED",
+          evidence: `${lexHits.length} ${lang} Strong's entries retrieved from PostgreSQL`,
+          elapsedMs: Date.now() - tLex,
+        });
+      }
+    }
+
+    const scriptureContext = sermonDbVerses
+      .map((v) => `${v.book} ${v.chapter}:${v.verse} (${v.translation}): "${v.text}"`)
+      .join("\n");
+
+    const generated = await generateDedicatedSermon({
+      spec: sermonSpec,
+      scriptureContext,
+      strongsContext,
+      language: targetLang,
+    });
+
+    ledger.push({
+      operation: "SERMON_GENERATION",
+      status: generated.evaluation.status === "COMPLETED" ? "EXECUTED" : generated.evaluation.status === "PARTIALLY_COMPLETED" ? "PARTIAL" : "UNAVAILABLE",
+      evidence: `${generated.evaluation.wordCount} words (${generated.passesExecuted} pass${generated.passesExecuted === 1 ? "" : "es"}, ${generated.evaluation.pagesDetected || 1} page section(s), quality ${generated.evaluation.overallScore}/100)`,
+      elapsedMs: generated.elapsedMs,
+    });
+
+    if (generated.llmBacked && generated.markdown.length >= 250) {
+      const exportNote = `\n\n> **Printable Pulpit Export (\`NOCTIS-SERMON-001\`):** Ready for paginated **PDF** and **DOCX** export via \`POST /api/noctis/bible\` (\`action: "export_pdf"\` or \`"export_docx"\`) or inside **Library → Bible Studio**.`;
+      const sermonBody = `${restrictedNotice}${generated.markdown}${exportNote}`;
+      const evalSummary = `${generated.evaluation.status} — Quality ${generated.evaluation.overallScore}/100 (${generated.evaluation.missingElements.length === 0 ? "all sermon elements verified" : `notes: ${generated.evaluation.missingElements.join("; ")}`})`;
+
+      const report = verifyScriptureResponse({
+        responseMarkdown: sermonBody,
+        primaryReference: validAnchors[0] || null,
+        dbVerses: sermonDbVerses,
+        databaseBacked: sermonDbVerses.length > 0,
+        engineSelected: "Noctis Sermon Intelligence Engine (NOCTIS-SERMON-001 · backed by NOCTIS-BIBLE-001)",
+        operationsExecuted: decomposition.operations,
+        operationLedger: ledger,
+        passagesRetrieved: retrievedPassages,
+        originalLanguageSources: sermonStrongsSources,
+        sermonQualityEvaluation: generated.evaluation,
+        taskCompletionSummary: evalSummary,
+        unavailableCapabilities: [
+          "Copyright-restricted Bible translations (NIV/ESV/NKJV/NLT/NASB) without publisher license",
+          "Live audio rehearsal / acoustic pacing measurement (duration estimated from speaking rate, Scripture reading, pauses & audience participation)",
+        ],
+      });
+
+      ledger.push({
+        operation: "SCRIPTURE_VERIFICATION",
+        status: "EXECUTED",
+        evidence: `${report.individualVersesVerified} verified verbatim · ${report.quotationMismatches} mismatches · SHA-256 ${report.quotationVerificationSha256.slice(0, 12)}…`,
+        elapsedMs: Math.max(1, Date.now() - tSermonStart - dbElapsed - generated.elapsedMs),
+      });
+
+      return `${sermonBody}${formatScriptureVerificationFooter(report)}`;
+    }
+  }
+
+  // =========================================================================
   // GATE 3X: OPERATION-AWARE CROSS-SCRIPTURAL & MULTI-PASSAGE REASONING ENGINE
   // (NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001)
   // Handles OT <-> NT quotations, composite quotes, prophecy-fulfillment,
@@ -455,9 +645,31 @@ export async function answerLiveBibleQuery(
       );
       const hebStrongs = mergedStrongs.filter((s) => s.language === "Hebrew");
       const grkStrongs = mergedStrongs.filter((s) => s.language === "Greek");
-      const originalLanguageSources = mergedStrongs
-        .slice(0, 10)
+      // Action #20: Never pollute verification reports with irrelevant Hebrew/Greek Strong's entries!
+      // When the user explicitly requested specific original-language terms, report ONLY those directly relevant hits.
+      const relevantStrongsForReport =
+        explicitStrongs.length > 0
+          ? explicitStrongs
+          : mergedStrongs.filter((s) => {
+              const otPresent = otDbVerses.length > 0;
+              const ntPresent = ntDbVerses.length > 0;
+              if (s.language === "Hebrew" && !otPresent) return false;
+              if (s.language === "Greek" && !ntPresent) return false;
+              return true;
+            }).slice(0, 6);
+      const originalLanguageSources = relevantStrongsForReport
+        .slice(0, 8)
         .map((s) => `${s.strongs_id} ${s.lemma} (${s.transliteration})`);
+
+      const perspective = detectRequestedDenominationalPerspective(q);
+      const contextualMorphology = getContextualMorphologyForTerms(
+        relevantStrongsForReport.map((s) => s.strongs_id),
+        decomposition.requestedOriginalTerms,
+      );
+      const scholarshipBlock = buildScholarshipDisciplineBlock({
+        perspective,
+        morphologyEntries: contextualMorphology,
+      });
 
       const uniqueTskRefs = Array.from(new Set(mergedCrossRefs.map((c) => c.to_ref))).slice(0, 28);
       const knowledgeGraphSummary =
@@ -469,17 +681,42 @@ export async function answerLiveBibleQuery(
           : "CANONICAL BOUNDS CHECKED";
 
       const retrievedRefLabels = fetchedEntries.map((e) => e.fetched.reference);
+      const operationLedger: OperationExecutionRecord[] = [
+        {
+          operation: "SCRIPTURE_RETRIEVAL",
+          status: allDbVerses.length > 0 ? "EXECUTED" : "PARTIAL",
+          evidence: `${allDbVerses.length} ${primaryTrans} verses across ${retrievedRefLabels.length} passage(s) from PostgreSQL`,
+        },
+        ...(originalLanguageSources.length > 0
+          ? [
+              {
+                operation: "ORIGINAL_LANGUAGE_MORPHOLOGY",
+                status: "EXECUTED" as const,
+                evidence: `${originalLanguageSources.length} PostgreSQL Strong's entries + ${contextualMorphology.length} contextual morphology profiles`,
+              },
+            ]
+          : []),
+        {
+          operation: "KNOWLEDGE_GRAPH_EXPANSION",
+          status: mergedGraphEdges.length + uniqueTskRefs.length > 0 ? "EXECUTED" : "SKIPPED",
+          evidence: `${mergedGraphEdges.length} KG edges + ${uniqueTskRefs.length} TSK cross-references queried`,
+        },
+      ];
+
       let candidateMarkdown = "";
+      let embeddedSermonResult: GeneratedSermonResult | null = null;
 
       // =========================================================================
       // 6A. PARALLEL MULTI-STAGE ORCHESTRATOR FOR COMPLEX MULTI-TASK INVESTIGATIONS
-      // (e.g., 5–20 numbered scholarly tasks: verbatim PostgreSQL quotes rendered directly
-      // + 2 concurrent focused LLM calls so ALL tasks complete cleanly within ~20s!)
+      // Verbatim PostgreSQL quotes rendered directly + 2 concurrent theological stages
+      // + dedicated parallel SERMON_GENERATION call (NOCTIS-SERMON-001) when requested!
       // =========================================================================
       if (decomposition.isMultiTaskInvestigation) {
+        const tSynth = Date.now();
         const verbatimTask = decomposition.numberedTasks.find((t) => t.isVerbatimQuoteTask);
+        const sermonTask = decomposition.numberedTasks.find((t) => t.isSermonTask);
         const analyticalTasks = decomposition.numberedTasks.filter(
-          (t) => !t.isVerbatimQuoteTask && !t.isVerificationReportTask,
+          (t) => !t.isVerbatimQuoteTask && !t.isVerificationReportTask && !t.isSermonTask,
         );
         const splitIdx = Math.ceil(analyticalTasks.length / 2);
         const batchATasks = analyticalTasks.slice(0, splitIdx);
@@ -497,9 +734,11 @@ export async function answerLiveBibleQuery(
           mergedGraphEdges.length > 0
             ? `\n=== BIBLICAL KNOWLEDGE GRAPH EDGES ===\n${mergedGraphEdges.map((e) => `- ${e.source_node} [${e.relation}] ${e.target_node}: ${e.notes}`).join("\n")}`
             : "",
-          mergedStrongs.length > 0
-            ? `\n=== STRONG'S ORIGINAL-LANGUAGE LEXICON (POSTGRESQL bible_strongs) ===\n${mergedStrongs.map((s) => `- [${s.language} ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`).join("\n")}`
+          relevantStrongsForReport.length > 0
+            ? `\n=== STRONG'S ORIGINAL-LANGUAGE LEXICON (POSTGRESQL bible_strongs) ===\n${relevantStrongsForReport.map((s) => `- [${s.language} ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`).join("\n")}`
             : "",
+          "",
+          scholarshipBlock,
         ]
           .filter(Boolean)
           .join("\n");
@@ -509,12 +748,11 @@ export async function answerLiveBibleQuery(
           "CRITICAL RULES:",
           "1. Complete EVERY SINGLE numbered task assigned to you thoroughly, accurately, and in exact numeric order using Markdown headings (`## <N>. <Task Title>`).",
           "2. NEVER substitute translation comparison for cross-Scriptural comparison.",
-          "3. NEVER fabricate Scripture quotes, Strong's numbers, Greek/Hebrew definitions, historical evidence, or denominational positions.",
-          "4. Represent Protestant (Lutheran/Reformed), Roman Catholic (Council of Trent / Joint Declaration on the Doctrine of Justification), and Eastern Orthodox (theosis / synergy of grace and faith) traditions accurately and charitably without caricature.",
-          "5. Strictly distinguish established biblical text from theological interpretation.",
-          "6. Do NOT repeat the full verbatim passages already rendered in Section 1; cite concise phrases and exact verse numbers instead.",
-          "7. Do NOT write the final Scripture Verification Report — Noctis appends the authentic runtime verification report deterministically after your sections.",
-          needsNonEnglish ? `8. Write your entire analysis fluently in ${targetLang}.` : "",
+          "3. NEVER fabricate Scripture quotes, Strong's numbers, Greek/Hebrew definitions, chronological dates, or denominational positions.",
+          "4. Follow ALL Chronological Precision, Contextual Morphological Analysis, Neutral Comparative Theology, Primary Denominational Source Attribution, and Theological Exception guidelines supplied below.",
+          "5. Do NOT repeat the full verbatim passages already rendered in Section 1; cite concise phrases and exact verse numbers instead.",
+          "6. Do NOT write the final Scripture Verification Report or the Sermon if assigned to the dedicated sermon engine — Noctis appends them seamlessly in order.",
+          needsNonEnglish ? `7. Write your entire analysis fluently in ${targetLang}.` : "",
         ]
           .filter(Boolean)
           .join("\n");
@@ -526,10 +764,22 @@ export async function answerLiveBibleQuery(
             `=== YOUR ASSIGNED TASKS (${label}) — COMPLETE EVERY ONE IN FULL ===`,
             ...tasks.map((t) => `${t.index}. ${t.text}`),
             "",
-            "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, concise, publication-grade biblical scholarship (tables where requested, all Greek terms with Strong's IDs, chronological dates/context, 15+ cross-references with explanations if assigned, and full structured sermon with timing + closing prayer if assigned).",
+            "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, publication-grade biblical scholarship (tables where requested, full Greek/Hebrew grammatical morphology + lexical-vs-theological distinction, explicit biblical chronology separated from scholarly historical estimates, verified primary denominational source citations without universalizing any single tradition, theological exceptions like Luke 23:42-43, and 15+ explained cross-references if assigned).",
           ].join("\n");
 
-        const [llmA, llmB] = await Promise.all([
+        const sermonSpec = sermonTask ? parseSermonRequestSpec(q, sermonTask, { isStandaloneSermon: false }) : null;
+        const sermonPromise = sermonSpec
+          ? generateDedicatedSermon({
+              spec: sermonSpec,
+              scriptureContext: passageBlocks.join("\n\n"),
+              strongsContext: relevantStrongsForReport
+                .map((s) => `- [${s.language} ${s.strongs_id}] ${s.lemma} (${s.transliteration}): ${s.strongs_def || s.kjv_def}`)
+                .join("\n"),
+              language: targetLang,
+            })
+          : Promise.resolve(null);
+
+        const [llmA, llmB, sermonRes] = await Promise.all([
           batchATasks.length > 0
             ? callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART A", batchATasks), {
                 tier: "reasoning",
@@ -542,14 +792,37 @@ export async function answerLiveBibleQuery(
             ? callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART B", batchBTasks), {
                 tier: "reasoning",
                 temperature: 0.2,
-                maxTokens: 4000,
+                maxTokens: 3800,
                 timeoutMs: 42_000,
               })
             : Promise.resolve(null),
+          sermonPromise,
         ]);
 
         const partA = llmA?.content ? sanitizeLeakedInternalDiagnostics(llmA.content.trim(), "") : "";
         const partB = llmB?.content ? sanitizeLeakedInternalDiagnostics(llmB.content.trim(), "") : "";
+        embeddedSermonResult = sermonRes;
+
+        operationLedger.push({
+          operation: "CROSS_SCRIPTURE_AND_THEOLOGY_SYNTHESIS",
+          status: partA.length > 100 && partB.length > 100 ? "EXECUTED" : partA || partB ? "PARTIAL" : "UNAVAILABLE",
+          evidence: `Parallel 2-stage synthesis completed (${batchATasks.length} + ${batchBTasks.length} analytical tasks)`,
+          elapsedMs: Date.now() - tSynth,
+        });
+
+        if (sermonRes) {
+          operationLedger.push({
+            operation: "SERMON_GENERATION",
+            status:
+              sermonRes.evaluation.status === "COMPLETED"
+                ? "EXECUTED"
+                : sermonRes.evaluation.status === "PARTIALLY_COMPLETED"
+                  ? "PARTIAL"
+                  : "UNAVAILABLE",
+            evidence: `Dedicated NOCTIS-SERMON-001 engine (${sermonRes.evaluation.wordCount} words, quality ${sermonRes.evaluation.overallScore}/100, est. ${sermonRes.evaluation.durationEstimate.estimatedMinutesLow}–${sermonRes.evaluation.durationEstimate.estimatedMinutesHigh} min)`,
+            elapsedMs: sermonRes.elapsedMs,
+          });
+        }
 
         const verbatimHeader = verbatimTask
           ? `## ${verbatimTask.index}. Verbatim Scripture Passages (${primaryTrans} — Verified from PostgreSQL)`
@@ -563,6 +836,7 @@ export async function answerLiveBibleQuery(
           passageBlocks.join("\n\n"),
           partA ? `\n${partA}` : "",
           partB ? `\n${partB}` : "",
+          sermonRes?.markdown ? `\n${sermonRes.markdown}` : "",
         ].filter(Boolean);
 
         if (partA.length > 100 || partB.length > 100) {
@@ -747,6 +1021,14 @@ export async function answerLiveBibleQuery(
           : []),
       ];
 
+      const statusLine = `${finalValidation.passedCount}/${finalValidation.totalCount} COMPLETED${finalValidation.partialCount > 0 ? ` · ${finalValidation.partialCount} PARTIAL` : ""}${finalValidation.failedCount > 0 ? ` · ${finalValidation.failedCount} FAILED` : ""}${finalValidation.unavailableCount > 0 ? ` · ${finalValidation.unavailableCount} UNAVAILABLE` : ""}${finalValidation.complete ? " (COMPLETE)" : ` (INCOMPLETE — review: ${missingList.join(", ")})`}`;
+
+      operationLedger.push({
+        operation: "SEMANTIC_TASK_VALIDATION",
+        status: finalValidation.complete ? "EXECUTED" : "PARTIAL",
+        evidence: statusLine,
+      });
+
       const report = verifyScriptureResponse({
         responseMarkdown: finalBody,
         primaryReference: primaryAnchor,
@@ -754,11 +1036,14 @@ export async function answerLiveBibleQuery(
         crossRefsCount: mergedCrossRefs.length + mergedGraphEdges.length,
         databaseBacked: fetchedEntries.some((e) => e.fetched.databaseBacked),
         operationsExecuted: decomposition.operations,
+        operationLedger,
         passagesRetrieved: retrievedRefLabels,
         originalLanguageSources,
         knowledgeGraphSummary,
+        taskEvaluations: finalValidation.taskEvaluations,
+        sermonQualityEvaluation: embeddedSermonResult?.evaluation ?? null,
         unavailableCapabilities,
-        taskCompletionSummary: `${finalValidation.passedCount}/${finalValidation.totalCount} required tasks verified (${finalValidation.complete ? "COMPLETE" : `INCOMPLETE — missing: ${missingList.join(", ")}`})`,
+        taskCompletionSummary: statusLine,
       });
       return `${finalBody}${formatScriptureVerificationFooter(report)}`;
     }
