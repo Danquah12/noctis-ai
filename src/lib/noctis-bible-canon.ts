@@ -2703,9 +2703,12 @@ export function validateParsedReference(
 const KNOWN_BOOK_REGEX_FRAGMENT =
   "(?:Song\\s+of\\s+(?:Solomon|Songs)|(?:[1-3]\\s*)?(?:Genesis|Gen|Exodus|Exod|Leviticus|Lev|Numbers|Num|Deuteronomy|Deut|Joshua|Josh|Judges|Judg|Ruth|Samuel|Sam|Kings|Kgs|Chronicles|Chr|Ezra|Nehemiah|Neh|Esther|Esth|Job|Psalms?|Psa|Ps|Proverbs|Prov|Ecclesiastes|Eccl|Isaiah|Isiah|Isa|Jeremiah|Jer|Lamentations|Lam|Ezekiel|Ezek|Daniel|Dan|Hosea|Hos|Joel|Amos|Obadiah|Obad|Jonah|Micah|Mic|Nahum|Nah|Habakkuk|Hab|Zephaniah|Zeph|Haggai|Hag|Zechariah|Zech|Malachi|Mal|Matthew|Mathew|Matt|Mark|Luke|John|Acts|Romans|Rom|Corinthians|Cor|Galatians|Galations|Gal|Ephesians|Eph|Philippians|Phillipians|Phil|Colossians|Col|Thessalonians|Thess|Timothy|Tim|Titus|Philemon|Phlm|Hebrews|Heb|James|Jas|Peter|Pet|Jude|Revelations?|Rev))";
 
-// Also catch obviously fabricated book names followed by chapter:verse when explicitly asked to quote/read/explain
+// Also catch obviously fabricated book names followed by chapter:verse when explicitly asked to quote/read/explain/compare
 const FAKE_BOOK_QUOTE_RE =
-  /\b(?:quote|read|explain|cite|what\s+does|look\s+up)\s+(?:the\s+verse\s+)?([1-3]?\s*[A-Z][a-z]{2,18})\s+(\d{1,3})\s*:\s*(\d{1,3})(?:\s*[–—-]\s*(\d{1,3}))?/i;
+  /\b(?:quote|read|explain|cite|what\s+does|look\s+up|compare|with|and|vs\.?|versus)\s+(?:the\s+verse\s+)?([1-3]?\s*[A-Z][a-z]{2,18})\s+(\d{1,3})\s*:\s*(\d{1,3})(?:\s*[–—-]\s*(\d{1,3}))?/i;
+
+const FAKE_BOOK_GLOBAL_RE =
+  /\b(?:quote|read|explain|cite|what\s+does|look\s+up|compare|with|and|vs\.?|versus)\s+(?:the\s+verse\s+)?([1-3]?\s*[A-Z][a-z]{2,18})\s+(\d{1,3})\s*:\s*(\d{1,3})(?:\s*[–—-]\s*(\d{1,3}))?/gi;
 
 const CANON_PASSAGE_GLOBAL_RE = new RegExp(
   `\\b(${KNOWN_BOOK_REGEX_FRAGMENT})\\.?\\s+(\\d{1,3})(?:\\s*:\\s*(\\d{1,3})(?:\\s*[–—-]\\s*(\\d{1,3}))?)?\\b`,
@@ -2775,6 +2778,30 @@ export function extractAllBibleReferences(text: string): ParsedBibleReference[] 
       results.push(parsed);
     }
   }
+
+  // Also catch nonexistent book citations in mixed queries (e.g. "Compare Isaiah 53:5 with Hezekiah 4:12")
+  const fakeRe = new RegExp(FAKE_BOOK_GLOBAL_RE.source, "gi");
+  let fm: RegExpExecArray | null;
+  while ((fm = fakeRe.exec(text)) !== null) {
+    const candidateBook = fm[1]!.trim();
+    if (/^(?:the|this|that|verse|chapter|bible|scripture|passage|text|surah|sura|ayah|section|article|step|time|ratio|scale|part|unit|case|level|grade|stage|score|phase|class|page|line|item|table|figure|code)$/i.test(candidateBook)) {
+      continue;
+    }
+    if (resolveCanonicalBook(candidateBook)) continue; // Already handled above
+    const parsed = validateParsedReference(
+      candidateBook,
+      parseInt(fm[2]!, 10),
+      parseInt(fm[3]!, 10),
+      fm[4] ? parseInt(fm[4], 10) : null,
+      false,
+    );
+    const key = `${parsed.bookNameRaw.toLowerCase()}:${parsed.chapter}:${parsed.startVerse || 0}:${parsed.endVerse || 0}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      results.push(parsed);
+    }
+  }
+
   return results;
 }
 

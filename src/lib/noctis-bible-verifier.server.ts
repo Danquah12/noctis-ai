@@ -172,6 +172,7 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
 
   const rows = [
     "",
+    "",
     "---",
     "### Scripture Verification Report (`NOCTIS-BIBLE-VERIFIER-001`)",
     `| Check | Verified Result |`,

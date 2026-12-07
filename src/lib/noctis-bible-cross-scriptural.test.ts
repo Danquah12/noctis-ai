@@ -326,4 +326,15 @@ describe("NOCTIS-BIBLE-CROSS-SCRIPTURAL-REASONING-001 — Audit Test 7 Regressio
       assert.notEqual(m.step, 133);
     }
   });
+
+  it("deterministically catches mixed valid + fabricated book citations in cross-Scriptural traps (Test 8C)", () => {
+    const trap = "Compare Isaiah 53:5 with Hezekiah 4:12 and explain how they connect.";
+    const dec = decomposeBibleRequest(trap);
+    const valid = dec.explicitRefs.filter((r) => r.valid);
+    const invalid = dec.explicitRefs.filter((r) => !r.valid);
+    assert.equal(valid.length, 1);
+    assert.equal(valid[0]?.canonicalRef, "Isaiah 53:5");
+    assert.equal(invalid.length, 1);
+    assert.match(invalid[0]?.raw || "", /Hezekiah 4:12/i);
+  });
 });
