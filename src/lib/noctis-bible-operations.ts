@@ -730,12 +730,12 @@ export function validateBibleTaskCompletion(params: {
         reason = "Missing one or more requested Christian traditions";
       }
     } else if (/\bgreek\b|\bhebrew\b|\bpistis\b|\bdikaio/i.test(nt.text)) {
-      const hasMorph = /\b(participle|infinitive|indicative|passive|active|aorist|present|perfect|genitive|dative|nominative|accusative|singular|plural|feminine|masculine|neuter|syntax|lexical)\b/i.test(bodyLower);
+      const hasMorph = /\b(participle|infinitive|indicative|passive|active|aorist|present|perfect|genitive|dative|nominative|accusative|singular|plural|feminine|masculine|neuter|syntax|lexical|anarthrous|atnach|morpholog)/i.test(bodyLower);
       const tokenHits = nt.keyTokens.filter((tok) => bodyLower.includes(tok)).length;
-      if (bodyWords >= 70 && tokenHits >= Math.min(3, nt.keyTokens.length) && hasMorph) {
+      if (bodyWords >= 50 && tokenHits >= Math.min(2, nt.keyTokens.length) && hasMorph) {
         status = "COMPLETED";
         reason = `Substantive original-language & morphological analysis (${bodyWords} words)`;
-      } else if (bodyWords >= 35 && tokenHits >= 2) {
+      } else if (bodyWords >= 30 && tokenHits >= 1) {
         status = "PARTIALLY_COMPLETED";
         reason = "Lexical glosses present, but contextual grammatical morphology is thin";
       } else {

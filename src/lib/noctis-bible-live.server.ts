@@ -782,7 +782,8 @@ function selectRelevantChapterVerses(
       const hebStrongs = mergedStrongs.filter((s) => s.language === "Hebrew");
       const grkStrongs = mergedStrongs.filter((s) => s.language === "Greek");
       // Action #20: Never pollute verification reports with irrelevant Hebrew/Greek Strong's entries!
-      // When the user explicitly requested specific original-language terms, report ONLY those directly relevant hits.
+      // Prioritize explicitly requested Strong's hits and matched contextual morphology profiles first.
+      const perspective = detectRequestedDenominationalPerspective(q);
       const relevantStrongsForReport =
         explicitStrongs.length > 0
           ? explicitStrongs
@@ -793,16 +794,30 @@ function selectRelevantChapterVerses(
               if (s.language === "Greek" && !ntPresent) return false;
               return true;
             }).slice(0, 6);
-      const originalLanguageSources = relevantStrongsForReport
-        .slice(0, 8)
-        .map((s) => `${s.strongs_id} ${s.lemma} (${s.transliteration})`);
 
-      const perspective = detectRequestedDenominationalPerspective(q);
       const contextualMorphology = getContextualMorphologyForTerms(
         relevantStrongsForReport.map((s) => s.strongs_id),
         decomposition.requestedOriginalTerms,
         q,
       );
+
+      const morphFormatted = contextualMorphology.map(
+        (m) => `${m.strongsId} ${m.lemma} (${m.transliteration})`,
+      );
+      const dbFormatted = relevantStrongsForReport.map(
+        (s) => `${s.strongs_id} ${s.lemma} (${s.transliteration})`,
+      );
+      const seenStrongsIds = new Set<string>();
+      const originalLanguageSources: string[] = [];
+      for (const item of explicitStrongs.length > 0 ? [...dbFormatted, ...morphFormatted] : [...morphFormatted, ...dbFormatted]) {
+        const idKey = item.split(/\s+/)[0] || item;
+        if (!seenStrongsIds.has(idKey)) {
+          seenStrongsIds.add(idKey);
+          originalLanguageSources.push(item);
+        }
+        if (originalLanguageSources.length >= 6) break;
+      }
+
       const scholarshipBlock = buildScholarshipDisciplineBlock({
         question: q,
         perspective,
@@ -887,12 +902,13 @@ function selectRelevantChapterVerses(
         const batchATasks = analyticalTasks.slice(0, splitIdx);
         const batchBTasks = analyticalTasks.slice(splitIdx);
 
+        const cappedPassagesForSynthesis = passageBlocks.join("\n\n").slice(0, 6800);
         const sharedEvidenceContext = [
           `Core Question: ${q.split(/\r?\n\s*1\.\s+/)[0]?.trim() || q.slice(0, 360)}`,
           `Passages Retrieved Verbatim from PostgreSQL (${primaryTrans}): ${retrievedRefLabels.join(" | ")}`,
           "",
           "=== VERIFIED POSTGRESQL SCRIPTURE PASSAGES (ALREADY PRINTED VERBATIM IN SECTION 1 — DO NOT REPRINT FULL CHAPTERS) ===",
-          passageBlocks.join("\n\n"),
+          cappedPassagesForSynthesis,
           uniqueTskRefs.length > 0
             ? `\n=== VERIFIED POSTGRESQL TSK CROSS-REFERENCES (${uniqueTskRefs.length} CANDIDATES) ===\n${uniqueTskRefs.join(" · ")}`
             : "",
@@ -956,7 +972,7 @@ function selectRelevantChapterVerses(
                 tier: "reasoning",
                 temperature: 0.2,
                 maxTokens: 3800,
-                timeoutMs: 42_000,
+                timeoutMs: 55_000,
               })
             : Promise.resolve(null),
           batchBTasks.length > 0
@@ -964,14 +980,34 @@ function selectRelevantChapterVerses(
                 tier: "reasoning",
                 temperature: 0.2,
                 maxTokens: 3800,
-                timeoutMs: 42_000,
+                timeoutMs: 55_000,
               })
             : Promise.resolve(null),
           sermonPromise,
         ]);
 
-        const partA = llmA?.content ? sanitizeLeakedInternalDiagnostics(llmA.content.trim(), "") : "";
-        const partB = llmB?.content ? sanitizeLeakedInternalDiagnostics(llmB.content.trim(), "") : "";
+        let partA = llmA?.content ? sanitizeLeakedInternalDiagnostics(llmA.content.trim(), "") : "";
+        let partB = llmB?.content ? sanitizeLeakedInternalDiagnostics(llmB.content.trim(), "") : "";
+
+        // Automatic single-pass recovery if one concurrent batch timed out so no tasks drop silently
+        if (!partA && batchATasks.length > 0) {
+          const recA = await callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART A", batchATasks), {
+            tier: "fast",
+            temperature: 0.2,
+            maxTokens: 3600,
+            timeoutMs: 32_000,
+          });
+          if (recA?.content) partA = sanitizeLeakedInternalDiagnostics(recA.content.trim(), "");
+        }
+        if (!partB && batchBTasks.length > 0) {
+          const recB = await callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART B", batchBTasks), {
+            tier: "fast",
+            temperature: 0.2,
+            maxTokens: 3600,
+            timeoutMs: 32_000,
+          });
+          if (recB?.content) partB = sanitizeLeakedInternalDiagnostics(recB.content.trim(), "");
+        }
         embeddedSermonResult = sermonRes;
 
         operationLedger.push({
