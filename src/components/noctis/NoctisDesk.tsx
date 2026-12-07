@@ -36,6 +36,7 @@ const NoctisPluginExecutorModal = lazyWithRetry(() => import("@/components/nocti
 const MusicShelfPanel = lazyWithRetry(() => import("@/components/music/MusicShelfPanel").then((m) => ({ default: m.MusicShelfPanel })));
 const NoctisMusicDock = lazyWithRetry(() => import("@/components/music/MusicShelfPanel").then((m) => ({ default: m.NoctisMusicDock })));
 const BooksShelfPanel = lazyWithRetry(() => import("@/components/books/BooksHall").then((m) => ({ default: m.BooksShelfPanel })));
+const BibleStudioPanel = lazyWithRetry(() => import("@/components/bible/BibleStudioPanel").then((m) => ({ default: m.BibleStudioPanel })));
 const EcosystemShowcaseStrip = lazyWithRetry(() => import("@/components/noctis/EcosystemShowcaseStrip").then((m) => ({ default: m.EcosystemShowcaseStrip })));
 import type { FeedPost } from "@/lib/feed-data";
 import { DISTRIBUTED_PLUGINS, getPluginsForShelf, type DistributedPluginItem } from "@/lib/noctis-distributed-plugins";
@@ -4833,7 +4834,7 @@ export function NoctisDesk() {
   const [think, setThink] = useState(true);
   const [filmAt, setFilmAt] = useState(0);
   const [code, setCode] = useState(false);
-  const [shelf, setShelf] = useState<"chats" | "pictures" | "library" | "music" | "books" | "tools" | "more">("chats");
+  const [shelf, setShelf] = useState<"chats" | "pictures" | "library" | "bible" | "music" | "books" | "tools" | "more">("chats");
   const [playingMusic, setPlayingMusic] = useState<FeedPost | null>(null);
   const [musicQueue, setMusicQueue] = useState<FeedPost[]>([]);
   const [musicMinimized, setMusicMinimized] = useState(false);
@@ -6827,7 +6828,7 @@ export function NoctisDesk() {
     row.turns.flatMap((turn) => (turn.images ?? []).map((src) => ({ src, id: row.id, title: row.title }))),
   );
 
-  function openShelf(next: "chats" | "pictures" | "library" | "music" | "books" | "tools" | "more") {
+  function openShelf(next: "chats" | "pictures" | "library" | "bible" | "music" | "books" | "tools" | "more") {
     closeAllOverlays();
     setDesk("chat");
     setShelf(next);
@@ -6838,7 +6839,7 @@ export function NoctisDesk() {
     setSearching(false);
     setQuery("");
     if (next === "pictures") setSkill("draw");
-    else if (next === "library" || next === "books") setSkill("library");
+    else if (next === "library" || next === "books" || next === "bible") setSkill("library");
     else if (next === "music") setSkill("");
     else if (next === "tools") setSkill("search");
     else if (next === "more") setSkill("");
@@ -8471,7 +8472,7 @@ export function NoctisDesk() {
   );
 
   const showConsoles = consolesExpanded || ["console", "frontier", "rmf", "dod-ic", "enterprise", "ndkrs"].includes(desk);
-  const showMedia = mediaExpanded || (desk === "chat" && ["music", "books", "pictures", "library", "tools", "more"].includes(shelf));
+  const showMedia = mediaExpanded || (desk === "chat" && ["bible", "music", "books", "pictures", "library", "tools", "more"].includes(shelf));
 
   const activeRoutes =
     desk === "study"
@@ -8662,14 +8663,14 @@ export function NoctisDesk() {
                   onClick={() => {
                     const nextExpanded = !libraryExpanded;
                     setLibraryExpanded(nextExpanded);
-                    if (nextExpanded && shelf !== "library" && shelf !== "music" && shelf !== "books" && shelf !== "pictures" && shelf !== "tools") {
+                    if (nextExpanded && shelf !== "library" && shelf !== "bible" && shelf !== "music" && shelf !== "books" && shelf !== "pictures" && shelf !== "tools") {
                       openShelf("library");
                     }
                   }}
                   className={cn(
                     item(
                       desk === "chat" &&
-                        (shelf === "library" || shelf === "music" || shelf === "books" || shelf === "pictures" || shelf === "tools"),
+                        (shelf === "library" || shelf === "bible" || shelf === "music" || shelf === "books" || shelf === "pictures" || shelf === "tools"),
                     ),
                     "w-full",
                   )}
@@ -8683,7 +8684,7 @@ export function NoctisDesk() {
                       </span>
                     ) : (
                       <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300">
-                        4
+                        5
                       </span>
                     )}
                     <ChevronDown
@@ -8703,6 +8704,17 @@ export function NoctisDesk() {
                     >
                       <Library className="size-3.5 shrink-0 text-zinc-300" />
                       <span>{"Knowledge & Docs"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShelf("bible")}
+                      className={item(desk === "chat" && shelf === "bible")}
+                    >
+                      <BookOpen className="size-3.5 shrink-0 text-amber-300" />
+                      <span>Bible Studio</span>
+                      <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                        66
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -10136,12 +10148,14 @@ export function NoctisDesk() {
                 <h1 className="shrink-0 text-center font-display text-[26px] font-medium tracking-tight text-zinc-50 sm:text-[32px]">
                 {shelf === "pictures"
                   ? "Library · Pictures & Creative Studio"
+                  : shelf === "bible"
+                  ? "Library · Noctis Bible & Sermon Studio"
                   : shelf === "music"
                   ? "Library · Music Hall (90+ Songs & Hymns)"
                   : shelf === "books"
                   ? "Library · World Books & Open Textbooks"
                   : shelf === "library"
-                  ? "Library · Music, Books, Pictures & Tools"
+                  ? "Library · Bible, Music, Books, Pictures & Tools"
                   : shelf === "tools"
                   ? "Library · Tools & Developer Systems"
                   : shelf === "more"
@@ -10149,7 +10163,7 @@ export function NoctisDesk() {
                   : "What's on your mind?"}
               </h1>
               )}
-              {(shelf === "library" || shelf === "music" || shelf === "books" || shelf === "pictures" || shelf === "tools") && (
+              {(shelf === "library" || shelf === "bible" || shelf === "music" || shelf === "books" || shelf === "pictures" || shelf === "tools") && (
                 <div
                   role="tablist"
                   aria-label="Library sections"
@@ -10169,6 +10183,21 @@ export function NoctisDesk() {
                   >
                     <Library className="size-3.5" />
                     <span>{"Knowledge & Docs"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shelf === "bible"}
+                    onClick={() => openShelf("bible")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
+                      shelf === "bible"
+                        ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
+                        : "text-zinc-300 hover:bg-white/10 hover:text-white",
+                    )}
+                  >
+                    <BookOpen className="size-3.5" />
+                    <span>Bible Studio</span>
                   </button>
                   <button
                     type="button"
@@ -10232,7 +10261,18 @@ export function NoctisDesk() {
                   </button>
                 </div>
               )}
-              {shelf === "music" ? (
+              {shelf === "bible" ? (
+                <div className="w-full max-w-5xl pb-24">
+                  <Suspense fallback={<div className="py-8 text-center text-sm text-zinc-400">Loading Noctis Bible & Sermon Studio…</div>}>
+                    <BibleStudioPanel
+                      onAskBibleChat={(prompt) => {
+                        openShelf("chats");
+                        void send(prompt);
+                      }}
+                    />
+                  </Suspense>
+                </div>
+              ) : shelf === "music" ? (
                 <div className="w-full max-w-5xl pb-28">
                   <Suspense fallback={<div className="py-8 text-center text-sm text-zinc-400">Loading Music Hall…</div>}>
                     <MusicShelfPanel
@@ -10285,7 +10325,27 @@ export function NoctisDesk() {
                 </div>
               ) : shelf === "library" ? (
                 <div className="w-full max-w-4xl space-y-5 pb-12">
-                  {/* Direct Music, Books, Pictures & Tools Cards inside Library */}
+                  {/* Direct Bible Studio, Music, Books, Pictures & Tools Cards inside Library */}
+                  <button
+                    type="button"
+                    onClick={() => openShelf("bible")}
+                    className="group flex w-full items-center gap-3.5 rounded-2xl border border-amber-400/40 bg-gradient-to-r from-[#241c0e] via-[#191d2b] to-[#131722] p-4 text-left transition hover:border-amber-300 hover:shadow-[0_0_28px_rgba(228,184,106,0.22)]"
+                  >
+                    <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-amber-400/20 text-amber-300 group-hover:bg-amber-400 group-hover:text-[#0b1220] transition">
+                      <BookOpen className="size-6" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-zinc-100">{"Noctis Bible & Sermon Studio"}</span>
+                        <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                          66 Books · 93k Verses · 15 Sermon Types · Page OCR
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-400">
+                        {"Compare KJV / ASV / WEB side-by-side, build timed sermons & 15 study modes, or upload a Bible page photo for verified analysis."}
+                      </p>
+                    </div>
+                  </button>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <button
                       type="button"

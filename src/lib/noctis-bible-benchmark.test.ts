@@ -28,6 +28,11 @@ import {
   verifyScriptureResponse,
 } from "./noctis-bible-verifier.server.ts";
 import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
+import {
+  BIBLE_STUDY_MODES,
+  SERMON_TYPES,
+  buildSermonTimingSchedule,
+} from "./noctis-bible-studio.ts";
 
 describe("NOCTIS BIBLICAL INTELLIGENCE & VERIFICATION BENCHMARK (NOCTIS-BIBLE-001)", () => {
   it("enforces exact Protestant canon totals (66 books, 1,189 chapters, 31,102 verses; 39 OT + 27 NT)", () => {
@@ -156,6 +161,18 @@ describe("NOCTIS BIBLICAL INTELLIGENCE & VERIFICATION BENCHMARK (NOCTIS-BIBLE-00
     for (const p of prompts) {
       const decision = classifyNoctisIntent(p);
       assert.equal(decision.routeId, "bible", `Expected routeId='bible' for "${p}", got "${decision.routeId}"`);
+    }
+  });
+
+  it("provides all 15 Sermon Types, all 15 Bible Study Modes, and exact proportional sermon timing schedules", () => {
+    assert.equal(SERMON_TYPES.length, 15);
+    assert.equal(BIBLE_STUDY_MODES.length, 15);
+
+    for (const mins of [15, 30, 45, 60]) {
+      const schedule = buildSermonTimingSchedule(mins);
+      assert.equal(schedule.length, 10);
+      const sum = schedule.reduce((acc, s) => acc + s.minutes, 0);
+      assert.equal(sum, mins, `Timing schedule for ${mins}m must sum strictly to ${mins}m, got ${sum}m`);
     }
   });
 });
