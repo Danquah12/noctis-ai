@@ -4745,7 +4745,7 @@ export function NoctisDesk() {
   const [suitesExpanded, setSuitesExpanded] = useState(false);
   const [consolesExpanded, setConsolesExpanded] = useState(false);
   const [mediaExpanded, setMediaExpanded] = useState(true);
-  const [libraryExpanded, setLibraryExpanded] = useState(true);
+  const [libraryExpanded, setLibraryExpanded] = useState(false);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [threatRadarOpen, setThreatRadarOpen] = useState(false);
   const [studioMenuOpen, setStudioMenuOpen] = useState(false);
@@ -8650,48 +8650,60 @@ export function NoctisDesk() {
             onClick={() => setMediaExpanded((v) => !v)}
             className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200 transition"
           >
-            <span>{"Workspace & Media (4)"}</span>
+            <span>{"Workspace & Media (2)"}</span>
             <ChevronDown className={cn("size-3 transition-transform", showMedia ? "" : "-rotate-90")} />
           </button>
           {showMedia ? (
             <div className="mt-0.5 space-y-0.5">
               <div>
-                <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLibraryExpanded(true);
+                <button
+                  type="button"
+                  aria-expanded={libraryExpanded}
+                  onClick={() => {
+                    const nextExpanded = !libraryExpanded;
+                    setLibraryExpanded(nextExpanded);
+                    if (nextExpanded && shelf !== "library" && shelf !== "music" && shelf !== "books" && shelf !== "pictures" && shelf !== "tools") {
                       openShelf("library");
-                    }}
-                    className={cn(
-                      item(desk === "chat" && (shelf === "library" || shelf === "music" || shelf === "books")),
-                      "flex-1",
-                    )}
-                  >
-                    <Library className="size-4 shrink-0 text-[#e4b86a]" />
-                    <span>Library</span>
+                    }
+                  }}
+                  className={cn(
+                    item(
+                      desk === "chat" &&
+                        (shelf === "library" || shelf === "music" || shelf === "books" || shelf === "pictures" || shelf === "tools"),
+                    ),
+                    "w-full",
+                  )}
+                >
+                  <Library className="size-4 shrink-0 text-[#e4b86a]" />
+                  <span>Library</span>
+                  <span className="ml-auto flex items-center gap-1.5">
                     {playingMusic ? (
-                      <span className="ml-auto rounded-full bg-[#e4b86a] px-1.5 py-0.5 text-[10px] font-semibold text-[#0b1220]">
+                      <span className="rounded-full bg-[#e4b86a] px-1.5 py-0.5 text-[10px] font-semibold text-[#0b1220]">
                         LIVE
                       </span>
-                    ) : null}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={libraryExpanded ? "Collapse Library items" : "Expand Library items"}
-                    onClick={() => setLibraryExpanded((v) => !v)}
-                    className="grid size-7 shrink-0 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-zinc-100 transition"
-                  >
+                    ) : (
+                      <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300">
+                        4
+                      </span>
+                    )}
                     <ChevronDown
                       className={cn(
-                        "size-3.5 transition-transform",
-                        libraryExpanded || shelf === "library" || shelf === "music" || shelf === "books" ? "" : "-rotate-90",
+                        "size-3.5 text-zinc-400 transition-transform",
+                        libraryExpanded ? "" : "-rotate-90",
                       )}
                     />
-                  </button>
-                </div>
-                {libraryExpanded || shelf === "library" || shelf === "music" || shelf === "books" ? (
+                  </span>
+                </button>
+                {libraryExpanded ? (
                   <div className="mt-0.5 ml-4 space-y-0.5 border-l border-white/10 pl-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openShelf("library")}
+                      className={item(desk === "chat" && shelf === "library")}
+                    >
+                      <Library className="size-3.5 shrink-0 text-zinc-300" />
+                      <span>{"Knowledge & Docs"}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => openShelf("music")}
@@ -8719,17 +8731,25 @@ export function NoctisDesk() {
                         66+
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openShelf("pictures")}
+                      className={item(desk === "chat" && shelf === "pictures")}
+                    >
+                      <Image className="size-3.5 shrink-0 text-sky-400" />
+                      <span>Pictures</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShelf("tools")}
+                      className={item(desk === "chat" && shelf === "tools")}
+                    >
+                      <Wrench className="size-3.5 shrink-0 text-violet-400" />
+                      <span>Tools</span>
+                    </button>
                   </div>
                 ) : null}
               </div>
-              <button type="button" onClick={() => openShelf("pictures")} className={item(desk === "chat" && shelf === "pictures")}>
-                <Image className="size-4 shrink-0" />
-                Pictures
-              </button>
-              <button type="button" onClick={() => openShelf("tools")} className={item(desk === "chat" && shelf === "tools")}>
-                <Wrench className="size-4 shrink-0" />
-                Tools
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -10115,25 +10135,25 @@ export function NoctisDesk() {
               {shelf !== "chats" && (
                 <h1 className="shrink-0 text-center font-display text-[26px] font-medium tracking-tight text-zinc-50 sm:text-[32px]">
                 {shelf === "pictures"
-                  ? "Pictures & Creative Studio"
+                  ? "Library · Pictures & Creative Studio"
                   : shelf === "music"
                   ? "Library · Music Hall (90+ Songs & Hymns)"
                   : shelf === "books"
                   ? "Library · World Books & Open Textbooks"
                   : shelf === "library"
-                  ? "Library · Knowledge, Music & Books"
+                  ? "Library · Music, Books, Pictures & Tools"
                   : shelf === "tools"
-                  ? "Tools & Developer Systems"
+                  ? "Library · Tools & Developer Systems"
                   : shelf === "more"
                   ? "Business & Operations"
                   : "What's on your mind?"}
               </h1>
               )}
-              {(shelf === "library" || shelf === "music" || shelf === "books") && (
+              {(shelf === "library" || shelf === "music" || shelf === "books" || shelf === "pictures" || shelf === "tools") && (
                 <div
                   role="tablist"
                   aria-label="Library sections"
-                  className="flex shrink-0 flex-wrap items-center justify-center gap-2 rounded-full border border-white/10 bg-[#181c26] p-1"
+                  className="flex shrink-0 flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/10 bg-[#181c26] p-1"
                 >
                   <button
                     type="button"
@@ -10141,7 +10161,7 @@ export function NoctisDesk() {
                     aria-selected={shelf === "library"}
                     onClick={() => openShelf("library")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition",
+                      "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
                       shelf === "library"
                         ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
                         : "text-zinc-300 hover:bg-white/10 hover:text-white",
@@ -10156,7 +10176,7 @@ export function NoctisDesk() {
                     aria-selected={shelf === "music"}
                     onClick={() => openShelf("music")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition",
+                      "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
                       shelf === "music"
                         ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
                         : "text-zinc-300 hover:bg-white/10 hover:text-white",
@@ -10171,7 +10191,7 @@ export function NoctisDesk() {
                     aria-selected={shelf === "books"}
                     onClick={() => openShelf("books")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition",
+                      "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
                       shelf === "books"
                         ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
                         : "text-zinc-300 hover:bg-white/10 hover:text-white",
@@ -10179,6 +10199,36 @@ export function NoctisDesk() {
                   >
                     <BookOpen className="size-3.5" />
                     <span>Books (66+)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shelf === "pictures"}
+                    onClick={() => openShelf("pictures")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
+                      shelf === "pictures"
+                        ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
+                        : "text-zinc-300 hover:bg-white/10 hover:text-white",
+                    )}
+                  >
+                    <Image className="size-3.5" />
+                    <span>Pictures</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={shelf === "tools"}
+                    onClick={() => openShelf("tools")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
+                      shelf === "tools"
+                        ? "bg-[#e4b86a] text-[#0b1220] shadow-xs"
+                        : "text-zinc-300 hover:bg-white/10 hover:text-white",
+                    )}
+                  >
+                    <Wrench className="size-3.5" />
+                    <span>Tools</span>
                   </button>
                 </div>
               )}
@@ -10235,7 +10285,7 @@ export function NoctisDesk() {
                 </div>
               ) : shelf === "library" ? (
                 <div className="w-full max-w-4xl space-y-5 pb-12">
-                  {/* Direct Music & Books Cards inside Library */}
+                  {/* Direct Music, Books, Pictures & Tools Cards inside Library */}
                   <div className="grid gap-3 sm:grid-cols-2">
                     <button
                       type="button"
@@ -10274,6 +10324,46 @@ export function NoctisDesk() {
                         </div>
                         <p className="mt-0.5 text-xs text-zinc-400">
                           {"Curated world books, science, engineering, scripture & live Open Library search."}
+                        </p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShelf("pictures")}
+                      className="group flex items-center gap-3.5 rounded-2xl border border-sky-400/30 bg-gradient-to-br from-[#121e2b] to-[#171b26] p-4 text-left transition hover:border-sky-400 hover:shadow-[0_0_24px_rgba(56,189,248,0.16)]"
+                    >
+                      <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-sky-500/15 text-sky-300 group-hover:bg-sky-400 group-hover:text-[#0b1220] transition">
+                        <Image className="size-6" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-zinc-100">Pictures Studio</span>
+                          <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                            Creative AI
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          {"Generated images, visual gallery, design tools & creative plugins."}
+                        </p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openShelf("tools")}
+                      className="group flex items-center gap-3.5 rounded-2xl border border-violet-400/30 bg-gradient-to-br from-[#1d152b] to-[#171b26] p-4 text-left transition hover:border-violet-400 hover:shadow-[0_0_24px_rgba(167,139,250,0.16)]"
+                    >
+                      <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-violet-500/15 text-violet-300 group-hover:bg-violet-400 group-hover:text-[#0b1220] transition">
+                        <Wrench className="size-6" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-zinc-100">{"Tools & Systems"}</span>
+                          <span className="rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold text-violet-300">
+                            Developer Suite
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          {"Search, reading, vision, video, autonomous agents & security developer tools."}
                         </p>
                       </div>
                     </button>

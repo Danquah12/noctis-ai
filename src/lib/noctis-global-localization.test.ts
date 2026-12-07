@@ -224,7 +224,8 @@ describe("NOCTIS GLOBAL ALL-COUNTRIES & ALL-LANGUAGES ENGINE", () => {
       path.join(repoRoot, "src/components/noctis/NoctisDesk.tsx"),
       "utf8",
     );
-    assert.ok(deskSrc.includes('Workspace & Media (4)'), "Sidebar should consolidate Music & Books under Library");
-    assert.ok(deskSrc.includes('aria-label="Library sections"'), "Library view must expose Knowledge, Music, and Books tabs inside Library");
+    assert.ok(deskSrc.includes('Workspace & Media (2)'), "Sidebar should fold Music, Books, Pictures, and Tools under Library");
+    assert.ok(deskSrc.includes('aria-expanded={libraryExpanded}'), "Library sidebar row must toggle fold/unfold cleanly");
+    assert.ok(deskSrc.includes('aria-label="Library sections"'), "Library view must expose Knowledge, Music, Books, Pictures, and Tools tabs inside Library");
   });
 });
