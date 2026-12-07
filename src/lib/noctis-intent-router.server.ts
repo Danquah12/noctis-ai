@@ -26,6 +26,7 @@ import { resolveFollowUpContext } from "./noctis-followup-resolver.ts";
 import { matchesAnyArchitect40BenchmarkPrompt } from "./noctis-architect-benchmarks.ts";
 import { isLegalQuery } from "./noctis-legal-engine.ts";
 import { isCareerPathwayQuery } from "./noctis-career-query.ts";
+import { classifyBiblicalIntent } from "./noctis-bible-intent.ts";
 import { detectLifeDomain } from "./noctis-universal-life-router.ts";
 import { matchSovereignTool } from "./noctis-tool-orchestrator.ts";
 import {
@@ -477,9 +478,17 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     scores.invest = 89;
     matchedSignals.push("invest:valuation-research");
   }
-  if (!hasHigherPriority && !scores.automotive && !scores.invest && BIBLE_EXPLICIT_RE.test(prompt)) {
-    scores.bible = 89;
-    matchedSignals.push("bible:scripture-exegesis");
+  const bibleSemantic = !hasHigherPriority && !scores.automotive && !scores.invest ? classifyBiblicalIntent(prompt) : null;
+  if (
+    !hasHigherPriority &&
+    !scores.automotive &&
+    !scores.invest &&
+    (BIBLE_EXPLICIT_RE.test(prompt) || Boolean(bibleSemantic?.isBiblical))
+  ) {
+    scores.bible = 91;
+    matchedSignals.push(
+      bibleSemantic?.isBiblical ? `bible:${bibleSemantic.subIntent}` : "bible:scripture-exegesis",
+    );
   }
   if (
     !hasHigherPriority &&

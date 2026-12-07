@@ -4047,6 +4047,20 @@ async function composeVibeReply(
     const { stampBrain } = await import("@/lib/brain-stamp");
     return stampBrain(text, ground, { strict });
   };
+  // Automatic fallback escalation from General Reasoning to NOCTIS-BIBLE-001 when semantic biblical intent is detected
+  if (!isClinicalCacheBypass) {
+    const { classifyBiblicalIntent } = await import("./noctis-bible-intent.ts");
+    if (classifyBiblicalIntent(question).isBiblical) {
+      const { answerLiveBibleQuery } = await import("./noctis-bible-live.server.ts");
+      const bibleOut = await answerLiveBibleQuery(question, { language: spoken });
+      return {
+        text: wrapDeterministicThink(
+          bibleOut,
+          "Detected biblical intent via semantic fallback classifier and executed Noctis Biblical Intelligence Engine (NOCTIS-BIBLE-001).",
+        ),
+      };
+    }
+  }
   if (!isClinicalCacheBypass && !followUp.isFollowUp && strict && ground.trim().length < 40) {
     const fallbackTrained = recallTrainedAnswer(question);
     if (fallbackTrained && (!shouldThink || fallbackTrained.model === "user-taught")) {
@@ -4381,12 +4395,17 @@ async function composeVibeReply(
     !wantsRawJson && !rawAfterMath.trim().startsWith("{")
       ? enforceEvidenceGuardPostAudit(question, rawAfterMath)
       : rawAfterMath;
+  const { sanitizeLeakedInternalDiagnostics } = await import("./noctis-response-completeness.server.ts");
+  const cleanFinalOut =
+    !wantsRawJson && !rawFinalOut.trim().startsWith("{")
+      ? sanitizeLeakedInternalDiagnostics(rawFinalOut, rawBody)
+      : rawFinalOut;
   const appendNdkrsFooter =
     ndkrsGrounding.footer &&
     !wantsRawJson &&
-    !rawFinalOut.trim().startsWith("{") &&
-    !/CLINICAL_VALIDATION_FAILED|Not in the record\./i.test(rawFinalOut);
-  const finalOut = appendNdkrsFooter ? `${rawFinalOut}${ndkrsGrounding.footer}` : rawFinalOut;
+    !cleanFinalOut.trim().startsWith("{") &&
+    !/CLINICAL_VALIDATION_FAILED|Not in the record\./i.test(cleanFinalOut);
+  const finalOut = appendNdkrsFooter ? `${cleanFinalOut}${ndkrsGrounding.footer}` : cleanFinalOut;
   if (extractedThought && shouldThink && !wantsRawJson && !finalOut.trim().startsWith("{") && !/CLINICAL_VALIDATION_FAILED/i.test(finalOut)) {
     return { text: `<think>\n${extractedThought}\n</think>\n\n${finalOut}` };
   }

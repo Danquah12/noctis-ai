@@ -15,14 +15,16 @@ import {
   type PublicDomainTranslation,
 } from "./noctis-bible-canon.ts";
 import type { DbBibleVerse } from "./noctis-bible-db.server.ts";
+import type { BibleRetrievalStatus } from "./noctis-bible-misattributions.ts";
 
 export interface ScriptureVerificationReport {
   status: "VERIFIED" | "REJECTED_INVALID_REFERENCE" | "WARNING_UNVERIFIED_CITATION";
+  retrievalStatus: BibleRetrievalStatus;
   referencesChecked: number;
   validReferences: string[];
   invalidReferences: Array<{ raw: string; reason: string }>;
   translationsUsed: PublicDomainTranslation[];
-  quotationAccuracy: "EXACT_DB_MATCH" | "LIVE_PUBLIC_DOMAIN_MATCH" | "CONTEXTUAL_ONLY" | "REJECTED";
+  quotationAccuracy: "EXACT_DB_MATCH" | "LIVE_PUBLIC_DOMAIN_MATCH" | "NON_CANONICAL_IDENTIFIED" | "CONTEXTUAL_ONLY" | "REJECTED";
   crossReferencesValidated: number;
   fabricatedVersesDetected: number;
   databaseBacked: boolean;
@@ -42,8 +44,16 @@ export function verifyScriptureResponse(params: {
   dbVerses?: DbBibleVerse[];
   crossRefsCount?: number;
   databaseBacked?: boolean;
+  retrievalStatus?: BibleRetrievalStatus;
 }): ScriptureVerificationReport {
-  const { responseMarkdown, primaryReference, dbVerses = [], crossRefsCount = 0, databaseBacked = false } = params;
+  const {
+    responseMarkdown,
+    primaryReference,
+    dbVerses = [],
+    crossRefsCount = 0,
+    databaseBacked = false,
+    retrievalStatus: explicitStatus,
+  } = params;
 
   const allRefs = extractAllBibleReferences(responseMarkdown);
   const validReferences: string[] = [];
@@ -79,14 +89,28 @@ export function verifyScriptureResponse(params: {
     }
   }
 
+  const retrievalStatus: BibleRetrievalStatus =
+    explicitStatus ||
+    (primaryReference && !primaryReference.valid
+      ? "INVALID_REFERENCE"
+      : exactMatchCount > 0 && databaseBacked
+        ? "EXACT_MATCH"
+        : exactMatchCount > 0
+          ? "PARTIAL_MATCH"
+          : databaseBacked
+            ? "NO_MATCH_FOUND"
+            : "RETRIEVAL_UNAVAILABLE");
+
   const quotationAccuracy: ScriptureVerificationReport["quotationAccuracy"] =
     primaryReference && !primaryReference.valid
       ? "REJECTED"
-      : exactMatchCount > 0 && databaseBacked
-        ? "EXACT_DB_MATCH"
-        : exactMatchCount > 0
-          ? "LIVE_PUBLIC_DOMAIN_MATCH"
-          : "CONTEXTUAL_ONLY";
+      : retrievalStatus === "NON_CANONICAL_QUOTE" || retrievalStatus === "FALSE_ATTRIBUTION"
+        ? "NON_CANONICAL_IDENTIFIED"
+        : exactMatchCount > 0 && databaseBacked
+          ? "EXACT_DB_MATCH"
+          : exactMatchCount > 0
+            ? "LIVE_PUBLIC_DOMAIN_MATCH"
+            : "CONTEXTUAL_ONLY";
 
   const status: ScriptureVerificationReport["status"] =
     primaryReference && !primaryReference.valid
@@ -97,6 +121,7 @@ export function verifyScriptureResponse(params: {
 
   return {
     status,
+    retrievalStatus,
     referencesChecked: allRefs.length + (primaryReference && !primaryReference.valid ? 1 : 0),
     validReferences: Array.from(new Set(validReferences)),
     invalidReferences,
@@ -119,13 +144,15 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
   const quoteBadge =
     report.quotationAccuracy === "EXACT_DB_MATCH"
       ? "EXACT MATCH (PostgreSQL Canonical Bible DB)"
-      : report.quotationAccuracy === "LIVE_PUBLIC_DOMAIN_MATCH"
-        ? "EXACT MATCH (Verified Public-Domain Text)"
-        : report.quotationAccuracy === "REJECTED"
-          ? "REJECTED — Nonexistent Passage"
-          : "CONTEXTUAL ANALYSIS";
+      : report.quotationAccuracy === "NON_CANONICAL_IDENTIFIED"
+        ? `${report.retrievalStatus} — Related Scriptures Verified in PostgreSQL`
+        : report.quotationAccuracy === "LIVE_PUBLIC_DOMAIN_MATCH"
+          ? "EXACT MATCH (Verified Public-Domain Text)"
+          : report.quotationAccuracy === "REJECTED"
+            ? "REJECTED — Nonexistent Passage"
+            : "CONTEXTUAL ANALYSIS";
 
-  const transLabel = report.translationsUsed.length > 0 ? report.translationsUsed.join(" / ") : "KJV / WEB (Public Domain)";
+  const transLabel = report.translationsUsed.length > 0 ? report.translationsUsed.join(" / ") : "KJV / ASV / WEB (Public Domain)";
   const fabricatedLabel =
     report.fabricatedVersesDetected === 0
       ? "NONE DETECTED"
@@ -137,11 +164,12 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
     "### Scripture Verification Report (`NOCTIS-BIBLE-VERIFIER-001`)",
     `| Check | Verified Result |`,
     `| :--- | :--- |`,
+    `| **Retrieval Status** | \`${report.retrievalStatus}\` |`,
     `| **Scripture Reference** | ${refBadge} |`,
     `| **Quotation Accuracy** | ${quoteBadge} |`,
     `| **Translation(s)** | ${transLabel} |`,
     `| **Cross-References** | ${report.crossReferencesValidated > 0 ? `VALIDATED (${report.crossReferencesValidated} TSK / Knowledge Graph links)` : "CANONICAL BOUNDS CHECKED"} |`,
     `| **Fabricated Verses** | ${fabricatedLabel} |`,
-    `| **Interpretation** | CONTEXTUAL 7-LAYER ANALYSIS (Scripture separated from commentary) |`,
+    `| **Interpretation** | CONTEXTUAL ANALYSIS (Scripture separated from tradition & commentary) |`,
   ].join("\n");
 }

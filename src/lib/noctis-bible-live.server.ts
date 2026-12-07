@@ -26,12 +26,19 @@ import {
   lookupDictionaryInDb,
   lookupStrongsInDb,
   searchScriptureByPhrase,
+  searchScriptureWithStatus,
   type DbBibleVerse,
 } from "./noctis-bible-db.server.ts";
+import {
+  extractQuotedPhraseFromQuestion,
+  matchReviewedMisattribution,
+  type BibleRetrievalStatus,
+} from "./noctis-bible-misattributions.ts";
 import {
   formatScriptureVerificationFooter,
   verifyScriptureResponse,
 } from "./noctis-bible-verifier.server.ts";
+import { sanitizeLeakedInternalDiagnostics } from "./noctis-response-completeness.server.ts";
 import { buildDynamicBibleQueryResponse, handleNaturalBibleQuery } from "./noctis-bible-engine.ts";
 import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
 
@@ -444,35 +451,119 @@ export async function answerLiveBibleQuery(
   }
 
   // =========================================================================
-  // GATE 4: NATURAL-LANGUAGE / PARTIAL-QUOTE / TOPICAL SEARCH IN POSTGRESQL
-  // (e.g. "Where does Jesus weep?", "Where does it say faith without works is dead?",
-  //       "What does the Bible say about forgiveness?")
+  // GATE 4: NATURAL-LANGUAGE, FALSE-QUOTATION / MISATTRIBUTION & TOPICAL ANALYSIS
+  // Supports ALL 8 retrieval states:
+  //   EXACT_MATCH | PARTIAL_MATCH | PARAPHRASE_MATCH | NON_CANONICAL_QUOTE |
+  //   FALSE_ATTRIBUTION | NO_MATCH_FOUND | INVALID_REFERENCE | RETRIEVAL_UNAVAILABLE
   // =========================================================================
   const searchTranslation = requestedPublic[0] || "KJV";
-  const matchedVerses = await searchScriptureByPhrase(q, searchTranslation, 8);
+  const quotedPhrase = extractQuotedPhraseFromQuestion(q);
+  const misattribution = matchReviewedMisattribution(q);
 
-  const matchedTextBlock =
-    matchedVerses.length > 0
-      ? matchedVerses
-          .map((v) => `- **${v.book} ${v.chapter}:${v.verse} (${v.translation})** — "${v.text}"`)
-          .join("\n")
+  // 4a. Execute real PostgreSQL search (explicitly distinguishing NO_MATCH_FOUND vs RETRIEVAL_UNAVAILABLE)
+  const searchStatus = await searchScriptureWithStatus(quotedPhrase || q, searchTranslation, 8);
+
+  // 4b. When a reviewed misattribution/tradition matches, retrieve ALL of its canonical related Scriptures verbatim from PostgreSQL
+  const relatedDbVerses: DbBibleVerse[] = [];
+  if (misattribution) {
+    const fetchedRelated = await Promise.all(
+      misattribution.relatedReferences.map(async (refStr) => {
+        const refParsed = extractPrimaryBibleReference(refStr);
+        if (!refParsed || !refParsed.valid || !refParsed.book || refParsed.chapter === null) return [];
+        return getVersesFromDb(
+          refParsed.book.bookNumber,
+          refParsed.chapter,
+          refParsed.startVerse,
+          refParsed.endVerse,
+          [searchTranslation],
+        );
+      }),
+    );
+    for (const batch of fetchedRelated) relatedDbVerses.push(...batch);
+  }
+
+  // Merge exact/related PostgreSQL verses cleanly (deduplicated by verse_id)
+  const seenVerseIds = new Set<string>();
+  const combinedDbVerses: DbBibleVerse[] = [];
+  for (const v of [...relatedDbVerses, ...searchStatus.exactMatches, ...searchStatus.relatedMatches]) {
+    if (!seenVerseIds.has(v.verse_id)) {
+      seenVerseIds.add(v.verse_id);
+      combinedDbVerses.push(v);
+    }
+  }
+
+  // Determine precise 8-state retrieval status from actual runtime evidence
+  let resolvedStatus: BibleRetrievalStatus = searchStatus.retrievalStatus;
+  if (misattribution && searchStatus.exactMatches.length === 0) {
+    const attributesToBiblicalPerson = /\b(jesus|christ|paul|peter|moses|david|solomon|god\s+says?)\b/i.test(q);
+    if (misattribution.classification === "PARAPHRASE_MATCH") {
+      resolvedStatus = "PARAPHRASE_MATCH";
+    } else if (attributesToBiblicalPerson && misattribution.classification === "FALSE_ATTRIBUTION") {
+      resolvedStatus = "FALSE_ATTRIBUTION";
+    } else {
+      resolvedStatus = misattribution.classification;
+    }
+  } else if (
+    quotedPhrase &&
+    searchStatus.dbReachable &&
+    searchStatus.exactMatches.length === 0 &&
+    /\b(jesus|christ|paul|peter|moses|david|solomon)\s+says?\b/i.test(q)
+  ) {
+    resolvedStatus = "FALSE_ATTRIBUTION";
+  }
+
+  const verifiedVersesBlock =
+    combinedDbVerses.length > 0
+      ? combinedDbVerses
+          .slice(0, 10)
+          .map((v) => `**${v.book} ${v.chapter}:${v.verse} (${v.translation})**\n> ${v.text}`)
+          .join("\n\n")
       : "";
+
+  const dbEvidenceNote = searchStatus.dbReachable
+    ? `PostgreSQL Canonical Bible DB Search Result: \`${resolvedStatus}\` (searched 93,286 immutable KJV/ASV/WEB verses for "${searchStatus.searchedPhrase}"; exact matches: ${searchStatus.exactMatches.length}; related canonical verses retrieved: ${combinedDbVerses.length}).`
+    : `PostgreSQL Canonical Bible DB Status: \`RETRIEVAL_UNAVAILABLE\` (database could not be reached for exact-text verification — do not claim an unverified search proves nonexistence).`;
 
   const systemPrompt = [
     "You are Noctis Biblical Intelligence & Theological Reasoning Engine (NOCTIS-BIBLE-001).",
-    "Answer the user's biblical or theological question accurately and directly.",
-    "1. Lead immediately with the exact verified Scripture passages retrieved from Noctis's PostgreSQL Bible database (provided below) when relevant.",
-    "2. Never fabricate verse references or alter verbatim quotations.",
-    "3. Represent major Christian traditions fairly when addressing theological or interpretive questions (e.g. justification in Romans 3 vs James 2, Romans 9, Daniel's 70 weeks, Matthew 17:21 textual criticism, Revelation views).",
-    "4. Distinguish clearly between Scripture, historical context, theological interpretation, and practical application.",
-    needsNonEnglish ? `5. Write your response fluently in ${targetLang}.` : "",
+    "CRITICAL RULES:",
+    "1. Answer the user's question DIRECTLY and COMPLETELY in clear, authoritative natural language.",
+    "2. If the user asks for a quotation or attributes a saying to Jesus, God, or the Bible that does NOT appear in Scripture (status FALSE_ATTRIBUTION, NON_CANONICAL_QUOTE, PARAPHRASE_MATCH, or NO_MATCH_FOUND with verified DB search):",
+    "   - State clearly in the VERY FIRST sentence that the saying is NOT a biblical quotation (or clarify the exact biblical wording if it is a misquoted paraphrase like 1 Timothy 6:10).",
+    "   - Briefly explain the historical or traditional origin of the expression (e.g. proverb, sermon, hymn, church tradition) where known.",
+    "   - Quote the verified related canonical Scriptures provided below VERBATIM with exact references and translation.",
+    "   - Give a concise, insightful Theological Explanation contrasting the popular saying with what Scripture actually teaches.",
+    "3. If the user asks a genuine theological or biblical question without citing a verse (e.g., losing salvation, Job's suffering, being born again, baptism, grace vs mercy, life after death):",
+    "   - Provide a complete, well-structured biblical answer grounded in verified Scriptures (using exact text provided below where available), historical context, and fair representation of major Christian traditions.",
+    "4. NEVER output internal drafting notes, system verdicts, or phrases like 'Not in the record' or 'absent from notes'.",
+    "5. NEVER fabricate nonexistent Bible books, chapters, or verses.",
+    needsNonEnglish ? `6. Write your entire response fluently in ${targetLang}.` : "",
   ]
     .filter(Boolean)
     .join("\n");
 
-  const userPrompt = matchedTextBlock
-    ? `User Question: ${q}\n\nVerified Authoritative Passages Retrieved from PostgreSQL (${searchTranslation}):\n${matchedTextBlock}\n\nAnswer directly using these verified Scriptures and clear biblical exegesis.`
-    : `User Question: ${q}\n\nProvide a thorough, accurate, Scripture-grounded biblical answer without fabricating any citations.`;
+  const userPrompt = [
+    `User Question: ${q}`,
+    "",
+    dbEvidenceNote,
+    misattribution
+      ? [
+          "",
+          `Reviewed Misattribution / Tradition Record (${misattribution.id}):`,
+          `- Expression: "${misattribution.expression}"`,
+          `- Classification: ${resolvedStatus} (In Bible verbatim: ${misattribution.isInBible ? "Yes" : "No"})`,
+          `- Historical Origin: ${misattribution.historicalOrigin}`,
+          `- Theological Clarification: ${misattribution.clarification}`,
+        ].join("\n")
+      : "",
+    verifiedVersesBlock
+      ? `\nVerified Authoritative Scripture Passages Retrieved from PostgreSQL (${searchTranslation}):\n${verifiedVersesBlock}`
+      : "",
+    "",
+    "Write a complete, helpful, accurate response directly addressing the user's question.",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const llm = await callNoctisActiveLlm(systemPrompt, userPrompt, {
     tier: "reasoning",
@@ -481,30 +572,45 @@ export async function answerLiveBibleQuery(
     timeoutMs: 24_000,
   });
 
-  if (llm?.content && llm.content.trim().length > 80) {
-    const body = `${restrictedNotice}${llm.content.trim()}`;
-    const report = verifyScriptureResponse({
-      responseMarkdown: body,
-      dbVerses: matchedVerses,
-      databaseBacked: matchedVerses.length > 0,
-    });
-    return `${body}${formatScriptureVerificationFooter(report)}`;
-  }
+  // Deterministic complete fallback if LLM ever times out — NEVER returns empty or leaked diagnostic!
+  const deterministicCompleteFallback = misattribution
+    ? [
+        `**"${misattribution.expression}" is not a verbatim quotation from the Bible.**`,
+        "",
+        `### Historical & Traditional Origin`,
+        misattribution.historicalOrigin,
+        "",
+        verifiedVersesBlock ? `### Related Canonical Scriptures (${searchTranslation} — Verified in PostgreSQL)\n\n${verifiedVersesBlock}\n` : "",
+        `### Theological Explanation`,
+        misattribution.clarification,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : combinedDbVerses.length > 0
+      ? [
+          quotedPhrase && searchStatus.exactMatches.length === 0 && searchStatus.dbReachable
+            ? `**No exact biblical verse contains the quotation "${quotedPhrase}".** Noctis searched all 93,286 canonical verses across KJV, ASV, and WEB and found 0 exact matches, so this wording should not be cited as a direct Bible quote.`
+            : `# Verified Scripture Passages (${searchTranslation})`,
+          "",
+          `### Related Canonical Scriptures Retrieved from PostgreSQL`,
+          "",
+          verifiedVersesBlock,
+        ].join("\n")
+      : "";
 
-  if (matchedVerses.length > 0) {
-    const fallbackBody = [
-      `# Verified Scripture Search Results (\`NOCTIS-BIBLE-001\`)`,
-      "",
-      `Retrieved directly from Noctis's deterministic PostgreSQL Bible database (${searchTranslation}):`,
-      "",
-      matchedTextBlock,
-    ].join("\n");
+  const rawAnswer =
+    llm?.content && llm.content.trim().length > 80
+      ? sanitizeLeakedInternalDiagnostics(`${restrictedNotice}${llm.content.trim()}`, deterministicCompleteFallback)
+      : deterministicCompleteFallback;
+
+  if (rawAnswer && rawAnswer.trim().length > 40) {
     const report = verifyScriptureResponse({
-      responseMarkdown: fallbackBody,
-      dbVerses: matchedVerses,
-      databaseBacked: true,
+      responseMarkdown: rawAnswer,
+      dbVerses: combinedDbVerses,
+      databaseBacked: searchStatus.dbReachable,
+      retrievalStatus: resolvedStatus,
     });
-    return `${fallbackBody}${formatScriptureVerificationFooter(report)}`;
+    return `${rawAnswer}${formatScriptureVerificationFooter(report)}`;
   }
 
   return handleNaturalBibleQuery(q) || buildDynamicBibleQueryResponse(q);

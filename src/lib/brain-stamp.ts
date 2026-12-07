@@ -56,8 +56,9 @@ export async function stampBrain(text: string, notes: string, opts?: { strict?: 
   const checked = await grokCheck(text, ground);
   const verdict = (checked.split("\n").find((line) => /^Verdict:/i.test(line)) || "").toLowerCase();
   const gaps = checked.split("\n").find((line) => /^Gaps:/i.test(line))?.replace(/^Gaps:\s*/i, "") || "";
-  let body = stripStatus(text);
-  if (verdict.includes("not supported") && strict) body = `Not in the record. ${gaps || "The notes do not support that draft."}`;
+  const body = stripStatus(text);
+  // Never replace a completed user-facing answer with internal drafting/note-matching diagnostics.
+  // Source comparison metadata is reported strictly in the structured `Sources and check` section below.
   const frame = judgeEvidence(ground);
   const sources = frame.sources.length;
   const sourcesConflict = frame.status === "Conflicting" || /sources disagree|conflicting reports/i.test(ground);

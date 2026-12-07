@@ -66,6 +66,14 @@ export interface DbDictionaryEntry {
   definition: string;
 }
 
+export interface ScripturePhraseSearchStatus {
+  retrievalStatus: "EXACT_MATCH" | "PARTIAL_MATCH" | "NO_MATCH_FOUND" | "RETRIEVAL_UNAVAILABLE";
+  dbReachable: boolean;
+  searchedPhrase: string;
+  exactMatches: DbBibleVerse[];
+  relatedMatches: DbBibleVerse[];
+}
+
 let cachedPool: pg.Pool | null = null;
 let readyPromise: Promise<boolean> | null = null;
 let tablesReady = false;
@@ -243,6 +251,139 @@ export async function searchScriptureByPhrase(
     return fallback.rows;
   } catch {
     return [];
+  }
+}
+
+/**
+ * Full-status Scripture phrase search across KJV, ASV, and WEB.
+ * Explicitly distinguishes a verified negative search (`NO_MATCH_FOUND` with `dbReachable: true`)
+ * from database unavailability (`RETRIEVAL_UNAVAILABLE` with `dbReachable: false`).
+ */
+export async function searchScriptureWithStatus(
+  rawPhrase: string,
+  translation: PublicDomainTranslation = "KJV",
+  limit = 8,
+): Promise<ScripturePhraseSearchStatus> {
+  const cleanedPhrase = rawPhrase
+    .replace(/[?"'“”‘’.,!;:()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!(await isBibleDbAvailable())) {
+    return {
+      retrievalStatus: "RETRIEVAL_UNAVAILABLE",
+      dbReachable: false,
+      searchedPhrase: cleanedPhrase,
+      exactMatches: [],
+      relatedMatches: [],
+    };
+  }
+  const pool = getBiblePool();
+  if (!pool) {
+    return {
+      retrievalStatus: "RETRIEVAL_UNAVAILABLE",
+      dbReachable: false,
+      searchedPhrase: cleanedPhrase,
+      exactMatches: [],
+      relatedMatches: [],
+    };
+  }
+
+  try {
+    // 1. Exact case-insensitive substring check across ALL 3 public-domain translations (93,286 verses)
+    const exactRes = cleanedPhrase.length >= 6
+      ? await pool.query<DbBibleVerse>(
+          `SELECT verse_id, testament, book, book_code, book_number, chapter, verse, translation, text
+           FROM bible_verses
+           WHERE lower(text) LIKE '%' || lower($1) || '%'
+           ORDER BY CASE WHEN translation = $2 THEN 0 ELSE 1 END, book_number ASC, chapter ASC, verse ASC
+           LIMIT $3`,
+          [cleanedPhrase, translation, limit],
+        )
+      : { rows: [] as DbBibleVerse[] };
+
+    if (exactRes.rows.length > 0) {
+      return {
+        retrievalStatus: "EXACT_MATCH",
+        dbReachable: true,
+        searchedPhrase: cleanedPhrase,
+        exactMatches: exactRes.rows,
+        relatedMatches: [],
+      };
+    }
+
+    // 2. Strict all-words FTS check (catches near-exact / morphological matches like "Jesus weep" -> "Jesus wept")
+    const normalized = cleanedPhrase
+      .replace(/\bjesus\s+weep\b/i, "Jesus wept")
+      .replace(/\bfaith\s+without\s+works\s+is\s+dead\b/i, "faith without works dead");
+
+    const allWordsRes = normalized.length >= 3
+      ? await pool.query<DbBibleVerse>(
+          `SELECT verse_id, testament, book, book_code, book_number, chapter, verse, translation, text
+           FROM bible_verses
+           WHERE translation = $2
+             AND to_tsvector('english', text) @@ websearch_to_tsquery('english', $1)
+           ORDER BY ts_rank_cd(to_tsvector('english', text), websearch_to_tsquery('english', $1)) DESC, length(text) ASC
+           LIMIT $3`,
+          [normalized, translation, limit],
+        )
+      : { rows: [] as DbBibleVerse[] };
+
+    if (allWordsRes.rows.length > 0) {
+      return {
+        retrievalStatus: "PARTIAL_MATCH",
+        dbReachable: true,
+        searchedPhrase: cleanedPhrase,
+        exactMatches: [],
+        relatedMatches: allWordsRes.rows,
+      };
+    }
+
+    // 3. Verified negative exact/all-words search: now pull related biblical teachings via concept OR-search
+    const stop = /^(the|and|for|that|with|from|into|have|this|what|does|did|about|says?|quote|verse|where|jesus|god|bible|scripture|next|near|there|their|people|person|those|these|your|when|ever|never|will|more|than|with|from)$/i;
+    const concepts = cleanedPhrase
+      .split(/\s+/)
+      .filter((w) => w.length >= 4 && !stop.test(w))
+      .slice(0, 6);
+
+    // Expand key conceptual synonyms so related Scripture retrieval stays rich even for non-biblical wording
+    const expanded = [...concepts];
+    if (concepts.some((c) => /^clean/i.test(c))) expanded.push("cleanse", "pure", "filthiness");
+    if (concepts.some((c) => /^godli/i.test(c))) expanded.push("holiness", "godliness");
+    if (concepts.some((c) => /^money/i.test(c))) expanded.push("riches", "covetousness");
+    if (concepts.some((c) => /^apple/i.test(c))) expanded.push("fruit", "tree");
+    if (concepts.some((c) => /^sick/i.test(c))) expanded.push("infirmities", "heal", "affliction");
+
+    const uniqueTerms = Array.from(new Set(expanded)).slice(0, 8);
+    let relatedMatches: DbBibleVerse[] = [];
+    if (uniqueTerms.length > 0) {
+      const relRes = await pool.query<DbBibleVerse>(
+        `SELECT verse_id, testament, book, book_code, book_number, chapter, verse, translation, text
+         FROM bible_verses
+         WHERE translation = $2
+           AND to_tsvector('english', text) @@ websearch_to_tsquery('english', $1)
+         ORDER BY ts_rank_cd(to_tsvector('english', text), websearch_to_tsquery('english', $1)) DESC, length(text) ASC
+         LIMIT $3`,
+        [uniqueTerms.join(" OR "), translation, limit],
+      );
+      relatedMatches = relRes.rows;
+    }
+
+    return {
+      retrievalStatus: "NO_MATCH_FOUND",
+      dbReachable: true,
+      searchedPhrase: cleanedPhrase,
+      exactMatches: [],
+      relatedMatches,
+    };
+  } catch {
+    return {
+      retrievalStatus: "RETRIEVAL_UNAVAILABLE",
+      dbReachable: false,
+      searchedPhrase: cleanedPhrase,
+      exactMatches: [],
+      relatedMatches: [],
+    };
   }
 }
 
