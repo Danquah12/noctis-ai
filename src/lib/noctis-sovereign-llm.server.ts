@@ -51,10 +51,17 @@ async function callFrontierReasoningModel(
   userPrompt: string,
   opts: { temperature: number; maxTokens: number; timeoutMs: number },
 ): Promise<NoctisLlmCallResult | null> {
+  const totalBudgetMs = Math.max(opts.timeoutMs, 22_000);
+  const deadline = Date.now() + totalBudgetMs;
+  const remainingMs = () => deadline - Date.now();
+
   // 1. Gemini 2.5 Pro -> Gemini 2.5 Flash (if GEMINI_API_KEY configured)
   const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
   if (geminiKey) {
     for (const model of ["gemini-2.5-pro", "gemini-2.5-flash"]) {
+      const rem = remainingMs();
+      if (rem < 4_000) break;
+      const perAttemptMs = model === "gemini-2.5-pro" ? Math.min(rem, Math.max(18_000, Math.floor(totalBudgetMs * 0.72))) : rem;
       const t0 = performance.now();
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       try {
@@ -69,7 +76,7 @@ async function callFrontierReasoningModel(
               maxOutputTokens: Math.max(opts.maxTokens, 2048),
             },
           }),
-          signal: AbortSignal.timeout(Math.max(opts.timeoutMs, 22_000)),
+          signal: AbortSignal.timeout(perAttemptMs),
         });
         if (res.ok) {
           const data = (await res.json()) as {
@@ -101,6 +108,8 @@ async function callFrontierReasoningModel(
   const openaiKey = (process.env.OPENAI_API_KEY || OPENAI_KEY || "").trim();
   if (openaiKey) {
     for (const model of ["gpt-4.1", "gpt-4o"]) {
+      const rem = remainingMs();
+      if (rem < 4_000) break;
       const t0 = performance.now();
       const endpoint = "https://api.openai.com/v1/chat/completions";
       try {
@@ -119,7 +128,7 @@ async function callFrontierReasoningModel(
               { role: "user", content: userPrompt },
             ],
           }),
-          signal: AbortSignal.timeout(Math.max(opts.timeoutMs, 20_000)),
+          signal: AbortSignal.timeout(rem),
         });
         if (res.ok) {
           const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -142,7 +151,7 @@ async function callFrontierReasoningModel(
 
   // 3. xAI Grok-3 (if XAI_API_KEY configured)
   const xaiKey = (process.env.XAI_API_KEY || "").trim();
-  if (xaiKey) {
+  if (xaiKey && remainingMs() >= 4_000) {
     const t0 = performance.now();
     const endpoint = "https://api.x.ai/v1/chat/completions";
     try {
@@ -161,7 +170,7 @@ async function callFrontierReasoningModel(
             { role: "user", content: userPrompt },
           ],
         }),
-        signal: AbortSignal.timeout(Math.max(opts.timeoutMs, 20_000)),
+        signal: AbortSignal.timeout(remainingMs()),
       });
       if (res.ok) {
         const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };

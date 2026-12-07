@@ -898,9 +898,24 @@ function selectRelevantChapterVerses(
         const analyticalTasks = decomposition.numberedTasks.filter(
           (t) => !t.isVerbatimQuoteTask && !t.isVerificationReportTask && !t.isSermonTask,
         );
-        const splitIdx = Math.ceil(analyticalTasks.length / 2);
-        const batchATasks = analyticalTasks.slice(0, splitIdx);
-        const batchBTasks = analyticalTasks.slice(splitIdx);
+        // Split large investigations (>= 10 analytical tasks) into 3 concurrent batches (~5 tasks each)
+        // so every batch completes rapidly (~12–20s) without hitting provider output/reasoning timeouts!
+        const batchCount = analyticalTasks.length >= 10 ? 3 : 2;
+        const batchSize = Math.ceil(analyticalTasks.length / batchCount);
+        const taskBatches: Array<{ label: string; isLast: boolean; tasks: typeof analyticalTasks }> = [];
+        for (let b = 0; b < batchCount; b++) {
+          const slice = analyticalTasks.slice(b * batchSize, (b + 1) * batchSize);
+          if (slice.length > 0) {
+            taskBatches.push({
+              label: `PART ${String.fromCharCode(65 + b)}`,
+              isLast: false,
+              tasks: slice,
+            });
+          }
+        }
+        if (taskBatches.length > 0) {
+          taskBatches[taskBatches.length - 1]!.isLast = true;
+        }
 
         const cappedPassagesForSynthesis = passageBlocks.join("\n\n").slice(0, 6800);
         const sharedEvidenceContext = [
@@ -939,15 +954,15 @@ function selectRelevantChapterVerses(
           .filter(Boolean)
           .join("\n");
 
-        const buildBatchPrompt = (label: string, tasks: typeof analyticalTasks) =>
+        const buildBatchPrompt = (batch: { label: string; isLast: boolean; tasks: typeof analyticalTasks }) =>
           [
             sharedEvidenceContext,
             "",
-            `=== YOUR ASSIGNED TASKS (${label}) — COMPLETE EVERY ONE IN FULL ===`,
-            ...tasks.map((t) => `${t.index}. ${t.text}`),
+            `=== YOUR ASSIGNED TASKS (${batch.label}) — COMPLETE EVERY ONE IN FULL ===`,
+            ...batch.tasks.map((t) => `${t.index}. ${t.text}`),
             "",
             "Ensure every single assigned numbered task above has its own clear `## <Number>. <Title>` section with deep, publication-grade biblical scholarship (tables where requested, 6-layer Greek/Hebrew morphology + manuscript variants + lexical-vs-theological distinction, explicit biblical chronology separated from scholarly historical estimates, verified topic-relevant primary denominational/Jewish/historical sources without universalizing any single tradition, theological exceptions, and compassionate pastoral guidance where applicable).",
-            label === "PART B" && chronologyContext.needed
+            batch.isLast && chronologyContext.needed
               ? "ALSO INCLUDE a dedicated `## Chronological Calculations Across Major Interpretations` section containing a clear Markdown comparison table of ALL 6 deterministic BC/AD models provided above (starting year BC, calendar assumption — explicitly contrasting 360-day prophetic-year assumption vs. historical Jewish lunisolar/solar calendar — conversion formula accounting for NO year zero, resulting target dates, and historical uncertainties), explicitly separating mathematical arithmetic from theological assumptions."
               : "",
           ]
@@ -966,54 +981,59 @@ function selectRelevantChapterVerses(
             })
           : Promise.resolve(null);
 
-        const [llmA, llmB, sermonRes] = await Promise.all([
-          batchATasks.length > 0
-            ? callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART A", batchATasks), {
+        const [batchResultsRaw, sermonRes] = await Promise.all([
+          Promise.all(
+            taskBatches.map((batch) =>
+              callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(batch), {
                 tier: "reasoning",
                 temperature: 0.2,
-                maxTokens: 3800,
-                timeoutMs: 55_000,
-              })
-            : Promise.resolve(null),
-          batchBTasks.length > 0
-            ? callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART B", batchBTasks), {
-                tier: "reasoning",
-                temperature: 0.2,
-                maxTokens: 3800,
-                timeoutMs: 55_000,
-              })
-            : Promise.resolve(null),
+                maxTokens: 2800,
+                timeoutMs: 30_000,
+              }),
+            ),
+          ),
           sermonPromise,
         ]);
 
-        let partA = llmA?.content ? sanitizeLeakedInternalDiagnostics(llmA.content.trim(), "") : "";
-        let partB = llmB?.content ? sanitizeLeakedInternalDiagnostics(llmB.content.trim(), "") : "";
+        const renderedParts = batchResultsRaw.map((res) =>
+          res?.content ? sanitizeLeakedInternalDiagnostics(res.content.trim(), "") : "",
+        );
 
-        // Automatic single-pass recovery if one concurrent batch timed out so no tasks drop silently
-        if (!partA && batchATasks.length > 0) {
-          const recA = await callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART A", batchATasks), {
-            tier: "fast",
-            temperature: 0.2,
-            maxTokens: 3600,
-            timeoutMs: 32_000,
+        // Concurrent fast-tier recovery for any batch that timed out or returned empty
+        const missingIndices = renderedParts
+          .map((txt, idx) => (txt.length < 100 ? idx : -1))
+          .filter((idx) => idx >= 0);
+        if (missingIndices.length > 0) {
+          const recovered = await Promise.all(
+            missingIndices.map((idx) =>
+              callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt(taskBatches[idx]!), {
+                tier: "fast",
+                temperature: 0.2,
+                maxTokens: 2800,
+                timeoutMs: 22_000,
+              }),
+            ),
+          );
+          recovered.forEach((res, i) => {
+            const idx = missingIndices[i]!;
+            if (res?.content) {
+              renderedParts[idx] = sanitizeLeakedInternalDiagnostics(res.content.trim(), "");
+            }
           });
-          if (recA?.content) partA = sanitizeLeakedInternalDiagnostics(recA.content.trim(), "");
         }
-        if (!partB && batchBTasks.length > 0) {
-          const recB = await callNoctisActiveLlm(multiTaskSystem, buildBatchPrompt("PART B", batchBTasks), {
-            tier: "fast",
-            temperature: 0.2,
-            maxTokens: 3600,
-            timeoutMs: 32_000,
-          });
-          if (recB?.content) partB = sanitizeLeakedInternalDiagnostics(recB.content.trim(), "");
-        }
+
         embeddedSermonResult = sermonRes;
+        const completedBatches = renderedParts.filter((p) => p.length > 100).length;
 
         operationLedger.push({
           operation: "CROSS_SCRIPTURE_AND_THEOLOGY_SYNTHESIS",
-          status: partA.length > 100 && partB.length > 100 ? "EXECUTED" : partA || partB ? "PARTIAL" : "UNAVAILABLE",
-          evidence: `Parallel 2-stage synthesis completed (${batchATasks.length} + ${batchBTasks.length} analytical tasks)`,
+          status:
+            completedBatches === taskBatches.length
+              ? "EXECUTED"
+              : completedBatches > 0
+                ? "PARTIAL"
+                : "UNAVAILABLE",
+          evidence: `Parallel ${taskBatches.length}-stage synthesis completed (${taskBatches.map((b) => b.tasks.length).join(" + ")} analytical tasks)`,
           elapsedMs: Date.now() - tSynth,
         });
 
@@ -1041,12 +1061,11 @@ function selectRelevantChapterVerses(
           verbatimHeader,
           "",
           passageBlocks.join("\n\n"),
-          partA ? `\n${partA}` : "",
-          partB ? `\n${partB}` : "",
+          ...renderedParts.filter(Boolean).map((p) => `\n${p}`),
           sermonRes?.markdown ? `\n${sermonRes.markdown}` : "",
         ].filter(Boolean);
 
-        if (partA.length > 100 || partB.length > 100) {
+        if (completedBatches > 0) {
           candidateMarkdown = sections.join("\n");
         }
       } else {
