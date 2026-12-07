@@ -1707,6 +1707,52 @@ export const Route = createFileRoute("/api/noctis")({
             /* memory recall is best-effort */
           }
 
+          // Universal Uploaded File Parsing (CSV/XLSX/DOCX/PDF/JSON/MD/TXT) — NOCTIS-ARTIFACT-INGEST-002
+          const rawAttachments = Array.isArray((body as Record<string, unknown>)?.attachments)
+            ? ((body as Record<string, unknown>).attachments as Array<{
+                fileName?: string;
+                mimeType?: string;
+                base64Content?: string;
+                textContent?: string;
+              }>)
+            : [];
+          const requestBrandKitId =
+            typeof (body as Record<string, unknown>)?.brandKitId === "string"
+              ? String((body as Record<string, unknown>).brandKitId).trim()
+              : undefined;
+          let uploadedCsvPreview: string | undefined;
+          let parsedUploadSummaries: Array<{ fileName: string; kind: string; sizeBytes: number; sha256: string; stats: Record<string, unknown> }> = [];
+
+          if (rawAttachments.length > 0) {
+            try {
+              const { parseUploadedArtifactFile, formatUploadedFilesForPrompt } = await import("@/lib/noctis-artifact-ingest.server");
+              const parsedFiles = rawAttachments.slice(0, 5).map((att) =>
+                parseUploadedArtifactFile({
+                  fileName: String(att.fileName || "attachment.txt"),
+                  mimeType: att.mimeType,
+                  base64Content: att.base64Content,
+                  textContent: att.textContent,
+                }),
+              );
+              uploadedCsvPreview = parsedFiles.find((f) => f.ok && f.csvPreview)?.csvPreview;
+              parsedUploadSummaries = parsedFiles
+                .filter((f) => f.ok)
+                .map((f) => ({
+                  fileName: f.fileName,
+                  kind: f.detectedKind,
+                  sizeBytes: f.sizeBytes,
+                  sha256: f.sha256,
+                  stats: f.stats,
+                }));
+              const uploadCtx = formatUploadedFilesForPrompt(parsedFiles);
+              if (uploadCtx) {
+                enrichedContext = enrichedContext ? `${enrichedContext}\n\n${uploadCtx}` : uploadCtx;
+              }
+            } catch {
+              /* upload parse is best-effort */
+            }
+          }
+
           // Universal Formatting Directive Injection (NOCTIS-ARTIFACT-001) across ALL domains
           try {
             const { parseArtifactSpecification, buildUniversalFormattingDirective } = await import("@/lib/noctis-artifact-spec");
@@ -1723,7 +1769,7 @@ export const Route = createFileRoute("/api/noctis")({
             (body as Record<string, unknown>)?.stream === true ||
             (request.headers.get("accept") || "").includes("text/event-stream");
 
-          // Conversational Artifact Follow-Up Fast Path (edit Page N, add company logo, convert report->PPTX, inline CSV->XLSX)
+          // Conversational Artifact Follow-Up Fast Path (Brand Kits, edit Page N, add company logo, convert report->PPTX, inline CSV->XLSX)
           // Use unclipped raw body.turns so trailing `<!-- noctis-artifacts:[...] -->` tags on long replies are never truncated!
           const rawTurnsForArtifacts = Array.isArray(body?.turns)
             ? body.turns
@@ -1736,6 +1782,7 @@ export const Route = createFileRoute("/api/noctis")({
               turns: rawTurnsForArtifacts,
               latestPrompt: latestUserText,
               tenantId: memoryScope,
+              brandKitId: requestBrandKitId,
             });
             if (followUp?.handled) {
               const parsedFollow = parseRouteStamp(followUp.replyText);
@@ -1844,6 +1891,9 @@ export const Route = createFileRoute("/api/noctis")({
                     prompt: latestUserText,
                     replyText: reply.text,
                     domainHint: previewRoute?.label || resolvedEngine.name,
+                    tenantId: memoryScope,
+                    csvInput: uploadedCsvPreview,
+                    brandKitId: requestBrandKitId,
                   });
                   const finalReplyText = artifactWrapped.text;
 
@@ -1915,6 +1965,9 @@ export const Route = createFileRoute("/api/noctis")({
               prompt: latestUserText,
               replyText: reply.text,
               domainHint: resolvedEngine.name,
+              tenantId: memoryScope,
+              csvInput: uploadedCsvPreview,
+              brandKitId: requestBrandKitId,
             });
             const finalReplyText = artifactWrapped.text;
             const parsedRoute = parseRouteStamp(finalReplyText);
@@ -1929,6 +1982,7 @@ export const Route = createFileRoute("/api/noctis")({
                 cleanText: parsedRoute.cleanText,
                 route: parsedRoute.stamp,
                 artifacts: artifactWrapped.artifacts,
+                parsedUploads: parsedUploadSummaries,
                 responseId,
                 retrievalUrl: responseId ? `/api/noctis?responseId=${encodeURIComponent(responseId)}` : null,
                 recalledMemories,

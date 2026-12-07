@@ -278,7 +278,7 @@ function savedRules(person?: { id?: string | null; isDevFallback?: boolean } | n
   }
 }
 
-const ACCEPT = "image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.pdf,.docx,.rtf,.js,.ts,.tsx,.py,.html,.css";
+const ACCEPT = "image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.tsv,.xlsx,.json,.pdf,.docx,.rtf,.js,.ts,.tsx,.py,.html,.css";
 const VIBE_SPEAKS = ["English", "French", "German", "Spanish", "Portuguese", "Italian", "Dutch", "Arabic", "Chinese", "Japanese", "Korean", "Hindi", "Russian", "Swahili", "Turkish", "Polish", "Vietnamese", "Ukrainian", "Haitian Creole", "Twi", "Other"];
 const VIBE_FILMS: { src: string; film?: boolean; line: string }[] = [
   { src: "/media/clips/calc.mp4", film: true, line: "Work a problem, then ask the next step." },
@@ -5412,6 +5412,26 @@ export function NoctisDesk() {
         const name = file.name.toLowerCase();
         if (name.endsWith(".doc") && !name.endsWith(".docx")) {
           setError("Save that Word file as PDF or DOCX, then upload it again.");
+          continue;
+        }
+        // Server-backed binary ingest for Excel (.xlsx) and fallback for DOCX/PDF via NOCTIS-ARTIFACT-INGEST-002
+        if (name.endsWith(".xlsx") || file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let bin = "";
+          for (let bi = 0; bi < bytes.length; bi++) bin += String.fromCharCode(bytes[bi]!);
+          const base64Content = btoa(bin);
+          const ingestRes = await fetch("/api/artifacts/ingest", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ fileName: file.name, mimeType: file.type, base64Content }),
+          });
+          const ingestData = await ingestRes.json().catch(() => null);
+          if (ingestData?.ok && ingestData.parsed?.extractedMarkdown) {
+            const csvPart = ingestData.parsed.csvPreview ? `\n\n\`\`\`csv\n${ingestData.parsed.csvPreview}\n\`\`\`` : "";
+            next.push({ id: makeId(), name: file.name || "Spreadsheet.xlsx", kind: "text", text: `${ingestData.parsed.extractedMarkdown}${csvPart}` });
+          } else {
+            setError(`${file.name} could not be parsed as an Excel workbook.`);
+          }
           continue;
         }
         const rawText = name.endsWith(".pdf") || file.type === "application/pdf"

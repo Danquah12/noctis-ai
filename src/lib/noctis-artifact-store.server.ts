@@ -23,6 +23,13 @@ import {
   validateGeneratedArtifact,
   type ArtifactValidationReport,
 } from "./noctis-artifact-validator.server.ts";
+import {
+  getBrandKitById,
+  getDefaultBrandKit,
+  parseNaturalBrandKitInstruction,
+  upsertBrandKit,
+  type NoctisBrandKit,
+} from "./noctis-artifact-brand.server.ts";
 
 export interface StoredNoctisArtifact {
   id: string;
@@ -75,6 +82,9 @@ export interface ArtifactSummary {
   slideCount?: number;
   worksheetCount?: number;
   formulaCount?: number;
+  hasEmbeddedChart?: boolean;
+  chartTitle?: string;
+  brandKitName?: string;
   downloadUrl: string;
   previewUrl: string;
   sharedToken: string | null;
@@ -173,6 +183,9 @@ export function toArtifactSummary(a: StoredNoctisArtifact): ArtifactSummary {
     downloadUrl: `/api/artifacts/${encodeURIComponent(a.id)}/download`,
     previewUrl: `/api/artifacts/${encodeURIComponent(a.id)}/preview`,
     sharedToken: a.sharedToken,
+    hasEmbeddedChart: Boolean(a.meta?.hasEmbeddedChart),
+    chartTitle: typeof a.meta?.chartTitle === "string" ? a.meta.chartTitle : undefined,
+    brandKitName: typeof a.meta?.brandKitName === "string" ? a.meta.brandKitName : undefined,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
   };
@@ -294,12 +307,22 @@ export async function generateAndStoreArtifacts(params: {
   tenantId?: string;
   userId?: string;
   csvInput?: string;
+  brandKitId?: string;
+  brandKit?: NoctisBrandKit | null;
   specOverride?: Partial<NoctisArtifactSpec["artifact"]>;
 }): Promise<{
   jobId: string;
   spec: NoctisArtifactSpec;
   artifacts: StoredNoctisArtifact[];
 }> {
+  const tenantId = params.tenantId || "default";
+  const activeBrandKit =
+    params.brandKit !== undefined
+      ? params.brandKit
+      : params.brandKitId
+        ? await getBrandKitById(params.brandKitId)
+        : await getDefaultBrandKit(tenantId);
+
   const spec = parseArtifactSpecification(params.prompt, params.domain);
   if (params.title) spec.artifact.title = params.title;
   if (params.formats && params.formats.length > 0) {
@@ -322,6 +345,7 @@ export async function generateAndStoreArtifacts(params: {
       markdown: params.content,
       spec,
       csvInput: params.csvInput,
+      brandKit: activeBrandKit,
     });
     const validation = validateGeneratedArtifact(generated, spec);
     const id = `ART-${randomUUID().slice(0, 12).toUpperCase()}`;
@@ -450,11 +474,16 @@ export async function editStoredArtifact(
     editPageContent?: string;
     logoLabel?: string;
     pageCount?: number;
+    brandKitId?: string;
     changeNote?: string;
   },
 ): Promise<StoredNoctisArtifact | null> {
   const existing = await getStoredArtifactById(id);
   if (!existing) return null;
+
+  const activeBrandKit = patch.brandKitId
+    ? await getBrandKitById(patch.brandKitId)
+    : await getDefaultBrandKit(existing.tenantId);
 
   let nextContent = patch.content ?? existing.sourceContent;
   const nextSpec: NoctisArtifactSpec = JSON.parse(JSON.stringify(existing.spec));
@@ -487,6 +516,7 @@ export async function editStoredArtifact(
     format: existing.format,
     markdown: nextContent,
     spec: nextSpec,
+    brandKit: activeBrandKit,
   });
   const validation = validateGeneratedArtifact(generated, nextSpec);
   const now = new Date().toISOString();
@@ -526,13 +556,17 @@ export async function editStoredArtifact(
 export async function convertStoredArtifact(
   id: string,
   targetFormat: ArtifactFileFormat,
-  opts?: { slideCount?: number; pageCount?: number },
+  opts?: { slideCount?: number; pageCount?: number; brandKitId?: string },
 ): Promise<{
   converted: StoredNoctisArtifact;
   conversionType: "LOSSLESS_DATA_EXPORT" | "STRUCTURED_DOCUMENT_RENDER" | "CONTENT_RESTRUCTURING";
 } | null> {
   const existing = await getStoredArtifactById(id);
   if (!existing) return null;
+
+  const activeBrandKit = opts?.brandKitId
+    ? await getBrandKitById(opts.brandKitId)
+    : await getDefaultBrandKit(existing.tenantId);
 
   const nextSpec: NoctisArtifactSpec = JSON.parse(JSON.stringify(existing.spec));
   nextSpec.artifact.formats = [targetFormat];
@@ -548,6 +582,7 @@ export async function convertStoredArtifact(
     markdown: existing.sourceContent,
     spec: nextSpec,
     csvInput,
+    brandKit: activeBrandKit,
   });
   const validation = validateGeneratedArtifact(generated, nextSpec);
   const now = new Date().toISOString();
@@ -678,6 +713,7 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
   turns: Array<{ role: string; content: string }>;
   latestPrompt: string;
   tenantId?: string;
+  brandKitId?: string;
 }): Promise<{
   handled: boolean;
   replyText: string;
@@ -685,6 +721,30 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
 } | null> {
   const q = params.latestPrompt.trim();
   const tenantId = params.tenantId || "default";
+
+  // 0. Natural-language Brand Kit creation/update ("Save my brand kit: Acme Security, primary #0f172a, accent #10b981, font Georgia")
+  const brandInstruction = parseNaturalBrandKitInstruction(q);
+  if (brandInstruction) {
+    const saved = await upsertBrandKit({ ...brandInstruction, tenantId });
+    const reply = [
+      `# Custom Brand Kit Saved & Set as Default (\`NOCTIS-ARTIFACT-BRAND-002\`)`,
+      "",
+      `Your persistent Brand Kit **${saved.name}** (\`${saved.id}\`) is now saved and will automatically style all future **Word (.docx)**, **PDF**, **PowerPoint (.pptx)**, **Excel (.xlsx)**, **HTML5**, and **SVG** deliverables.`,
+      "",
+      `| Setting | Saved Value |`,
+      `| :--- | :--- |`,
+      `| **Brand Kit ID** | \`${saved.id}\` |`,
+      `| **Organization** | ${saved.organizationName} |`,
+      `| **Primary Color** | \`${saved.primaryColor}\` |`,
+      `| **Accent Color** | \`${saved.accentColor}\` |`,
+      `| **Font Family** | ${saved.fontFamily} |`,
+      `| **Logo Text Badge** | ${saved.logoText} |`,
+      `| **Footer** | ${saved.footerText} |`,
+      "",
+      `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Brand Kit Manager","confidence":99,"override":false,"targetPanel":"chat"} -->`,
+    ].join("\n");
+    return { handled: true, replyText: reply, artifacts: [] };
+  }
 
   // 1. Inline CSV dataset -> Excel Dashboard conversion
   if (/\bconvert\b[\s\S]{0,40}\bcsv\b[\s\S]{0,40}\b(?:excel|xlsx|dashboard)\b/i.test(q)) {
@@ -722,7 +782,7 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
 
   // 2. Follow-up operations targeting a previously generated artifact in this conversation
   const isFollowUpCue =
-    /\b(?:previous|existing|last|that|this)\s+(?:report|document|presentation|deck|file|artifact|sermon|spreadsheet)\b|\bedit\s+(?:only\s+)?page\s+\d+\b|\badd\s+(?:my\s+)?(?:company\s+)?logo\b|\bconvert\s+(?:it|the\s+previous|this)\b|\breduce\s+(?:this|the\s+previous)[\s\S]{0,30}to\s+(?:exactly\s+)?\w+\s+pages?\b|\bART-[A-Z0-9-]{8,24}\b/i.test(
+    /\b(?:previous|existing|last|that|this)\s+(?:report|document|presentation|deck|file|artifact|sermon|spreadsheet)\b|\bedit\s+(?:only\s+)?page\s+\d+\b|\badd\s+(?:my\s+)?(?:company\s+)?logo\b|\bapply\s+(?:my\s+|our\s+)?brand\s+kit\b|\bconvert\s+(?:it|the\s+previous|this)\b|\breduce\s+(?:this|the\s+previous)[\s\S]{0,30}to\s+(?:exactly\s+)?\w+\s+pages?\b|\bART-[A-Z0-9-]{8,24}\b/i.test(
       q,
     );
   if (!isFollowUpCue) return null;
@@ -776,9 +836,10 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
     ? (/^\d+$/.test(pageEditMatch[1]) ? Number(pageEditMatch[1]) : wordToNum[pageEditMatch[1].toLowerCase()] || undefined)
     : undefined;
   const logoMatch = q.match(/\badd\s+(?:my\s+)?(?:company\s+)?logo(?:\s+["'“]([^"'”]+)["'”])?/i);
+  const applyBrandMatch = /\bapply\s+(?:my\s+|our\s+)?brand\s+kit\b/i.test(q);
   const parsedSpec = parseArtifactSpecification(q, existing.domain);
 
-  if (editPageNum || logoMatch || parsedSpec.artifact.page_count) {
+  if (editPageNum || logoMatch || applyBrandMatch || parsedSpec.artifact.page_count) {
     const updated = await editStoredArtifact(existing.id, {
       ...(editPageNum
         ? {
@@ -789,8 +850,11 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
           }
         : {}),
       ...(logoMatch ? { logoLabel: logoMatch[1]?.trim() || "COMPANY BRAND LOGO" } : {}),
+      ...(params.brandKitId ? { brandKitId: params.brandKitId } : {}),
       ...(parsedSpec.artifact.page_count ? { pageCount: parsedSpec.artifact.page_count } : {}),
-      changeNote: `Conversational update via chat: ${q.slice(0, 120)}`,
+      changeNote: applyBrandMatch
+        ? "Applied custom Brand Kit styling & palette"
+        : `Conversational update via chat: ${q.slice(0, 120)}`,
     });
     if (updated && updated.validation.valid) {
       const s = toArtifactSummary(updated);
@@ -825,6 +889,8 @@ export async function attachUniversalArtifactsToReply(params: {
   replyText: string;
   domainHint?: string;
   tenantId?: string;
+  csvInput?: string;
+  brandKitId?: string;
 }): Promise<{
   text: string;
   artifacts: ArtifactSummary[];
@@ -845,6 +911,8 @@ export async function attachUniversalArtifactsToReply(params: {
     content: bodyWithoutStamp,
     domain: spec.domain,
     tenantId: params.tenantId || "default",
+    csvInput: params.csvInput,
+    brandKitId: params.brandKitId,
   });
 
   // NEVER display a download link unless the corresponding file actually generated AND passed validation!

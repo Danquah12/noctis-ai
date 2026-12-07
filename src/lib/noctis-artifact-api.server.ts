@@ -30,6 +30,14 @@ import {
   listLibraryArtifacts,
   toArtifactSummary,
 } from "./noctis-artifact-store.server.ts";
+import {
+  deleteBrandKit,
+  getBrandKitById,
+  listBrandKits,
+  upsertBrandKit,
+  type UpsertBrandKitInput,
+} from "./noctis-artifact-brand.server.ts";
+import { parseUploadedArtifactFile } from "./noctis-artifact-ingest.server.ts";
 import type { ArtifactFileFormat } from "./noctis-artifact-spec.ts";
 import { validateGeneratedArtifact } from "./noctis-artifact-validator.server.ts";
 
@@ -88,6 +96,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
       slideCount?: number;
       logoLabel?: string;
       watermark?: string;
+      brandKitId?: string;
     };
     const prompt = String(body.prompt || body.title || "Generate professional document").trim();
     const content = String(body.content || body.prompt || "Noctis Generated Deliverable").trim();
@@ -103,6 +112,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
       title: body.title,
       tenantId,
       csvInput: body.csvInput,
+      brandKitId: body.brandKitId,
       specOverride: {
         ...(body.pageCount ? { page_count: body.pageCount, page_count_mode: "exact" } : {}),
         ...(body.slideCount ? { slide_count: body.slideCount } : {}),
@@ -141,6 +151,91 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
     const job = getArtifactJobStatus(segs[1]);
     if (!job) return jsonRes({ ok: false, error: "JOB_NOT_FOUND" }, 404);
     return jsonRes({ ok: true, job });
+  }
+
+  // 3B. Brand Kits CRUD (/api/artifacts/brand-kits)
+  if (segs[0] === "brand-kits") {
+    if (request.method === "GET" && !segs[1]) {
+      const kits = await listBrandKits(tenantId);
+      return jsonRes({ ok: true, engine: "NOCTIS-ARTIFACT-BRAND-002", tenantId, count: kits.length, brandKits: kits });
+    }
+    if (request.method === "GET" && segs[1]) {
+      const kit = await getBrandKitById(segs[1]);
+      if (!kit) return jsonRes({ ok: false, error: "BRAND_KIT_NOT_FOUND" }, 404);
+      return jsonRes({ ok: true, brandKit: kit });
+    }
+    if (request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as UpsertBrandKitInput;
+      if (!body.name && !body.organizationName) {
+        return jsonRes({ ok: false, error: "BRAND_KIT_NAME_REQUIRED" }, 400);
+      }
+      const saved = await upsertBrandKit({ ...body, tenantId });
+      return jsonRes({ ok: true, engine: "NOCTIS-ARTIFACT-BRAND-002", brandKit: saved });
+    }
+    if (request.method === "DELETE" && segs[1]) {
+      const deleted = await deleteBrandKit(segs[1], tenantId);
+      return jsonRes({ ok: true, deleted, id: segs[1] });
+    }
+  }
+
+  // 3C. POST /api/artifacts/ingest (Parse uploaded CSV/XLSX/DOCX/PDF & optionally generate deliverables!)
+  if (request.method === "POST" && segs[0] === "ingest") {
+    const body = (await request.json().catch(() => ({}))) as {
+      fileName?: string;
+      mimeType?: string;
+      base64Content?: string;
+      textContent?: string;
+      prompt?: string;
+      formats?: string[];
+      title?: string;
+      slideCount?: number;
+      pageCount?: number;
+      brandKitId?: string;
+    };
+    if (!body.fileName && !body.base64Content && !body.textContent) {
+      return jsonRes({ ok: false, error: "UPLOAD_FILE_REQUIRED" }, 400);
+    }
+    const parsed = parseUploadedArtifactFile({
+      fileName: body.fileName || "uploaded-file.txt",
+      mimeType: body.mimeType,
+      base64Content: body.base64Content,
+      textContent: body.textContent,
+    });
+    if (!parsed.ok) {
+      return jsonRes({ ok: false, error: "FILE_PARSE_FAILED", parsed }, 422);
+    }
+
+    const reqFormats = Array.isArray(body.formats)
+      ? body.formats.map((f) => f.toLowerCase()).filter((f): f is ArtifactFileFormat => ALLOWED_FORMATS.has(f as ArtifactFileFormat))
+      : [];
+
+    let generatedArtifacts: Array<Record<string, unknown>> = [];
+    if (reqFormats.length > 0 || body.prompt) {
+      const genRes = await generateAndStoreArtifacts({
+        prompt: body.prompt || `Create executive deliverable from ${parsed.fileName}`,
+        content: parsed.extractedMarkdown,
+        formats: reqFormats.length > 0 ? reqFormats : undefined,
+        title: body.title || parsed.fileName.replace(/\.[^.]+$/, ""),
+        tenantId,
+        csvInput: parsed.csvPreview,
+        brandKitId: body.brandKitId,
+        specOverride: {
+          ...(body.pageCount ? { page_count: body.pageCount, page_count_mode: "exact" } : {}),
+          ...(body.slideCount ? { slide_count: body.slideCount } : {}),
+        },
+      });
+      generatedArtifacts = genRes.artifacts.map((a) => ({
+        ...toArtifactSummary(a),
+        validation: a.validation,
+      }));
+    }
+
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-ARTIFACT-INGEST-002",
+      parsed,
+      artifacts: generatedArtifacts,
+    });
   }
 
   const artifactId = segs[0];
@@ -221,6 +316,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
       editPageContent?: string;
       logoLabel?: string;
       pageCount?: number;
+      brandKitId?: string;
       changeNote?: string;
     };
     const updated = await editStoredArtifact(artifactId, body);
@@ -238,6 +334,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
       format?: string;
       slideCount?: number;
       pageCount?: number;
+      brandKitId?: string;
     };
     const fmt = String(body.targetFormat || body.format || "pdf").toLowerCase() as ArtifactFileFormat;
     if (!ALLOWED_FORMATS.has(fmt)) {
@@ -246,6 +343,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
     const converted = await convertStoredArtifact(artifactId, fmt, {
       slideCount: body.slideCount,
       pageCount: body.pageCount,
+      brandKitId: body.brandKitId,
     });
     if (!converted) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
     return jsonRes({

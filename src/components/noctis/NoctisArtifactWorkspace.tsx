@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  BarChart3,
   Check,
   Copy,
   Download,
@@ -10,6 +11,7 @@ import {
   History,
   Maximize2,
   Minimize2,
+  Palette,
   Presentation,
   Printer,
   RefreshCw,
@@ -34,10 +36,24 @@ export interface WorkspaceArtifactSummary {
   slideCount?: number;
   worksheetCount?: number;
   formulaCount?: number;
+  hasEmbeddedChart?: boolean;
+  chartTitle?: string;
+  brandKitName?: string;
   downloadUrl: string;
   previewUrl: string;
   sharedToken?: string | null;
   updatedAt?: string;
+}
+
+interface WorkspaceBrandKit {
+  id: string;
+  name: string;
+  organizationName: string;
+  primaryColor: string;
+  accentColor: string;
+  fontFamily: string;
+  logoText: string;
+  isDefault: boolean;
 }
 
 interface ArtifactVersionItem {
@@ -93,6 +109,14 @@ export function NoctisArtifactWorkspace({
   const [copied, setCopied] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [converting, setConverting] = useState(false);
+  const [showBrandStudio, setShowBrandStudio] = useState(false);
+  const [brandKits, setBrandKits] = useState<WorkspaceBrandKit[]>([]);
+  const [bkName, setBkName] = useState("");
+  const [bkPrimary, setBkPrimary] = useState("#1E3A8A");
+  const [bkAccent, setBkAccent] = useState("#0EA5E9");
+  const [bkFont, setBkFont] = useState("Calibri");
+  const [bkLogoPng, setBkLogoPng] = useState<string | null>(null);
+  const [savingBrand, setSavingBrand] = useState(false);
 
   useEffect(() => {
     if (!active) return;
@@ -178,6 +202,69 @@ export function NoctisArtifactWorkspace({
     } catch {}
   };
 
+  const handleToggleBrandStudio = async () => {
+    const next = !showBrandStudio;
+    setShowBrandStudio(next);
+    if (next) {
+      try {
+        const res = await fetch("/api/artifacts/brand-kits");
+        const data = await res.json();
+        if (data?.ok && Array.isArray(data.brandKits)) setBrandKits(data.brandKits);
+      } catch {}
+    }
+  };
+
+  const handleApplyBrandKit = async (brandKitId: string) => {
+    setStatusMsg("Applying Brand Kit & regenerating artifact…");
+    try {
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brandKitId,
+          changeNote: "Applied custom Brand Kit inside Noctis Artifact Workspace",
+        }),
+      });
+      const data = await res.json();
+      if (data?.ok && data.artifact) {
+        onArtifactUpdated?.(data.artifact);
+        setStatusMsg(`Re-branded v${data.artifact.version} (${data.artifact.brandKitName || "Brand Kit"})`);
+      }
+    } catch {
+      setStatusMsg("Brand Kit apply failed.");
+    }
+  };
+
+  const handleSaveAndApplyBrandKit = async () => {
+    if (!bkName.trim()) return;
+    setSavingBrand(true);
+    try {
+      const res = await fetch("/api/artifacts/brand-kits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: bkName.trim(),
+          organizationName: bkName.trim(),
+          primaryColor: bkPrimary,
+          accentColor: bkAccent,
+          fontFamily: bkFont,
+          logoText: bkName.trim(),
+          logoBase64Png: bkLogoPng,
+          isDefault: true,
+        }),
+      });
+      const data = await res.json();
+      if (data?.ok && data.brandKit) {
+        setBrandKits((prev) => [data.brandKit, ...prev.filter((k) => k.id !== data.brandKit.id)]);
+        await handleApplyBrandKit(data.brandKit.id);
+      }
+    } catch {
+      setStatusMsg("Could not save Brand Kit.");
+    } finally {
+      setSavingBrand(false);
+    }
+  };
+
   const handleShare = async () => {
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/share`, { method: "POST" });
@@ -223,6 +310,16 @@ export function NoctisArtifactWorkspace({
               <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-blue-300">
                 {active.format} · v{active.version}
               </span>
+              {(active.hasEmbeddedChart || Boolean(meta.hasEmbeddedChart)) && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <BarChart3 className="h-2.5 w-2.5" /> Chart
+                </span>
+              )}
+              {(active.brandKitName || typeof meta.brandKitName === "string") && (
+                <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300 truncate max-w-[110px]">
+                  {active.brandKitName || String(meta.brandKitName)}
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-400 truncate">
               {(active.sizeBytes / 1024).toFixed(1)} KB
@@ -314,8 +411,17 @@ export function NoctisArtifactWorkspace({
         </button>
         <button
           type="button"
+          onClick={handleToggleBrandStudio}
+          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ${
+            showBrandStudio ? "bg-violet-600 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+          }`}
+        >
+          <Palette className="h-3.5 w-3.5" /> Brand Kit
+        </button>
+        <button
+          type="button"
           onClick={handleShare}
-          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1.5 text-slate-200 hover:bg-slate-700"
+          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700"
         >
           <Share2 className="h-3.5 w-3.5" /> Share
         </button>
@@ -353,6 +459,88 @@ export function NoctisArtifactWorkspace({
           <span>{statusMsg}</span>
           <button type="button" onClick={() => setStatusMsg(null)} className="text-slate-400 hover:text-white">
             ✕
+          </button>
+        </div>
+      )}
+
+      {/* Brand Kit Studio Drawer */}
+      {showBrandStudio && (
+        <div className="border-b border-slate-800 bg-slate-900/95 px-4 py-3 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold uppercase tracking-wider text-[11px] text-violet-300">
+              Custom Brand Kits (PostgreSQL)
+            </span>
+            <button type="button" onClick={() => setShowBrandStudio(false)} className="text-slate-400 hover:text-white">
+              ✕
+            </button>
+          </div>
+          {brandKits.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {brandKits.map((kit) => (
+                <button
+                  key={kit.id}
+                  type="button"
+                  onClick={() => handleApplyBrandKit(kit.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px] text-slate-200 hover:border-violet-400"
+                >
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: kit.primaryColor }} />
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: kit.accentColor }} />
+                  <span>{kit.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              value={bkName}
+              onChange={(e) => setBkName(e.target.value)}
+              placeholder="Org / Brand Kit Name"
+              className="col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+            />
+            <label className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-300">
+              Primary
+              <input type="color" value={bkPrimary} onChange={(e) => setBkPrimary(e.target.value)} className="h-5 w-7 bg-transparent cursor-pointer" />
+            </label>
+            <label className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-300">
+              Accent
+              <input type="color" value={bkAccent} onChange={(e) => setBkAccent(e.target.value)} className="h-5 w-7 bg-transparent cursor-pointer" />
+            </label>
+            <select
+              value={bkFont}
+              onChange={(e) => setBkFont(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200"
+            >
+              <option value="Calibri">Calibri</option>
+              <option value="Georgia">Georgia</option>
+              <option value="Arial">Arial</option>
+              <option value="Helvetica">Helvetica</option>
+              <option value="Times New Roman">Times New Roman</option>
+            </select>
+            <label className="flex items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-300 cursor-pointer hover:border-violet-400">
+              {bkLogoPng ? "PNG Logo Ready ✓" : "Upload PNG Logo"}
+              <input
+                type="file"
+                accept="image/png"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === "string") setBkLogoPng(reader.result);
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            disabled={savingBrand || !bkName.trim()}
+            onClick={handleSaveAndApplyBrandKit}
+            className="w-full rounded-lg bg-violet-600 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
+          >
+            {savingBrand ? "Saving Brand Kit…" : "Save Brand Kit & Apply to Artifact"}
           </button>
         </div>
       )}

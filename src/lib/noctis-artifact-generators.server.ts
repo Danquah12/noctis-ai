@@ -13,6 +13,14 @@
 
 import { deflateRawSync } from "node:zlib";
 import type { ArtifactColorPalette, ArtifactFileFormat, NoctisArtifactSpec } from "./noctis-artifact-spec.ts";
+import {
+  buildPdfVectorChartOps,
+  extractChartSeriesFromContent,
+  renderChartPngBytes,
+  renderChartSvg,
+  type ChartThemeColors,
+} from "./noctis-artifact-charts.server.ts";
+import type { NoctisBrandKit } from "./noctis-artifact-brand.server.ts";
 
 // ============================================================================
 // 1. SHARED RFC-1951 ZIP & XML UTILITIES (Zero Native Dependencies)
@@ -132,6 +140,58 @@ const PALETTE_HEX: Record<ArtifactColorPalette, { primary: string; accent: strin
   gold: { primary: "78350F", accent: "D97706", light: "FFFBEB" },
 };
 
+interface ResolvedBrandTheme {
+  primary: string;
+  accent: string;
+  light: string;
+  text: string;
+  fontFamily: string;
+  orgName: string;
+  logoBadge: string;
+  footerText: string;
+  logoPngBytes: Uint8Array | null;
+  chartTheme: ChartThemeColors;
+}
+
+function stripHashHex(hex: string | undefined, fallback: string): string {
+  const s = String(hex || "").replace(/^#/, "").trim().toUpperCase();
+  return /^[0-9A-F]{6}$/.test(s) ? s : fallback;
+}
+
+function hexToPdfRgbTriplet(hex: string): string {
+  const h = stripHashHex(hex, "1E3A8A");
+  const r = parseInt(h.slice(0, 2), 16) / 255;
+  const g = parseInt(h.slice(2, 4), 16) / 255;
+  const b = parseInt(h.slice(4, 6), 16) / 255;
+  return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)}`;
+}
+
+function resolveArtifactTheme(spec: NoctisArtifactSpec, brandKit?: NoctisBrandKit | null): ResolvedBrandTheme {
+  const base = PALETTE_HEX[spec.artifact.color_palette] || PALETTE_HEX.blue;
+  const primary = brandKit ? stripHashHex(brandKit.primaryColor, base.primary) : base.primary;
+  const accent = brandKit ? stripHashHex(brandKit.accentColor, base.accent) : base.accent;
+  const light = brandKit ? stripHashHex(brandKit.surfaceColor, base.light) : base.light;
+  const text = brandKit ? stripHashHex(brandKit.textColor, "0F172A") : "0F172A";
+  const fontFamily = brandKit?.fontFamily || spec.artifact.font.family || "Calibri";
+  const orgName = brandKit?.organizationName || spec.artifact.branding_org;
+  const logoBadge = spec.artifact.logo_label || brandKit?.logoText || orgName;
+  const footerText = brandKit?.footerText || `${orgName}  |  NOCTIS-ARTIFACT-002`;
+  const logoPngBytes = brandKit?.logoBase64Png ? new Uint8Array(Buffer.from(brandKit.logoBase64Png, "base64")) : null;
+
+  return {
+    primary,
+    accent,
+    light,
+    text,
+    fontFamily,
+    orgName,
+    logoBadge,
+    footerText,
+    logoPngBytes,
+    chartTheme: { primaryHex: primary, accentHex: accent, surfaceHex: light, textHex: text },
+  };
+}
+
 /**
  * Spreadsheet Formula Injection Guard (OWASP CSV/Excel Injection prevention).
  * Prefixes untrusted user strings starting with =, +, -, @, \t, \r with an apostrophe.
@@ -215,11 +275,23 @@ function wrapLine(line: string, maxChars: number): string[] {
 // 3. NATIVE PDF GENERATOR (%PDF-1.4) WITH EXACT-PAGE-COUNT FITTING ENGINE
 // ============================================================================
 
-export function generatePdfArtifact(markdown: string, spec: NoctisArtifactSpec): {
+export function generatePdfArtifact(
+  markdown: string,
+  spec: NoctisArtifactSpec,
+  options?: { brandKit?: NoctisBrandKit | null; csvInput?: string },
+): {
   bytes: Uint8Array;
   renderedPageCount: number;
   adjustedLayoutNote: string;
+  hasEmbeddedChart: boolean;
+  chartTitle?: string;
 } {
+  const theme = resolveArtifactTheme(spec, options?.brandKit);
+  const chartSpec = extractChartSeriesFromContent({
+    markdown,
+    csvInput: options?.csvInput,
+    title: spec.artifact.title,
+  });
   const pageDims =
     spec.artifact.page_size === "A4"
       ? { w: 595, h: 842 }
@@ -314,27 +386,41 @@ export function generatePdfArtifact(markdown: string, spec: NoctisArtifactSpec):
 
   const totalPages = physicalPages.length;
   const safeTitle = sanitizeAsciiPdf(spec.artifact.title.slice(0, 72));
-  const safeOrg = sanitizeAsciiPdf(spec.artifact.branding_org.slice(0, 40));
+  const safeOrg = sanitizeAsciiPdf(theme.orgName.slice(0, 42));
+  const safeFooter = sanitizeAsciiPdf(theme.footerText.slice(0, 64));
+  const primaryRgb = hexToPdfRgbTriplet(theme.primary);
+  const isSerif = /georgia|times/i.test(theme.fontFamily);
+  const pdfRegularFont = isSerif ? "Times-Roman" : "Helvetica";
+  const pdfBoldFont = isSerif ? "Times-Bold" : "Helvetica-Bold";
   const objects: string[] = [];
   const pageObjIds: number[] = [];
+  let embeddedChartDrawn = false;
 
   for (let idx = 0; idx < totalPages; idx++) {
     const pageObjId = 5 + idx * 2;
     const contentObjId = 6 + idx * 2;
     pageObjIds.push(pageObjId);
 
-    const lines = physicalPages[idx]!;
+    const isLastPage = idx === totalPages - 1;
+    const drawChartOnThisPage = Boolean(chartSpec && !embeddedChartDrawn && isLastPage);
+    const chartBoxH = 165;
+    const rawLines = physicalPages[idx]!;
+    const lines = drawChartOnThisPage
+      ? rawLines.slice(0, Math.max(4, Math.floor((height - 140 - chartBoxH) / leading)))
+      : rawLines;
+
     const ops: string[] = [
       // Branded top rule + org/title header
-      "0.12 0.23 0.54 RG",
-      "1.5 w",
+      `${primaryRgb} RG`,
+      "1.75 w",
       `54 ${height - 46} m ${width - 54} ${height - 46} l S`,
-      "0 0 0 rg",
+      `${primaryRgb} rg`,
       "BT",
       "/F2 9 Tf",
       `54 ${height - 38} Td`,
       `(${safeOrg}  |  ${safeTitle}) Tj`,
       "ET",
+      "0 0 0 rg",
     ];
 
     if (spec.artifact.watermark) {
@@ -358,13 +444,27 @@ export function generatePdfArtifact(markdown: string, spec: NoctisArtifactSpec):
     }
     ops.push("ET");
 
+    if (drawChartOnThisPage && chartSpec) {
+      embeddedChartDrawn = true;
+      ops.push(
+        ...buildPdfVectorChartOps({
+          chart: chartSpec,
+          theme: theme.chartTheme,
+          x: 54,
+          y: 52,
+          width: width - 108,
+          height: chartBoxH,
+        }),
+      );
+    }
+
     if (spec.artifact.page_numbers) {
       ops.push(
-        "0.5 0.5 0.55 rg",
+        "0.45 0.48 0.54 rg",
         "BT",
         "/F1 8.5 Tf",
-        `${Math.floor(width / 2) - 70} 30 Td`,
-        `(Page ${idx + 1} of ${totalPages}  |  NOCTIS-ARTIFACT-001) Tj`,
+        `54 28 Td`,
+        `(Page ${idx + 1} of ${totalPages}  |  ${safeFooter}) Tj`,
         "ET",
       );
     }
@@ -381,8 +481,8 @@ export function generatePdfArtifact(markdown: string, spec: NoctisArtifactSpec):
   const headerObjs = [
     `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
     `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${totalPages} >>\nendobj\n`,
-    `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
-    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfRegularFont} >>\nendobj\n`,
+    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfBoldFont} >>\nendobj\n`,
   ];
 
   const allObjs = [...headerObjs, ...objects];
@@ -409,6 +509,8 @@ export function generatePdfArtifact(markdown: string, spec: NoctisArtifactSpec):
     bytes: new Uint8Array(Buffer.concat(chunks)),
     renderedPageCount: totalPages,
     adjustedLayoutNote,
+    hasEmbeddedChart: embeddedChartDrawn,
+    chartTitle: embeddedChartDrawn ? chartSpec?.title : undefined,
   };
 }
 
@@ -416,11 +518,28 @@ export function generatePdfArtifact(markdown: string, spec: NoctisArtifactSpec):
 // 4. NATIVE MICROSOFT WORD GENERATOR (.docx OOXML)
 // ============================================================================
 
-export function generateDocxArtifact(markdown: string, spec: NoctisArtifactSpec): {
+function buildDocxInlineImageParagraph(rId: string, docPrId: number, name: string, widthEmu: number, heightEmu: number): string {
+  return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="140" w:after="160"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${widthEmu}" cy="${heightEmu}"/><wp:docPr id="${docPrId}" name="${escapeXml(name)}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${escapeXml(name)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
+export function generateDocxArtifact(
+  markdown: string,
+  spec: NoctisArtifactSpec,
+  options?: { brandKit?: NoctisBrandKit | null; csvInput?: string },
+): {
   bytes: Uint8Array;
   logicalPageCount: number;
+  hasEmbeddedChart: boolean;
+  chartTitle?: string;
 } {
-  const palette = PALETTE_HEX[spec.artifact.color_palette] || PALETTE_HEX.blue;
+  const theme = resolveArtifactTheme(spec, options?.brandKit);
+  const palette = { primary: theme.primary, accent: theme.accent, light: theme.light };
+  const chartSpec = extractChartSeriesFromContent({
+    markdown,
+    csvInput: options?.csvInput,
+    title: spec.artifact.title,
+  });
+  const chartPng = chartSpec ? renderChartPngBytes(chartSpec, theme.chartTheme) : null;
   const pages = splitMarkdownIntoLogicalPages(markdown, spec.artifact.page_count);
   const pgW = spec.artifact.page_size === "A4" ? 11906 : 12240;
   const pgH = spec.artifact.page_size === "A4" ? 16838 : spec.artifact.page_size === "LEGAL" ? 20160 : 15840;
@@ -430,12 +549,17 @@ export function generateDocxArtifact(markdown: string, spec: NoctisArtifactSpec)
 
   const bodyParts: string[] = [];
 
+  // Optional Brand Kit PNG Logo at top
+  if (theme.logoPngBytes) {
+    bodyParts.push(buildDocxInlineImageParagraph("rId4", 2, "Brand Logo", 1371600, 457200));
+  }
+
   // Optional Title Header Block
   bodyParts.push(
-    `<w:p><w:pPr><w:spacing w:after="100"/><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="${palette.accent}"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="34"/><w:rFonts w:ascii="${escapeXml(spec.artifact.font.family)}" w:hAnsi="${escapeXml(spec.artifact.font.family)}"/></w:rPr><w:t>${escapeXml(spec.artifact.title)}</w:t></w:r></w:p>`,
+    `<w:p><w:pPr><w:spacing w:after="100"/><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="${palette.accent}"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="34"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(spec.artifact.title)}</w:t></w:r></w:p>`,
   );
   bodyParts.push(
-    `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="18"/></w:rPr><w:t>${escapeXml(`${spec.artifact.branding_org}  |  Domain: ${spec.domain}  |  Style: ${spec.artifact.style.toUpperCase()}`)}</w:t></w:r></w:p>`,
+    `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="18"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(`${theme.orgName}  |  Domain: ${spec.domain}  |  Style: ${spec.artifact.style.toUpperCase()}`)}</w:t></w:r></w:p>`,
   );
 
   for (let pIdx = 0; pIdx < pages.length; pIdx++) {
@@ -501,6 +625,14 @@ export function generateDocxArtifact(markdown: string, spec: NoctisArtifactSpec)
     }
   }
 
+  // Embed real rendered PNG chart when quantitative series are extracted!
+  if (chartPng && chartSpec) {
+    bodyParts.push(
+      `<w:p><w:pPr><w:spacing w:before="200" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="24"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(`Visual Analytics: ${chartSpec.title}`)}</w:t></w:r></w:p>`,
+    );
+    bodyParts.push(buildDocxInlineImageParagraph("rId3", 1, chartSpec.title, 5486400, 3086100));
+  }
+
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
@@ -516,7 +648,7 @@ export function generateDocxArtifact(markdown: string, spec: NoctisArtifactSpec)
 
   const headerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:p><w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t>${escapeXml(`${spec.artifact.branding_org}  |  ${spec.artifact.title}`)}</w:t></w:r></w:p>
+  <w:p><w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(`${theme.orgName}  |  ${spec.artifact.title}`)}</w:t></w:r></w:p>
 </w:hdr>`;
 
   const footerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -526,14 +658,16 @@ export function generateDocxArtifact(markdown: string, spec: NoctisArtifactSpec)
     <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
     <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve"> of </w:t></w:r>
     <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
-    <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">  |  NOCTIS-ARTIFACT-001</w:t></w:r>
+    <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">  |  ${escapeXml(theme.footerText)}</w:t></w:r>
   </w:p>
 </w:ftr>`;
 
+  const hasPngMedia = Boolean(chartPng || theme.logoPngBytes);
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  ${hasPngMedia ? `<Default Extension="png" ContentType="image/png"/>` : ""}
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
   <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
@@ -544,22 +678,41 @@ export function generateDocxArtifact(markdown: string, spec: NoctisArtifactSpec)
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`;
 
+  const docRelItems = [
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>`,
+    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`,
+  ];
+  if (chartPng) {
+    docRelItems.push(
+      `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/chart1.png"/>`,
+    );
+  }
+  if (theme.logoPngBytes) {
+    docRelItems.push(
+      `<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo1.png"/>`,
+    );
+  }
   const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
+  ${docRelItems.join("\n  ")}
 </Relationships>`;
 
+  const docxEntries: Array<{ name: string; content: string | Uint8Array }> = [
+    { name: "[Content_Types].xml", content: contentTypes },
+    { name: "_rels/.rels", content: rootRels },
+    { name: "word/_rels/document.xml.rels", content: docRels },
+    { name: "word/document.xml", content: documentXml },
+    { name: "word/header1.xml", content: headerXml },
+    { name: "word/footer1.xml", content: footerXml },
+  ];
+  if (chartPng) docxEntries.push({ name: "word/media/chart1.png", content: chartPng.bytes });
+  if (theme.logoPngBytes) docxEntries.push({ name: "word/media/logo1.png", content: theme.logoPngBytes });
+
   return {
-    bytes: buildZipArchive([
-      { name: "[Content_Types].xml", content: contentTypes },
-      { name: "_rels/.rels", content: rootRels },
-      { name: "word/_rels/document.xml.rels", content: docRels },
-      { name: "word/document.xml", content: documentXml },
-      { name: "word/header1.xml", content: headerXml },
-      { name: "word/footer1.xml", content: footerXml },
-    ]),
+    bytes: buildZipArchive(docxEntries),
     logicalPageCount: pages.length,
+    hasEmbeddedChart: Boolean(chartPng),
+    chartTitle: chartPng ? chartSpec?.title : undefined,
   };
 }
 
@@ -668,15 +821,29 @@ export function extractSlidesFromMarkdown(markdown: string, spec: NoctisArtifact
   return slides.slice(0, targetCount).map((s, idx) => ({ ...s, index: idx + 1 }));
 }
 
-export function generatePptxArtifact(markdown: string, spec: NoctisArtifactSpec): {
+export function generatePptxArtifact(
+  markdown: string,
+  spec: NoctisArtifactSpec,
+  options?: { brandKit?: NoctisBrandKit | null; csvInput?: string },
+): {
   bytes: Uint8Array;
   slides: PresentationSlideData[];
+  hasEmbeddedChart: boolean;
+  chartTitle?: string;
 } {
-  const palette = PALETTE_HEX[spec.artifact.color_palette] || PALETTE_HEX.blue;
+  const theme = resolveArtifactTheme(spec, options?.brandKit);
+  const palette = { primary: theme.primary, accent: theme.accent, light: theme.light };
   const slides = extractSlidesFromMarkdown(markdown, spec);
-  const logoBadge = spec.artifact.logo_label || spec.artifact.branding_org;
+  const logoBadge = theme.logoBadge;
+  const chartSpec = extractChartSeriesFromContent({
+    markdown,
+    csvInput: options?.csvInput,
+    title: spec.artifact.title,
+  });
+  const chartPng = chartSpec ? renderChartPngBytes(chartSpec, theme.chartTheme) : null;
+  const chartSlideNumber = slides.length >= 2 ? 2 : 1;
 
-  const entries: Array<{ name: string; content: string }> = [];
+  const entries: Array<{ name: string; content: string | Uint8Array }> = [];
   const ctOverrides: string[] = [
     `<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>`,
     `<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>`,
@@ -703,12 +870,29 @@ export function generatePptxArtifact(markdown: string, spec: NoctisArtifactSpec)
     );
 
     const isTitleSlide = n === 1;
+    const showChartHere = Boolean(chartPng && n === chartSlideNumber);
     const bulletParagraphs = s.bullets
       .map(
         (b) =>
-          `<a:p><a:pPr marL="285750" indent="-171450"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buChar char="•"/></a:pPr><a:r><a:rPr lang="en-US" sz="${isTitleSlide ? 2000 : 1800}"><a:solidFill><a:srgbClr val="${isTitleSlide ? "E2E8F0" : "1E293B"}"/></a:solidFill></a:rPr><a:t>${escapeXml(b)}</a:t></a:r></a:p>`,
+          `<a:p><a:pPr marL="285750" indent="-171450"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buChar char="•"/></a:pPr><a:r><a:rPr lang="en-US" sz="${isTitleSlide ? 2000 : showChartHere ? 1500 : 1800}"><a:solidFill><a:srgbClr val="${isTitleSlide ? "E2E8F0" : theme.text}"/></a:solidFill></a:rPr><a:t>${escapeXml(b)}</a:t></a:r></a:p>`,
       )
       .join("");
+
+    const chartPicXml = showChartHere
+      ? `<p:pic>
+        <p:nvPicPr><p:cNvPr id="6" name="${escapeXml(chartSpec?.title || "Data Chart")}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="4620000" y="1260000"/><a:ext cx="4080000" cy="2420000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      </p:pic>`
+      : "";
+
+    const logoPicXml = theme.logoPngBytes
+      ? `<p:pic>
+        <p:nvPicPr><p:cNvPr id="7" name="Brand Logo"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="${showChartHere ? "rId4" : "rId3"}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="7820000" y="210000"/><a:ext cx="960000" cy="340000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      </p:pic>`
+      : "";
 
     const slideXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
@@ -723,27 +907,42 @@ export function generatePptxArtifact(markdown: string, spec: NoctisArtifactSpec)
       </p:sp>
       <p:sp>
         <p:nvSpPr><p:cNvPr id="3" name="Slide Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 1200000 : 320000}"/><a:ext cx="8229600" cy="850000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 1200000 : 320000}"/><a:ext cx="${theme.logoPngBytes ? 7100000 : 8229600}" cy="850000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
         <p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="${isTitleSlide ? 3600 : 2800}" b="1"><a:solidFill><a:srgbClr val="${isTitleSlide ? "FFFFFF" : palette.primary}"/></a:solidFill></a:rPr><a:t>${escapeXml(s.title)}</a:t></a:r></a:p></p:txBody>
       </p:sp>
       <p:sp>
         <p:nvSpPr><p:cNvPr id="4" name="Slide Content"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 2300000 : 1280000}"/><a:ext cx="8229600" cy="3100000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 2300000 : 1280000}"/><a:ext cx="${showChartHere ? 3960000 : 8229600}" cy="3100000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
         <p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>${bulletParagraphs}</p:txBody>
       </p:sp>
+      ${chartPicXml}
+      ${logoPicXml}
       <p:sp>
         <p:nvSpPr><p:cNvPr id="5" name="Brand Footer"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
         <p:spPr><a:xfrm><a:off x="457200" y="4680000"/><a:ext cx="8229600" cy="320000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1000"><a:solidFill><a:srgbClr val="${isTitleSlide ? "CBD5E1" : "64748B"}"/></a:solidFill></a:rPr><a:t>${escapeXml(`${logoBadge}  |  Slide ${n} of ${slides.length}  |  NOCTIS-PRESENTATION-001`)}</a:t></a:r></a:p></p:txBody>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1000"><a:solidFill><a:srgbClr val="${isTitleSlide ? "CBD5E1" : "64748B"}"/></a:solidFill></a:rPr><a:t>${escapeXml(`${logoBadge}  |  Slide ${n} of ${slides.length}  |  NOCTIS-PRESENTATION-002`)}</a:t></a:r></a:p></p:txBody>
       </p:sp>
     </p:spTree>
   </p:cSld>
 </p:sld>`;
 
+    const slideRelItems = [
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,
+      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>`,
+    ];
+    if (showChartHere) {
+      slideRelItems.push(
+        `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/chart1.png"/>`,
+      );
+    }
+    if (theme.logoPngBytes) {
+      slideRelItems.push(
+        `<Relationship Id="${showChartHere ? "rId4" : "rId3"}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo1.png"/>`,
+      );
+    }
     const slideRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>
+  ${slideRelItems.join("\n  ")}
 </Relationships>`;
 
     const notesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -772,10 +971,12 @@ export function generatePptxArtifact(markdown: string, spec: NoctisArtifactSpec)
     );
   }
 
+  const hasPngMedia = Boolean(chartPng || theme.logoPngBytes);
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  ${hasPngMedia ? `<Default Extension="png" ContentType="image/png"/>` : ""}
   ${ctOverrides.join("\n  ")}
 </Types>`;
 
@@ -824,7 +1025,7 @@ export function generatePptxArtifact(markdown: string, spec: NoctisArtifactSpec)
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Noctis Corporate">
   <a:themeElements>
     <a:clrScheme name="Noctis"><a:dk1><a:srgbClr val="0F172A"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="${palette.primary}"/></a:dk2><a:lt2><a:srgbClr val="${palette.light}"/></a:lt2><a:accent1><a:srgbClr val="${palette.accent}"/></a:accent1><a:accent2><a:srgbClr val="0EA5E9"/></a:accent2><a:accent3><a:srgbClr val="10B981"/></a:accent3><a:accent4><a:srgbClr val="F59E0B"/></a:accent4><a:accent5><a:srgbClr val="EF4444"/></a:accent5><a:accent6><a:srgbClr val="6366F1"/></a:accent6><a:hlink><a:srgbClr val="2563EB"/></a:hlink><a:folHlink><a:srgbClr val="7C3AED"/></a:folHlink></a:clrScheme>
-    <a:fontScheme name="Noctis"><a:majorFont><a:latin typeface="Calibri"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme>
+    <a:fontScheme name="Noctis"><a:majorFont><a:latin typeface="${escapeXml(theme.fontFamily)}"/></a:majorFont><a:minorFont><a:latin typeface="${escapeXml(theme.fontFamily)}"/></a:minorFont></a:fontScheme>
     <a:fmtScheme name="Noctis"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>
   </a:themeElements>
 </a:theme>`;
@@ -840,8 +1041,15 @@ export function generatePptxArtifact(markdown: string, spec: NoctisArtifactSpec)
     { name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", content: slideLayoutRels },
     { name: "ppt/theme/theme1.xml", content: themeXml },
   );
+  if (chartPng) entries.push({ name: "ppt/media/chart1.png", content: chartPng.bytes });
+  if (theme.logoPngBytes) entries.push({ name: "ppt/media/logo1.png", content: theme.logoPngBytes });
 
-  return { bytes: buildZipArchive(entries), slides };
+  return {
+    bytes: buildZipArchive(entries),
+    slides,
+    hasEmbeddedChart: Boolean(chartPng),
+    chartTitle: chartPng ? chartSpec?.title : undefined,
+  };
 }
 
 // ============================================================================
@@ -1106,11 +1314,17 @@ export function buildWorkbookData(markdown: string, spec: NoctisArtifactSpec, cs
   ];
 }
 
-export function generateXlsxArtifact(markdown: string, spec: NoctisArtifactSpec, csvInput?: string): {
+export function generateXlsxArtifact(
+  markdown: string,
+  spec: NoctisArtifactSpec,
+  csvInput?: string,
+  brandKit?: NoctisBrandKit | null,
+): {
   bytes: Uint8Array;
   sheets: SpreadsheetSheetData[];
   formulaCount: number;
 } {
+  const theme = resolveArtifactTheme(spec, brandKit);
   const sheets = buildWorkbookData(markdown, spec, csvInput);
   let formulaCount = 0;
 
@@ -1189,14 +1403,14 @@ export function generateXlsxArtifact(markdown: string, spec: NoctisArtifactSpec,
     <numFmt numFmtId="165" formatCode="0.00%"/>
   </numFmts>
   <fonts count="3">
-    <font><sz val="11"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="11"/><name val="${escapeXml(theme.fontFamily)}"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="${escapeXml(theme.fontFamily)}"/></font>
+    <font><b/><sz val="11"/><name val="${escapeXml(theme.fontFamily)}"/></font>
   </fonts>
   <fills count="7">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF${theme.primary}"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFFEDD5"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEF9C3"/></patternFill></fill>
@@ -1246,13 +1460,24 @@ export function generateXlsxArtifact(markdown: string, spec: NoctisArtifactSpec,
 // 7. INTERACTIVE SANDBOXED HTML5 APPS, SVG DIAGRAMS & DATA EXPORTS
 // ============================================================================
 
-export function generateInteractiveHtmlArtifact(spec: NoctisArtifactSpec, markdown: string): string {
+export function generateInteractiveHtmlArtifact(
+  spec: NoctisArtifactSpec,
+  markdown: string,
+  options?: { brandKit?: NoctisBrandKit | null; csvInput?: string },
+): { html: string; hasEmbeddedChart: boolean; chartTitle?: string } {
+  const theme = resolveArtifactTheme(spec, options?.brandKit);
   const title = escapeXml(spec.artifact.title);
+  const orgBadge = escapeXml(theme.orgName);
+  const chartSpec = extractChartSeriesFromContent({
+    markdown,
+    csvInput: options?.csvInput,
+    title: spec.artifact.title,
+  });
 
   if (spec.artifact.interactive_kind === "kanban") {
-    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;padding:20px}h1{font-size:20px;margin:0 0 14px;color:#fff}.bar{display:flex;gap:8px;margin-bottom:16px}input,select,button{padding:8px 12px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:13px}button{background:#2563eb;border:none;cursor:pointer;font-weight:600}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.col{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:12px}.col h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:#93c5fd;margin:0 0 10px}.card{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:10px;margin-bottom:8px}.card p{margin:0 0 8px;font-size:13px}.acts{display:flex;gap:6px}.acts button{font-size:11px;padding:4px 8px;background:#334155}</style></head>
-<body><h1>${title}</h1>
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{margin:0;font-family:${escapeXml(theme.fontFamily)},system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;padding:20px}h1{font-size:20px;margin:0 0 6px;color:#fff}.org{font-size:12px;color:#93c5fd;margin:0 0 14px}.bar{display:flex;gap:8px;margin-bottom:16px}input,select,button{padding:8px 12px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:13px}button{background:#${theme.accent};border:none;cursor:pointer;font-weight:600}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.col{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:12px}.col h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:#93c5fd;margin:0 0 10px}.card{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:10px;margin-bottom:8px}.card p{margin:0 0 8px;font-size:13px}.acts{display:flex;gap:6px}.acts button{font-size:11px;padding:4px 8px;background:#334155}</style></head>
+<body><h1>${title}</h1><p class="org">${orgBadge} · NOCTIS-ARTIFACT-002</p>
 <div class="bar"><input id="newTask" placeholder="Add new task..." style="flex:1"><select id="newCol"><option value="Backlog">Backlog</option><option value="In Progress">In Progress</option><option value="Review">Review</option><option value="Done">Done</option></select><button id="addBtn" type="button">Add Task</button></div>
 <div class="grid" id="board"></div>
 <script>
@@ -1262,13 +1487,39 @@ function render(){const b=document.getElementById("board");b.innerHTML="";cols.f
 document.getElementById("addBtn").onclick=()=>{const inp=document.getElementById("newTask");const v=inp.value.trim();if(!v)return;tasks.push({id:Date.now(),text:v,col:document.getElementById("newCol").value});inp.value="";render();};
 render();
 </script></body></html>`;
+    return { html, hasEmbeddedChart: false };
+  }
+
+  // Interactive Data Analytics Dashboard when chart/tabular data is present and calculator wasn't explicitly requested
+  const isCalculatorExplicit = /calculator|retirement|compound|slider|mortgage|loan/i.test(`${spec.artifact.title} ${markdown}`);
+  if (chartSpec && !isCalculatorExplicit) {
+    const svgChart = renderChartSvg(chartSpec, theme.chartTheme);
+    const totalVal = chartSpec.points.reduce((s, p) => s + p.value, 0);
+    const avgVal = totalVal / Math.max(1, chartSpec.points.length);
+    const maxPt = [...chartSpec.points].sort((a, b) => b.value - a.value)[0];
+    const rowsHtml = chartSpec.points
+      .map(
+        (p) =>
+          `<tr><td>${escapeXml(p.label)}</td><td><strong>${p.value.toLocaleString()}</strong></td><td>${((p.value / Math.max(1, totalVal)) * 100).toFixed(1)}%</td></tr>`,
+      )
+      .join("");
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{margin:0;font-family:${escapeXml(theme.fontFamily)},system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;padding:24px}.wrap{max-width:860px;margin:0 auto;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px}.hdr{border-bottom:2px solid #${theme.accent};padding-bottom:12px;margin-bottom:18px}h1{margin:0 0 4px;font-size:22px;color:#fff}.sub{color:#94a3b8;font-size:12px;margin:0}.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}.kpi{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:14px}.kpi .k{font-size:11px;text-transform:uppercase;color:#94a3b8}.kpi .v{font-size:20px;font-weight:700;color:#${theme.accent};margin-top:4px}.chart{margin:18px 0;overflow-x:auto}.chart svg{max-width:100%;height:auto;display:block}input{width:100%;box-sizing:border-box;padding:8px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#fff;margin-bottom:10px}table{width:100%;border-collapse:collapse;font-size:13px}th{background:#${theme.primary};color:#fff;text-align:left;padding:8px 10px}td{border-bottom:1px solid #334155;padding:8px 10px}</style></head>
+<body><div class="wrap"><div class="hdr"><h1>${title}</h1><p class="sub">${orgBadge} · Interactive Visual Dashboard (NOCTIS-ARTIFACT-002)</p></div>
+<div class="kpis"><div class="kpi"><div class="k">Total Series Value</div><div class="v">${totalVal.toLocaleString()}</div></div><div class="kpi"><div class="k">Series Average</div><div class="v">${avgVal.toFixed(1)}</div></div><div class="kpi"><div class="k">Top Category</div><div class="v">${escapeXml(maxPt?.label || "N/A")}</div></div></div>
+<div class="chart">${svgChart}</div>
+<input id="q" placeholder="Filter rows by label..."/>
+<table><thead><tr><th>Category</th><th>Value</th><th>Share</th></tr></thead><tbody id="tb">${rowsHtml}</tbody></table>
+</div>
+<script>document.getElementById("q").addEventListener("input",e=>{const v=e.target.value.toLowerCase();document.querySelectorAll("#tb tr").forEach(tr=>{tr.style.display=tr.textContent.toLowerCase().includes(v)?"":"none";});});</script></body></html>`;
+    return { html, hasEmbeddedChart: true, chartTitle: chartSpec.title };
   }
 
   // Default / Calculator Interactive App (Retirement / Compound Interest Calculator with Live Sliders!)
   const isRetirement = /retirement/i.test(spec.artifact.title) || /retirement/i.test(markdown);
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;padding:24px}.wrap{max-width:720px;margin:0 auto;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px}h1{margin:0 0 6px;font-size:22px;color:#fff}.sub{color:#94a3b8;font-size:13px;margin:0 0 20px}.row{margin-bottom:16px}.lbl{display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px}input[type=range]{width:100%;accent-color:#3b82f6}.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}.kpi{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:14px}.kpi .k{font-size:11px;text-transform:uppercase;color:#94a3b8}.kpi .v{font-size:22px;font-weight:700;color:#60a5fa;margin-top:4px}.note{font-size:12px;color:#94a3b8;border-top:1px solid #334155;padding-top:12px}</style></head>
-<body><div class="wrap"><h1>${title}</h1><p class="sub">Interactive live calculation engine powered by NOCTIS-ARTIFACT-001 (sandboxed execution)</p>
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{margin:0;font-family:${escapeXml(theme.fontFamily)},system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;padding:24px}.wrap{max-width:720px;margin:0 auto;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px}h1{margin:0 0 6px;font-size:22px;color:#fff}.sub{color:#94a3b8;font-size:13px;margin:0 0 20px}.row{margin-bottom:16px}.lbl{display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px}input[type=range]{width:100%;accent-color:#${theme.accent}}.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}.kpi{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:14px}.kpi .k{font-size:11px;text-transform:uppercase;color:#94a3b8}.kpi .v{font-size:22px;font-weight:700;color:#60a5fa;margin-top:4px}.note{font-size:12px;color:#94a3b8;border-top:1px solid #334155;padding-top:12px}</style></head>
+<body><div class="wrap"><h1>${title}</h1><p class="sub">${orgBadge} · Interactive live calculation engine powered by NOCTIS-ARTIFACT-002 (sandboxed execution)</p>
 <div class="row"><div class="lbl"><span>Initial Balance</span><strong id="vInit">$25,000</strong></div><input id="init" type="range" min="1000" max="500000" step="1000" value="${isRetirement ? 25000 : 10000}"></div>
 <div class="row"><div class="lbl"><span>Monthly Contribution</span><strong id="vMon">$500</strong></div><input id="mon" type="range" min="0" max="10000" step="50" value="${isRetirement ? 500 : 0}"></div>
 <div class="row"><div class="lbl"><span>Expected Annual Return</span><strong id="vRate">7.0%</strong></div><input id="rate" type="range" min="1" max="15" step="0.5" value="7"></div>
@@ -1294,10 +1545,23 @@ function calc(){
 ["init","mon","rate","yrs"].forEach(id=>document.getElementById(id).addEventListener("input",calc));
 calc();
 </script></body></html>`;
+  return { html, hasEmbeddedChart: false };
 }
 
-export function generateSvgDiagramArtifact(spec: NoctisArtifactSpec): string {
-  const palette = PALETTE_HEX[spec.artifact.color_palette] || PALETTE_HEX.blue;
+export function generateSvgDiagramArtifact(
+  spec: NoctisArtifactSpec,
+  options?: { markdown?: string; csvInput?: string; brandKit?: NoctisBrandKit | null },
+): string {
+  const theme = resolveArtifactTheme(spec, options?.brandKit);
+  const chartSpec = extractChartSeriesFromContent({
+    markdown: options?.markdown || "",
+    csvInput: options?.csvInput,
+    title: spec.artifact.title,
+  });
+  if (chartSpec) {
+    return renderChartSvg(chartSpec, theme.chartTheme);
+  }
+  const palette = { primary: theme.primary, accent: theme.accent, light: theme.light };
   const title = escapeXml(spec.artifact.title);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="${title}">
   <rect width="960" height="520" fill="#0F172A" rx="16"/>
@@ -1389,86 +1653,119 @@ export function generateBinaryArtifactForFormat(params: {
   markdown: string;
   spec: NoctisArtifactSpec;
   csvInput?: string;
+  brandKit?: NoctisBrandKit | null;
 }): GeneratedBinaryArtifact {
-  const { format, markdown, spec, csvInput } = params;
+  const { format, markdown, spec, csvInput, brandKit } = params;
   const fileName = slugifyFileName(spec.artifact.title, format);
   const mimeType = ARTIFACT_MIME_TYPES[format];
+  const brandMeta = brandKit
+    ? { brandKitId: brandKit.id, brandKitName: brandKit.name, brandPrimaryColor: brandKit.primaryColor }
+    : {};
 
   if (format === "pdf") {
-    const res = generatePdfArtifact(markdown, spec);
+    const res = generatePdfArtifact(markdown, spec, { brandKit, csvInput });
     return {
       format,
       fileName,
       mimeType,
       bytes: res.bytes,
       previewText: cleanMarkdownForExport(markdown),
-      meta: { renderedPageCount: res.renderedPageCount, layoutNote: res.adjustedLayoutNote },
+      meta: {
+        renderedPageCount: res.renderedPageCount,
+        layoutNote: res.adjustedLayoutNote,
+        hasEmbeddedChart: res.hasEmbeddedChart,
+        chartTitle: res.chartTitle,
+        ...brandMeta,
+      },
     };
   }
   if (format === "docx") {
-    const res = generateDocxArtifact(markdown, spec);
+    const res = generateDocxArtifact(markdown, spec, { brandKit, csvInput });
     return {
       format,
       fileName,
       mimeType,
       bytes: res.bytes,
       previewText: cleanMarkdownForExport(markdown),
-      meta: { logicalPageCount: res.logicalPageCount },
+      meta: {
+        logicalPageCount: res.logicalPageCount,
+        hasEmbeddedChart: res.hasEmbeddedChart,
+        chartTitle: res.chartTitle,
+        ...brandMeta,
+      },
     };
   }
   if (format === "pptx") {
-    const res = generatePptxArtifact(markdown, spec);
+    const res = generatePptxArtifact(markdown, spec, { brandKit, csvInput });
     return {
       format,
       fileName,
       mimeType,
       bytes: res.bytes,
       previewText: res.slides.map((s) => `## Slide ${s.index}: ${s.title}\n${s.bullets.map((b) => `- ${b}`).join("\n")}\n\n> Speaker Notes: ${s.speakerNotes}`).join("\n\n"),
-      meta: { slideCount: res.slides.length, slides: res.slides },
+      meta: {
+        slideCount: res.slides.length,
+        slides: res.slides,
+        hasEmbeddedChart: res.hasEmbeddedChart,
+        chartTitle: res.chartTitle,
+        ...brandMeta,
+      },
     };
   }
   if (format === "xlsx") {
-    const res = generateXlsxArtifact(markdown, spec, csvInput);
+    const res = generateXlsxArtifact(markdown, spec, csvInput, brandKit);
     return {
       format,
       fileName,
       mimeType,
       bytes: res.bytes,
       previewText: generateCsvFromSheets(res.sheets),
-      meta: { worksheetCount: res.sheets.length, formulaCount: res.formulaCount, sheets: res.sheets },
+      meta: { worksheetCount: res.sheets.length, formulaCount: res.formulaCount, sheets: res.sheets, ...brandMeta },
     };
   }
   if (format === "csv") {
     const sheets = buildWorkbookData(markdown, spec, csvInput);
     const csv = generateCsvFromSheets(sheets);
-    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(csv, "utf8")), previewText: csv, meta: { rowCount: sheets[0]?.rows.length || 0 } };
+    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(csv, "utf8")), previewText: csv, meta: { rowCount: sheets[0]?.rows.length || 0, ...brandMeta } };
   }
   if (format === "html") {
-    const html = generateInteractiveHtmlArtifact(spec, markdown);
-    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(html, "utf8")), previewText: html, meta: { interactiveKind: spec.artifact.interactive_kind || "calculator" } };
+    const res = generateInteractiveHtmlArtifact(spec, markdown, { brandKit, csvInput });
+    return {
+      format,
+      fileName,
+      mimeType,
+      bytes: new Uint8Array(Buffer.from(res.html, "utf8")),
+      previewText: res.html,
+      meta: {
+        interactiveKind: res.hasEmbeddedChart ? "dashboard" : spec.artifact.interactive_kind || "calculator",
+        hasEmbeddedChart: res.hasEmbeddedChart,
+        chartTitle: res.chartTitle,
+        ...brandMeta,
+      },
+    };
   }
   if (format === "svg") {
-    const svg = generateSvgDiagramArtifact(spec);
-    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(svg, "utf8")), previewText: svg, meta: { vectorFormat: "SVG 1.1" } };
+    const svg = generateSvgDiagramArtifact(spec, { markdown, csvInput, brandKit });
+    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(svg, "utf8")), previewText: svg, meta: { vectorFormat: "SVG 1.1", ...brandMeta } };
   }
   if (format === "json") {
-    const payload = JSON.stringify({ engine: "NOCTIS-ARTIFACT-001", title: spec.artifact.title, domain: spec.domain, spec: spec.artifact, content: cleanMarkdownForExport(markdown) }, null, 2);
-    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(payload, "utf8")), previewText: payload, meta: {} };
+    const payload = JSON.stringify({ engine: "NOCTIS-ARTIFACT-002", title: spec.artifact.title, domain: spec.domain, spec: spec.artifact, ...brandMeta, content: cleanMarkdownForExport(markdown) }, null, 2);
+    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(payload, "utf8")), previewText: payload, meta: { ...brandMeta } };
   }
   if (format === "xml") {
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<noctisArtifact engine="NOCTIS-ARTIFACT-001" domain="${escapeXml(spec.domain)}"><title>${escapeXml(spec.artifact.title)}</title><content>${escapeXml(cleanMarkdownForExport(markdown))}</content></noctisArtifact>`;
-    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(xml, "utf8")), previewText: xml, meta: {} };
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<noctisArtifact engine="NOCTIS-ARTIFACT-002" domain="${escapeXml(spec.domain)}"><title>${escapeXml(spec.artifact.title)}</title><content>${escapeXml(cleanMarkdownForExport(markdown))}</content></noctisArtifact>`;
+    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(xml, "utf8")), previewText: xml, meta: { ...brandMeta } };
   }
   if (format === "rtf") {
     const rtf = generateRtfArtifact(markdown, spec);
-    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(rtf, "utf8")), previewText: cleanMarkdownForExport(markdown), meta: {} };
+    return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(rtf, "utf8")), previewText: cleanMarkdownForExport(markdown), meta: { ...brandMeta } };
   }
   if (format === "zip") {
     // Package 5 real related deliverables cleanly into a single ZIP bundle!
-    const docx = generateDocxArtifact(markdown, spec);
-    const pdf = generatePdfArtifact(markdown, spec);
-    const pptx = generatePptxArtifact(markdown, { ...spec, artifact: { ...spec.artifact, slide_count: spec.artifact.slide_count || 6 } });
-    const xlsx = generateXlsxArtifact(markdown, spec, csvInput);
+    const docx = generateDocxArtifact(markdown, spec, { brandKit, csvInput });
+    const pdf = generatePdfArtifact(markdown, spec, { brandKit, csvInput });
+    const pptx = generatePptxArtifact(markdown, { ...spec, artifact: { ...spec.artifact, slide_count: spec.artifact.slide_count || 6 } }, { brandKit, csvInput });
+    const xlsx = generateXlsxArtifact(markdown, spec, csvInput, brandKit);
     const mdBytes = Buffer.from(cleanMarkdownForExport(markdown), "utf8");
     const manifest = [
       slugifyFileName(spec.artifact.title, "docx"),
@@ -1490,10 +1787,10 @@ export function generateBinaryArtifactForFormat(params: {
       mimeType,
       bytes: zipBytes,
       previewText: `ZIP Archive Bundle (${manifest.length} files):\n${manifest.map((m) => `- ${m}`).join("\n")}`,
-      meta: { packagedFiles: manifest },
+      meta: { packagedFiles: manifest, ...brandMeta },
     };
   }
   // md or txt
   const text = cleanMarkdownForExport(markdown);
-  return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(text, "utf8")), previewText: text, meta: {} };
+  return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(text, "utf8")), previewText: text, meta: { ...brandMeta } };
 }
