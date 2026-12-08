@@ -83,7 +83,7 @@ test('tool requests are captured but never executed', async () => {
     provider:'test',model:'test',inferenceKind:'local_service',maxRequests:1,
     fetchImpl:async (_url, opt)=>{
       assert.equal(JSON.parse(opt.body).tools[0].function.name,'multiply');
-      return {ok:true,json:async()=>({choices:[{message:{content:null,tool_calls:[{type:'function',function:{name:'multiply',arguments:'{"a":23,"b":17}'}}]}}]})};
+      return {ok:true,json:async()=>({model:'test',choices:[{message:{content:null,tool_calls:[{type:'function',function:{name:'multiply',arguments:'{"a":23,"b":17}'}}]}}]})};
     }});
   assert.equal(executed,false);
   assert.equal(artifact.results[0].tool_calls[0].name,'multiply');
@@ -93,4 +93,20 @@ test('tool requests are captured but never executed', async () => {
 test('CLI rejects unknown or duplicate controls', () => {
   assert.throws(()=>parseCli(['--bogus','1']),/Unrecognized/);
   assert.throws(()=>parseCli(['--mode','live','--mode','inspect']),/Duplicate/);
+});
+
+test('score-file excludes unattributed and unexpected-tool deterministic answers', async () => {
+  const artifact=await runLive({cases:[cases[2]],datasetHash:digest,endpoint:'http://localhost:8000/v1/chat/completions',
+    provider:'test',model:'test',inferenceKind:'local_service',maxRequests:1,
+    fetchImpl:async()=>({ok:true,json:async()=>({choices:[{message:{content:'391'}}]})})});
+  assert.equal(artifact.summary.missing_model_identity,1);
+  assert.equal(artifact.summary.pass,0);
+  assert.equal(artifact.summary.model_identity_authenticated,false);
+  const row=artifact.results[0];
+  row.response_model='test';
+  row.tool_calls=[{type:'function',name:'multiply',arguments_sha256:hash('{}')}];
+  row.response_sha256=hash(JSON.stringify({response_model:row.response_model,text:row.text,tool_calls:row.tool_calls,error:row.error}));
+  const summary=auditRun([cases[2]],digest,artifact);
+  assert.equal(summary.unexpected_tool_proposal,1);
+  assert.equal(summary.deterministic_scored,0);
 });

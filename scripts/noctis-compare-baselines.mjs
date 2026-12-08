@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditRun, gradeCase, hash, parseCases } from './noctis-general-baseline.mjs';
+import { classifyBaselineRow } from './noctis-baseline-row-outcome.mjs';
 
 function requireCondition(ok, message) { if (!ok) throw new Error(message); }
 function validId(v) { return typeof v === 'string' && v.trim().length > 0; }
@@ -41,9 +42,7 @@ function inspect(cases, datasetHash, run) {
 
 function outcome(c, row) {
   if (row.error !== null) return 'request_failed';
-  if (c.grading.type === 'manual' || c.grading.type === 'tool_trace_manual') return 'requires_independent_review';
-  if (row.tool_calls.length > 0) return 'unexpected_tool_proposal';
-  return gradeCase(c, row.text).status;
+  return classifyBaselineRow(c, row, gradeCase);
 }
 
 export function compareRuns(datasetBytes, baseline, candidate) {

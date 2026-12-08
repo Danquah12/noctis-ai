@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { classifyBaselineRow } from './noctis-baseline-row-outcome.mjs';
 
 export const DOMAINS = new Set([
   'conversation', 'instruction_following', 'reasoning_math', 'coding',
@@ -86,7 +87,8 @@ export function auditRun(cases, datasetHash, artifact) {
   }
   const caseById = new Map(cases.map((c) => [c.id, c]));
   const seen = new Set();
-  const stats = {pass: 0, fail: 0, requires_independent_review: 0, missing_response: 0, not_evaluated: 0};
+  const stats = {pass: 0, fail: 0, requires_independent_review: 0, missing_response: 0, missing_model_identity: 0, unexpected_tool_proposal: 0, not_evaluated: 0};
+  const advertisedModels = new Set();
   for (const row of artifact.results || []) {
     if (!caseById.has(row.id) || seen.has(row.id)) fail('Unexpected or duplicate response ID');
     seen.add(row.id);
@@ -95,8 +97,8 @@ export function auditRun(cases, datasetHash, artifact) {
     const responseFingerprint = sha(JSON.stringify({response_model: row.response_model, text: row.text,
       tool_calls: row.tool_calls, error: row.error}));
     if (row.response_sha256 !== responseFingerprint) fail(`Response hash mismatch for ${row.id}`);
-    const status = row.error ? 'missing_response' :
-      (c.domain === 'tool_use' && row.tool_calls?.length ? 'requires_independent_review' : gradeCase(c, row.text).status);
+    const status = classifyBaselineRow(c, row, gradeCase);
+    if (row.error === null && validString(row.response_model)) advertisedModels.add(row.response_model);
     stats[status]++;
   }
   for (const c of cases) if (!seen.has(c.id)) stats.not_evaluated++;
@@ -107,6 +109,10 @@ export function auditRun(cases, datasetHash, artifact) {
     inference_kind: artifact.inference_kind,
     cases: cases.length,
     ...stats,
+    scoring_revision: 'noctis-baseline-row-outcome-v2',
+    advertised_model_labels: [...advertisedModels].sort(),
+    single_advertised_model_observed: advertisedModels.size === 1 && stats.missing_model_identity === 0,
+    model_identity_authenticated: false,
     deterministic_scored: stats.pass + stats.fail,
     // Never produce a composite intelligence score from a small public smoke fixture.
     intelligence_score: null,
