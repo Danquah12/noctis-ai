@@ -21,12 +21,14 @@ function buildPgPoolConfig(rawUrl: string): {
   max: number;
   idleTimeoutMillis: number;
   connectionTimeoutMillis: number;
+  statement_timeout: number;
   allowExitOnIdle: boolean;
 } {
   const poolDefaults = {
-    max: 2,
+    max: 4,
     idleTimeoutMillis: 5_000,
-    connectionTimeoutMillis: 8_000,
+    connectionTimeoutMillis: 3_000,
+    statement_timeout: 5_000,
     allowExitOnIdle: true,
   };
   const isSupabase = /supabase\.(?:co|com)|pooler\.supabase/i.test(rawUrl);

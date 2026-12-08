@@ -728,10 +728,6 @@ export async function hydrateFromDb(): Promise<void> {
     try {
       const { getSql } = await import("@/lib/db");
       const sql = await getSql();
-      await sql`
-        delete from vibe_training_pair
-        where model in ('vibe', 'vibe-native', 'vibe-gadget')
-      `.catch(() => undefined);
       const rows = await sql<{
         id: string;
         question: string;
@@ -747,7 +743,7 @@ export async function hydrateFromDb(): Promise<void> {
           and coalesce(stale, false) = false
           and model not in ('vibe', 'vibe-native', 'vibe-gadget')
         order by updated_at desc
-        limit 10000
+        limit 250
       `.catch(async () => sql<{
         id: string;
         question: string;

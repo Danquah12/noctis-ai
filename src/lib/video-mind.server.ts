@@ -550,7 +550,7 @@ export async function modelChat(
             const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(geminiKey)}`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(60000),
+              signal: AbortSignal.timeout(opts.tier === "fast" ? 15_000 : 60_000),
               body: JSON.stringify({
                 systemInstruction: system ? { parts: [{ text: system }] } : undefined,
                 contents: (talk.length ? talk : packed).map((message) => ({

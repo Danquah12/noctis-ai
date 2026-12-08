@@ -150,8 +150,9 @@ function getPool(): pg.Pool | null {
     artifactPool = new pg.Pool({
       connectionString: conn,
       max: 6,
-      idleTimeoutMillis: 25_000,
-      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 15_000,
+      connectionTimeoutMillis: 3_000,
+      statement_timeout: 4_000,
       ssl: /localhost|127\.0\.0\.1/.test(conn) ? undefined : { rejectUnauthorized: false },
     });
     return artifactPool;
@@ -165,6 +166,14 @@ async function ensureArtifactTables(): Promise<boolean> {
   try {
     const pool = getPool();
     if (!pool) return false;
+    // Fast read-only schema check FIRST so cold Lambdas NEVER take AccessExclusiveLock via ALTER TABLE!
+    const existing = await pool.query(
+      `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'noctis_artifact_versions' AND column_name = 'source_content' LIMIT 1`,
+    );
+    if (existing.rows.length > 0) {
+      tablesReady = true;
+      return true;
+    }
     await pool.query(`
       CREATE TABLE IF NOT EXISTS noctis_artifacts (
         id TEXT PRIMARY KEY,

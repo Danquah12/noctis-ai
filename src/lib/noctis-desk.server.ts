@@ -2859,23 +2859,30 @@ export async function vibeReply(
       try {
         const parsedStamp = parseRouteStamp(out.text).stamp;
         if (parsedStamp) {
-          const saved = await saveRoutedChatResponse({
-            routeId: parsedStamp.routeId,
-            routeLabel: parsedStamp.label,
-            targetPanel: parsedStamp.targetPanel,
-            confidence: parsedStamp.confidence,
-            override: parsedStamp.override,
-            command: parsedStamp.command,
-            prompt: latest,
-            rawText: out.text,
-            latencyMs,
-          });
-          out.text = upsertRouteStampResponseId(out.text, saved.id);
+          // Bound response archival to 250ms so a cold/slow DB never delays chat delivery!
+          const saved = await Promise.race([
+            saveRoutedChatResponse({
+              routeId: parsedStamp.routeId,
+              routeLabel: parsedStamp.label,
+              targetPanel: parsedStamp.targetPanel,
+              confidence: parsedStamp.confidence,
+              override: parsedStamp.override,
+              command: parsedStamp.command,
+              prompt: latest,
+              rawText: out.text,
+              latencyMs,
+            }).catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 250)),
+          ]);
+          if (saved?.id) {
+            out.text = upsertRouteStampResponseId(out.text, saved.id);
+          }
         }
       } catch {
         /* response archival never blocks chat delivery */
       }
-      await logChatVerificationTelemetry(latest, out.text, latencyMs, isClinicalHint);
+      // Strictly non-blocking background telemetry — NEVER await Postgres before replying to user!
+      void logChatVerificationTelemetry(latest, out.text, latencyMs, isClinicalHint);
     }
   }
   return out;
@@ -2996,7 +3003,8 @@ async function composeVibeReply(
     return { text: `Saved as a user-said rule: ${typedRule[1].trim()}. It is not a verified fact. It applies on the next question in this conversation only when it does not contradict a calculated figure or an opened page.` };
   }
   const { hydrateFromDb, lessonBlock, rememberAnswer, recallTrainedAnswer, storedRulesBlock } = await import("@/lib/noctis-train.server");
-  await hydrateFromDb().catch(() => {});
+  // Non-blocking background DB hydration — NEVER block chat waiting for a Postgres cold-connect!
+  void hydrateFromDb().catch(() => {});
   const attached = (last?.content || "").split(/\n--- [^\n]+ ---\n/).slice(1).join("\n").trim();
   const effectiveAttached = attached || (followUp.carriedAttachment && followUp.isFollowUp ? followUp.carriedAttachment.content : "");
   const fullQuestion = (last?.content || "").replace(/\[Image:[^\]]*\]/g, "").trim();
@@ -4210,7 +4218,10 @@ async function composeVibeReply(
         maxTokens: isInteractiveArtifactAsk || wantsCode ? 8192 : useDeepTeachTier ? 4096 : 2048,
         brain: style.brain,
         tier: useDeepTeachTier ? "reasoning" : "fast",
-        preferredProvider: useDeepTeachTier ? "gemini" : (activeEngine.preferredProviderHint || "gemini"),
+        preferredProvider:
+          useDeepTeachTier || !activeEngine.preferredProviderHint || activeEngine.preferredProviderHint === "noctis"
+            ? "gemini"
+            : activeEngine.preferredProviderHint,
         thinkingLevel: useDeepTeachTier ? "high" : "minimal",
       },
     );
@@ -4398,7 +4409,10 @@ async function composeVibeReply(
     thinkingLevel: escalateReasoning ? "high" : "minimal",
     tier: escalateReasoning ? "reasoning" : "fast",
     brain: style.brain,
-    preferredProvider: escalateReasoning ? "gemini" : (activeEngine.preferredProviderHint || "gemini"),
+    preferredProvider:
+      escalateReasoning || !activeEngine.preferredProviderHint || activeEngine.preferredProviderHint === "noctis"
+        ? "gemini"
+        : activeEngine.preferredProviderHint,
   });
   if ("error" in result) return result;
   const parsedModel = parseThinkEnvelope(result.text);
