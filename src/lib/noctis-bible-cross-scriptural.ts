@@ -26,11 +26,17 @@ import { parseSafeCanonicalRef } from "./noctis-bible-operations.ts";
 
 export type IntertextualCitationType =
   | "DIRECT_QUOTATION"
+  | "ADAPTED_QUOTATION"
   | "COMPOSITE_QUOTATION"
+  | "SCRIPTURAL_CATENA"
   | "ALLUSION"
   | "PARAPHRASE"
   | "TYPOLOGICAL_REFERENCE"
-  | "THEMATIC_PARALLEL";
+  | "TYPOLOGICAL_RELATIONSHIP"
+  | "THEMATIC_PARALLEL"
+  | "SHARED_HISTORICAL_EVENT"
+  | "SHARED_THEOLOGICAL_ARGUMENT"
+  | "DISPUTED_RELATIONSHIP";
 
 export type TextualTraditionProfile =
   | "LXX_SEPTUAGINT_ALIGNMENT"
@@ -372,14 +378,46 @@ export const OT_IN_NT_INTERTEXT_INDEX: IntertextualCitationPointer[] = [
     ntStartVerse: 10,
     ntEndVerse: 18,
     ntRef: "Romans 3:10-18",
-    otPrimaryRefs: ["Psalm 14:1-3", "Isaiah 59:7-8"],
-    otSupportingRefs: ["Psalm 5:9", "Psalm 140:3", "Psalm 36:1"],
-    citationType: "COMPOSITE_QUOTATION",
+    otPrimaryRefs: ["Psalm 14:1-3", "Psalm 5:9", "Psalm 140:3", "Psalm 10:7", "Isaiah 59:7-8", "Psalm 36:1"],
+    otSupportingRefs: ["Psalm 53:1-3"],
+    citationType: "SCRIPTURAL_CATENA",
     textualTradition: "LXX_SEPTUAGINT_ALIGNMENT",
     textualEvidenceNote:
-      "Pauline catena (chain quotation) weaving Psalms 14, 5, 140, 10, Isaiah 59:7-8, and Psalm 36:1 into a unified indictment of universal human sinfulness.",
-    hebrewLookupTerms: ["righteous", "feet", "blood", "peace"],
-    greekLookupTerms: ["righteous", "feet", "blood", "peace"],
+      "Scriptural catena (chain of Old Testament quotations) — NOT primarily an Isaiah allusion: Romans 3:10-12 draws from Psalm 14:1-3 / Psalm 53:1-3; 3:13 from Psalm 5:9 and Psalm 140:3; 3:14 from Psalm 10:7 (LXX 9:28); 3:15-17 from Isaiah 59:7-8 (MT Hebrew uses שֹׁד shod H7701 and שֶׁבֶר sheber H7667, with נָתִיב nathib H5410 'paths' and דָּם dam H1818 'blood'); and 3:18 from Psalm 36:1.",
+    hebrewLookupTerms: ["shod", "sheber", "dam", "nathib"],
+    greekLookupTerms: ["dikaios", "haima", "eirene"],
+  },
+  {
+    id: "INTERTEXT-ROM-3-28-JAS-2-24-ABRAHAM",
+    ntBookCode: "ROM",
+    ntChapter: 3,
+    ntStartVerse: 21,
+    ntEndVerse: 31,
+    ntRef: "Romans 3:21-31",
+    otPrimaryRefs: ["Genesis 15:6", "Genesis 22:1-19"],
+    otSupportingRefs: ["Romans 4:1-12", "James 2:14-26", "Galatians 2:16", "Galatians 5:6", "Ephesians 2:8-10", "Titus 3:4-8"],
+    citationType: "SHARED_THEOLOGICAL_ARGUMENT",
+    textualTradition: "LXX_SEPTUAGINT_ALIGNMENT",
+    textualEvidenceNote:
+      "Paul (Romans 3:21-31; 4:1-12) and James (James 2:14-26) share Abraham and Genesis 15:6 as their central biblical anchor: Paul stresses Abraham's justification by faith in Genesis 15:6 BEFORE circumcision (Gen 17), while James cites Abraham's later offering of Isaac in Genesis 22 (decades later) to show living faith vindicated and brought to completion (teleioo) by obedience.",
+    hebrewLookupTerms: ["aman", "chashab"],
+    greekLookupTerms: ["pistis", "ergon", "dikaioo", "logizomai", "teleioo"],
+  },
+  {
+    id: "INTERTEXT-HEB-8-13-GEN-17-7-COVENANTS",
+    ntBookCode: "HEB",
+    ntChapter: 8,
+    ntStartVerse: 6,
+    ntEndVerse: 13,
+    ntRef: "Hebrews 8:6-13",
+    otPrimaryRefs: ["Jeremiah 31:31-34", "Exodus 19:5-6", "Exodus 24:3-8"],
+    otSupportingRefs: ["Genesis 12:1-3", "Genesis 15:6-18", "Genesis 17:1-11", "2 Samuel 7:12-16", "Matthew 5:17-18", "Galatians 3:6-29", "Romans 11:17-29"],
+    citationType: "SHARED_THEOLOGICAL_ARGUMENT",
+    textualTradition: "LXX_SEPTUAGINT_ALIGNMENT",
+    textualEvidenceNote:
+      "Hebrews 8:9 explicitly quotes Jeremiah 31:32 identifying the 'first covenant' declared obsolete (palaioo, Heb 8:13) as the Sinai/Mosaic Exodus covenant—NOT the everlasting Abrahamic covenant of Genesis 17:7 (berith olam), which Paul affirms in Galatians 3:17 cannot be annulled by the Mosaic Law given 430 years later.",
+    hebrewLookupTerms: ["berith", "olam", "chadash"],
+    greekLookupTerms: ["diatheke", "kainos", "palaioo", "pleroo"],
   },
 ];
 

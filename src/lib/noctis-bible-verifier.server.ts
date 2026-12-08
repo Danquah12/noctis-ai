@@ -20,9 +20,10 @@ import type { DbBibleVerse } from "./noctis-bible-db.server.ts";
 import type { BibleRetrievalStatus } from "./noctis-bible-misattributions.ts";
 import type { TaskSemanticEvaluation } from "./noctis-bible-operations.ts";
 import type { SermonQualityEvaluation } from "./noctis-bible-sermon-engine.server.ts";
+import type { ExegesisSemanticEvaluation } from "./noctis-bible-exegesis.ts";
 
 export const NOCTIS_BIBLE_DATASET_VERSION =
-  "NOCTIS-BIBLE-DB-v2.1.0 (PostgreSQL: 66 books · 93,286 KJV/ASV/WEB verses · 102,036 TSK · 14,197 Strong's · 3,961 Easton's · 1,253 Matthew Henry · 123 KG edges)";
+  "NOCTIS-BIBLE-DB-v2.2.0 (PostgreSQL: 66 books · 93,286 KJV/ASV/WEB verses · 102,036 TSK · 14,197 Strong's · 3,961 Easton's · 1,253 Matthew Henry · 182+ KG edges · NOCTIS-BIBLE-EXEGESIS-002)";
 
 export interface OperationExecutionRecord {
   operation: string;
@@ -54,6 +55,7 @@ export interface ScriptureVerificationReport {
   knowledgeGraphSummary?: string;
   taskCompletionSummary?: string;
   taskEvaluations?: TaskSemanticEvaluation[];
+  exegesisEvaluation?: ExegesisSemanticEvaluation | null;
   sermonQualityEvaluation?: SermonQualityEvaluation | null;
   unavailableCapabilities?: string[];
   referencesChecked: number;
@@ -183,6 +185,7 @@ export function verifyScriptureResponse(params: {
   knowledgeGraphSummary?: string;
   taskCompletionSummary?: string;
   taskEvaluations?: TaskSemanticEvaluation[];
+  exegesisEvaluation?: ExegesisSemanticEvaluation | null;
   sermonQualityEvaluation?: SermonQualityEvaluation | null;
   unavailableCapabilities?: string[];
 }): ScriptureVerificationReport {
@@ -201,6 +204,7 @@ export function verifyScriptureResponse(params: {
     knowledgeGraphSummary,
     taskCompletionSummary,
     taskEvaluations,
+    exegesisEvaluation,
     sermonQualityEvaluation,
     unavailableCapabilities,
   } = params;
@@ -386,6 +390,7 @@ export function verifyScriptureResponse(params: {
     knowledgeGraphSummary,
     taskCompletionSummary,
     taskEvaluations,
+    exegesisEvaluation,
     sermonQualityEvaluation,
     unavailableCapabilities,
     referencesChecked: allRefs.length + (primaryReference && !primaryReference.valid ? 1 : 0),
@@ -467,7 +472,7 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
       ? `| **Passages Retrieved** | ${report.passagesRetrieved.map((p) => `\`${p}\``).join(" · ")} |`
       : "",
     `| **Verse Verification Breakdown** | ${verseBreakdown} |`,
-    `| **Quotation Verification SHA-256** | \`${report.quotationVerificationSha256}\` |`,
+    `| **Quotation Verification SHA-256** | \`${report.quotationVerificationSha256}\` *(verifies quoted text integrity only — does not establish theological interpretation)* |`,
     report.originalLanguageSources && report.originalLanguageSources.length > 0
       ? `| **Original-Language Sources** | PostgreSQL Strong's (\`bible_strongs\`): ${report.originalLanguageSources.join(" · ")} |`
       : "",
@@ -490,6 +495,22 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
     `| **Unavailable Capabilities** | ${unavailableList.join("; ")} |`,
     `| **Interpretation** | CONTEXTUAL ANALYSIS (Established biblical text separated from historical estimates & denominational interpretation) |`,
   ].filter(Boolean);
+
+  if (report.exegesisEvaluation) {
+    const ax = report.exegesisEvaluation.axes;
+    rows.push(
+      "",
+      `#### Independent 6-Axis Semantic Verification (\`NOCTIS-BIBLE-EXEGESIS-002\` · Overall: **${report.exegesisEvaluation.overallStatus}**)`,
+      "| Verification Axis | Status | Independent Evidence |",
+      "| :--- | :---: | :--- |",
+      `| Database Retrieval | **${ax.databaseRetrieval.status}** | ${ax.databaseRetrieval.detail} |`,
+      `| Scripture Quotation Accuracy | **${ax.quotationAccuracy.status}** | ${ax.quotationAccuracy.detail} |`,
+      `| Original-Language Accuracy | **${ax.originalLanguageAccuracy.status}** | ${ax.originalLanguageAccuracy.detail} |`,
+      `| Relevance of Retrieved Evidence | **${ax.evidenceRelevance.status}** | ${ax.evidenceRelevance.detail} |`,
+      `| Theological Reasoning Quality | **${ax.theologicalReasoningQuality.status}** | ${ax.theologicalReasoningQuality.detail} |`,
+      `| User-Request Completeness | **${ax.userRequestCompleteness.status}** | ${ax.userRequestCompleteness.detail} |`,
+    );
+  }
 
   if (report.operationLedger && report.operationLedger.length > 0) {
     rows.push(

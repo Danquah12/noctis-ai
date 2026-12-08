@@ -427,6 +427,10 @@ export async function getKnowledgeGraphForPassage(
   if (!pool) return [];
   try {
     const chapterPrefix = canonicalRef.split(":")[0] || bookName;
+    const requestedVerseMatch = canonicalRef.match(/:(\d+)(?:\s*[-–]\s*(\d+))?/);
+    const reqStart = requestedVerseMatch ? Number(requestedVerseMatch[1]) : null;
+    const reqEnd = requestedVerseMatch ? Number(requestedVerseMatch[2] || requestedVerseMatch[1]) : null;
+
     const res = await pool.query<DbGraphEdge>(
       `SELECT source_node, source_type, relation, target_node, target_type, evidence_ref, notes
        FROM bible_graph_edges
@@ -438,9 +442,54 @@ export async function getKnowledgeGraphForPassage(
          CASE WHEN lower(source_node) LIKE lower($3) OR lower(target_node) LIKE lower($3) THEN 0 ELSE 1 END,
          id ASC
        LIMIT $4`,
-      [`%${chapterPrefix}%`, bookName, `%${canonicalRef}%`, limit],
+      [`%${chapterPrefix}%`, bookName, `%${canonicalRef}%`, limit * 2],
     );
-    return res.rows;
+
+    // Filter out unrelated non-overlapping verse ranges inside the same chapter (e.g., Romans 3:28 MUST NOT match Romans 3:10-18!)
+    const filtered = res.rows.filter((edge) => {
+      if (reqStart === null) return true;
+      const hay = `${edge.source_node} ${edge.target_node} ${edge.evidence_ref}`;
+      const sameChapRe = new RegExp(`${chapterPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(\\d+)(?:\\s*[-–]\\s*(\\d+))?`, "gi");
+      const matches = Array.from(hay.matchAll(sameChapRe));
+      if (matches.length === 0) return true;
+      return matches.some((m) => {
+        const s = Number(m[1]);
+        const e = Number(m[2] || m[1]);
+        return s <= (reqEnd ?? reqStart) && reqStart <= e;
+      });
+    });
+
+    return filtered.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Exact primary-key Strong's ID lookup (`WHERE strongs_id = ANY(...)`) so passage-anchored
+ * Hebrew/Greek lexical entries are retrieved verbatim from PostgreSQL without loose English-FTS drift.
+ */
+export async function lookupStrongsByIds(strongsIds: string[]): Promise<DbStrongsEntry[]> {
+  if (!(await isBibleDbAvailable()) || strongsIds.length === 0) return [];
+  const pool = getBiblePool();
+  if (!pool) return [];
+  const cleanIds = Array.from(
+    new Set(
+      strongsIds
+        .map((id) => id.trim().toUpperCase())
+        .filter((id) => /^[HG]\d{1,5}$/.test(id)),
+    ),
+  ).slice(0, 16);
+  if (cleanIds.length === 0) return [];
+  try {
+    const res = await pool.query<DbStrongsEntry>(
+      `SELECT strongs_id, language, lemma, transliteration, pronunciation, strongs_def, kjv_def
+       FROM bible_strongs
+       WHERE strongs_id = ANY($1::text[])`,
+      [cleanIds],
+    );
+    const byId = new Map(res.rows.map((r) => [r.strongs_id.toUpperCase(), r]));
+    return cleanIds.map((id) => byId.get(id)).filter((x): x is DbStrongsEntry => Boolean(x));
   } catch {
     return [];
   }
