@@ -513,11 +513,51 @@ export async function listLibraryArtifacts(
     try {
       const pool = getPool();
       if (pool) {
+        // Select ONLY lightweight metadata columns (NEVER fetch megabytes of binary_base64 / source_content / preview_text!)
         const res = await pool.query(
-          `SELECT * FROM noctis_artifacts WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT $2`,
+          `SELECT id, job_id, tenant_id, user_id, title, domain, format, file_name, mime_type,
+                  size_bytes, sha256, version, meta_json, validation_json, shared_token, created_at, updated_at
+           FROM noctis_artifacts
+           WHERE tenant_id = $1
+           ORDER BY updated_at DESC
+           LIMIT $2`,
           [tenantId, Math.max(safeLimit, 120)],
         );
-        return applyClientFilters(res.rows.map((r) => toArtifactSummary(mapRowToArtifact(r as Record<string, unknown>))));
+        return applyClientFilters(
+          res.rows.map((r: Record<string, unknown>) => {
+            const meta = (typeof r.meta_json === "string" ? JSON.parse(r.meta_json) : r.meta_json || {}) as Record<string, unknown>;
+            const validation = (typeof r.validation_json === "string" ? JSON.parse(r.validation_json) : r.validation_json || {}) as ArtifactValidationReport;
+            const id = String(r.id);
+            return {
+              id,
+              jobId: String(r.job_id),
+              title: String(r.title),
+              domain: String(r.domain),
+              format: String(r.format) as ArtifactFileFormat,
+              fileName: String(r.file_name),
+              mimeType: String(r.mime_type),
+              sizeBytes: Number(r.size_bytes),
+              sha256: String(r.sha256),
+              version: Number(r.version || 1),
+              valid: Boolean(validation?.valid),
+              validationAxes: validation?.validationAxes,
+              pageCount: validation?.actualPageCount,
+              slideCount: validation?.actualSlideCount,
+              nativeEditableChartCount: validation?.actualNativeEditableChartCount,
+              editableProcessDiagramCount: validation?.actualEditableProcessDiagramCount,
+              worksheetCount: validation?.actualWorksheetCount,
+              formulaCount: validation?.actualFormulaCount,
+              downloadUrl: `/api/artifacts/${encodeURIComponent(id)}/download`,
+              previewUrl: `/api/artifacts/${encodeURIComponent(id)}/preview`,
+              sharedToken: r.shared_token ? String(r.shared_token) : null,
+              hasEmbeddedChart: Boolean(meta?.hasEmbeddedChart),
+              chartTitle: typeof meta?.chartTitle === "string" ? meta.chartTitle : undefined,
+              brandKitName: typeof meta?.brandKitName === "string" ? meta.brandKitName : undefined,
+              createdAt: new Date(String(r.created_at)).toISOString(),
+              updatedAt: new Date(String(r.updated_at)).toISOString(),
+            } satisfies ArtifactSummary;
+          }),
+        );
       }
     } catch {
       /* fallback memory */

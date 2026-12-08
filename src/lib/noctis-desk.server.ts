@@ -3844,7 +3844,15 @@ async function composeVibeReply(
       ),
     };
   }
-  if (!followUp.isFollowUp && /\b(explain|study)\b/i.test(question) && !engineeringDesign(question) && !hasHardRows && !/\b(budget|electricity|infrastructure|cyberattack|population|megawatt|gigawatt)\b/i.test(question)) {
+  if (
+    !followUp.isFollowUp &&
+    /\b(explain|study)\b/i.test(question) &&
+    /\b(bible|scripture|verse|genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|ezra|nehemiah|esther|job|psalm|proverb|ecclesiastes|isaiah|jeremiah|ezekiel|daniel|hosea|joel|amos|jonah|micah|habakkuk|zechariah|malachi|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|hebrews|james|peter|jude|revelation|gospel|sermon|jesus|christ)\b/i.test(
+      question,
+    ) &&
+    !engineeringDesign(question) &&
+    !hasHardRows
+  ) {
     const { bibleStudyCard } = await import("@/lib/knowledge.server");
     const passage = await bibleStudyCard(question).catch(() => null);
     if (passage) {

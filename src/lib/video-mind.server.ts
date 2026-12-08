@@ -537,8 +537,8 @@ export async function modelChat(
       if (geminiKey && (talk.length || picture)) {
         const geminiModels =
           opts.tier === "reasoning"
-            ? ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.5-flash-lite"]
-            : ["gemini-2.5-flash", "gemini-3.5-flash-lite"];
+            ? ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+            : ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
         for (const m of geminiModels) {
           try {
             const genConfig = buildGeminiGenerationConfig(m, {
