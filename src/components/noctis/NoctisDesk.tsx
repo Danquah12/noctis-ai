@@ -58,35 +58,36 @@ import { NoctisModelPicker } from "@/components/noctis/NoctisModelPicker";
 import { LanguageMenu } from "@/components/layout/LanguageMenu";
 import { useLocale } from "@/lib/locale";
 import { countryFlagEmoji, resolveCountry, resolveLanguage } from "@/lib/global-localization";
-import { NoctisBrainModal } from "@/components/noctis/NoctisBrainModal";
+const NoctisBrainModal = lazyWithRetry(() => import("@/components/noctis/NoctisBrainModal").then((m) => ({ default: m.NoctisBrainModal })));
 import { getBrainConfig, getActiveKeyAndModel, getBrainForEngine } from "@/lib/noctis-brain";
-import { NoctisVaultModal } from "@/components/noctis/NoctisVaultModal";
-import { NoctisAgentBuilderModal } from "@/components/noctis/NoctisAgentBuilderModal";
-import { NoctisDataConnectorsModal } from "@/components/noctis/NoctisDataConnectorsModal";
-import { NoctisCouncilModal } from "@/components/noctis/NoctisCouncilModal";
-import { NoctisDigitalTwinModal } from "@/components/noctis/NoctisDigitalTwinModal";
-import { NoctisWarRoomModal } from "@/components/noctis/NoctisWarRoomModal";
-import { NoctisTruthLedgerModal } from "@/components/noctis/NoctisTruthLedgerModal";
-import { NoctisSwarmModal } from "@/components/noctis/NoctisSwarmModal";
-import { NoctisCognitiveModal } from "@/components/noctis/NoctisCognitiveModal";
-import { NoctisAirGapModal } from "@/components/noctis/NoctisAirGapModal";
-import { NoctisHolodeckModal } from "@/components/noctis/NoctisHolodeckModal";
-import { NoctisAutoRemediationModal } from "@/components/noctis/NoctisAutoRemediationModal";
-import { NoctisDefenseModal } from "@/components/noctis/NoctisDefenseModal";
+const NoctisVaultModal = lazyWithRetry(() => import("@/components/noctis/NoctisVaultModal").then((m) => ({ default: m.NoctisVaultModal })));
+const NoctisAgentBuilderModal = lazyWithRetry(() => import("@/components/noctis/NoctisAgentBuilderModal").then((m) => ({ default: m.NoctisAgentBuilderModal })));
+const NoctisDataConnectorsModal = lazyWithRetry(() => import("@/components/noctis/NoctisDataConnectorsModal").then((m) => ({ default: m.NoctisDataConnectorsModal })));
+const NoctisCouncilModal = lazyWithRetry(() => import("@/components/noctis/NoctisCouncilModal").then((m) => ({ default: m.NoctisCouncilModal })));
+const NoctisDigitalTwinModal = lazyWithRetry(() => import("@/components/noctis/NoctisDigitalTwinModal").then((m) => ({ default: m.NoctisDigitalTwinModal })));
+const NoctisWarRoomModal = lazyWithRetry(() => import("@/components/noctis/NoctisWarRoomModal").then((m) => ({ default: m.NoctisWarRoomModal })));
+const NoctisTruthLedgerModal = lazyWithRetry(() => import("@/components/noctis/NoctisTruthLedgerModal").then((m) => ({ default: m.NoctisTruthLedgerModal })));
+const NoctisSwarmModal = lazyWithRetry(() => import("@/components/noctis/NoctisSwarmModal").then((m) => ({ default: m.NoctisSwarmModal })));
+const NoctisCognitiveModal = lazyWithRetry(() => import("@/components/noctis/NoctisCognitiveModal").then((m) => ({ default: m.NoctisCognitiveModal })));
+const NoctisAirGapModal = lazyWithRetry(() => import("@/components/noctis/NoctisAirGapModal").then((m) => ({ default: m.NoctisAirGapModal })));
+const NoctisHolodeckModal = lazyWithRetry(() => import("@/components/noctis/NoctisHolodeckModal").then((m) => ({ default: m.NoctisHolodeckModal })));
+const NoctisAutoRemediationModal = lazyWithRetry(() => import("@/components/noctis/NoctisAutoRemediationModal").then((m) => ({ default: m.NoctisAutoRemediationModal })));
+const NoctisDefenseModal = lazyWithRetry(() => import("@/components/noctis/NoctisDefenseModal").then((m) => ({ default: m.NoctisDefenseModal })));
 const NoctisScienceModal = lazyWithRetry(() => import("@/components/noctis/NoctisScienceModal").then((m) => ({ default: m.NoctisScienceModal })));
-import { NoctisCircuitBreakerModal } from "@/components/noctis/NoctisCircuitBreakerModal";
-import { NoctisCrisisNegotiationModal } from "@/components/noctis/NoctisCrisisNegotiationModal";
-import { NoctisSteganographyModal } from "@/components/noctis/NoctisSteganographyModal";
-import { NoctisEnclaveModal } from "@/components/noctis/NoctisEnclaveModal";
-import { NoctisPqcModal } from "@/components/noctis/NoctisPqcModal";
-import { NoctisZkProofModal } from "@/components/noctis/NoctisZkProofModal";
-import { NoctisLexModal } from "@/components/noctis/NoctisLexModal";
-import { NoctisCanaryModal } from "@/components/noctis/NoctisCanaryModal";
+const NoctisCircuitBreakerModal = lazyWithRetry(() => import("@/components/noctis/NoctisCircuitBreakerModal").then((m) => ({ default: m.NoctisCircuitBreakerModal })));
+const NoctisCrisisNegotiationModal = lazyWithRetry(() => import("@/components/noctis/NoctisCrisisNegotiationModal").then((m) => ({ default: m.NoctisCrisisNegotiationModal })));
+const NoctisSteganographyModal = lazyWithRetry(() => import("@/components/noctis/NoctisSteganographyModal").then((m) => ({ default: m.NoctisSteganographyModal })));
+const NoctisEnclaveModal = lazyWithRetry(() => import("@/components/noctis/NoctisEnclaveModal").then((m) => ({ default: m.NoctisEnclaveModal })));
+const NoctisPqcModal = lazyWithRetry(() => import("@/components/noctis/NoctisPqcModal").then((m) => ({ default: m.NoctisPqcModal })));
+const NoctisZkProofModal = lazyWithRetry(() => import("@/components/noctis/NoctisZkProofModal").then((m) => ({ default: m.NoctisZkProofModal })));
+const NoctisLexModal = lazyWithRetry(() => import("@/components/noctis/NoctisLexModal").then((m) => ({ default: m.NoctisLexModal })));
+const NoctisCanaryModal = lazyWithRetry(() => import("@/components/noctis/NoctisCanaryModal").then((m) => ({ default: m.NoctisCanaryModal })));
 const NoctisPatientDiagnosisModal = lazyWithRetry(() => import("@/components/noctis/NoctisPatientDiagnosisModal").then((m) => ({ default: m.NoctisPatientDiagnosisModal })));
-import { NoctisCapabilityMatrixModal, type SovereignEngineKey } from "@/components/noctis/NoctisCapabilityMatrixModal";
+import type { SovereignEngineKey } from "@/components/noctis/NoctisCapabilityMatrixModal";
+const NoctisCapabilityMatrixModal = lazyWithRetry(() => import("@/components/noctis/NoctisCapabilityMatrixModal").then((m) => ({ default: m.NoctisCapabilityMatrixModal })));
 import { getActiveCustomAgent, getActiveCustomAgentContext, type NoctisCustomAgent } from "@/lib/noctis-custom-agents";
 import { NoctisMemoryModal, getNoctisPersonalizedContext } from "@/components/noctis/NoctisMemoryModal";
-import { NoctisImageStudioModal } from "@/components/noctis/NoctisImageStudioModal";
+const NoctisImageStudioModal = lazyWithRetry(() => import("@/components/noctis/NoctisImageStudioModal").then((m) => ({ default: m.NoctisImageStudioModal })));
 import { studyOpenCall, studySend } from "@/lib/study-group-api";
 import { sendMeetInvite } from "@/lib/meet-mail";
 import {
@@ -11137,25 +11138,29 @@ export function NoctisDesk() {
           ) : null}
         </div>
       </div>
-      <NoctisMemoryModal open={memoryModalOpen} onClose={() => setMemoryModalOpen(false)} initialTab={memoryModalTab} />
-      <NoctisImageStudioModal
-        open={imageStudioOpen}
-        onClose={() => setImageStudioOpen(false)}
-        onAttachToChat={(dataUrl, caption) => {
-          setUploads((rows) => [
-            ...rows,
-            { id: `gen-${Date.now()}`, name: "noctis-studio-image.png", kind: "image", dataUrl },
-          ]);
-          if (caption && !draft.trim()) setDraft(`Describe or refine this image: ${caption}`);
-        }}
-      />
-      <NoctisWorkspaceExplorer
-        open={workspaceExplorerOpen}
-        onClose={() => setWorkspaceExplorerOpen(false)}
-        onAttachFileToChat={(file) => setDraft((cur) => cur ? `${cur}\n\n[File: ${file.name}]\n${file.content}` : `[File: ${file.name}]\n${file.content}`)}
-      />
-      {deepResearchModalOpen && (
-        <Suspense fallback={null}>
+      {memoryModalOpen && <NoctisMemoryModal open={memoryModalOpen} onClose={() => setMemoryModalOpen(false)} initialTab={memoryModalTab} />}
+      <Suspense fallback={null}>
+        {imageStudioOpen && (
+          <NoctisImageStudioModal
+            open={imageStudioOpen}
+            onClose={() => setImageStudioOpen(false)}
+            onAttachToChat={(dataUrl, caption) => {
+              setUploads((rows) => [
+                ...rows,
+                { id: `gen-${Date.now()}`, name: "noctis-studio-image.png", kind: "image", dataUrl },
+              ]);
+              if (caption && !draft.trim()) setDraft(`Describe or refine this image: ${caption}`);
+            }}
+          />
+        )}
+        {workspaceExplorerOpen && (
+          <NoctisWorkspaceExplorer
+            open={workspaceExplorerOpen}
+            onClose={() => setWorkspaceExplorerOpen(false)}
+            onAttachFileToChat={(file) => setDraft((cur) => cur ? `${cur}\n\n[File: ${file.name}]\n${file.content}` : `[File: ${file.name}]\n${file.content}`)}
+          />
+        )}
+        {deepResearchModalOpen && (
           <NoctisDeepResearchModal
             open={deepResearchModalOpen}
             onClose={() => setDeepResearchModalOpen(false)}
@@ -11163,146 +11168,186 @@ export function NoctisDesk() {
             onOpenInCanvas={openInCanvas}
             onInsertToChat={(text) => setDraft(text)}
           />
-        </Suspense>
-      )}
-      <NoctisVaultModal
-        open={vaultModalOpen}
-        onClose={() => setVaultModalOpen(false)}
-      />
-      <NoctisAgentBuilderModal
-        open={agentBuilderModalOpen}
-        onClose={() => {
-          setAgentBuilderModalOpen(false);
-          setActiveCustomAgent(getActiveCustomAgent());
-        }}
-        onSelectAgent={(agent) => setActiveCustomAgent(agent)}
-      />
-      <NoctisDataConnectorsModal
-        open={dataConnectorsModalOpen}
-        onClose={() => setDataConnectorsModalOpen(false)}
-        onInsertToChat={(text) => setDraft(text)}
-        initialTab={connectorsInitialTab}
-      />
-      <NoctisCouncilModal
-        open={councilModalOpen}
-        onClose={() => setCouncilModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Council Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-        initialTopic={draft}
-      />
-      <NoctisDigitalTwinModal
-        open={digitalTwinModalOpen}
-        onClose={() => setDigitalTwinModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Digital Twin Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisWarRoomModal
-        open={warRoomModalOpen}
-        onClose={() => setWarRoomModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "War Room Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisTruthLedgerModal
-        open={truthLedgerModalOpen}
-        onClose={() => setTruthLedgerModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Truth Ledger", md)}
-        onInsertToChat={(text) => setDraft(text)}
-        initialText={draft}
-      />
-      <NoctisSwarmModal
-        open={swarmModalOpen}
-        onClose={() => setSwarmModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Work Swarm Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisCognitiveModal
-        open={cognitiveModalOpen}
-        onClose={() => setCognitiveModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Cognitive Benchmark Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisAirGapModal
-        open={airGapModalOpen}
-        onClose={() => setAirGapModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Air-Gap Audit Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisHolodeckModal
-        open={holodeckModalOpen}
-        onClose={() => setHolodeckModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "3D Holodeck Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisAutoRemediationModal
-        open={remediationModalOpen}
-        onClose={() => setRemediationModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Auto-Remediation Playbook", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisDefenseModal
-        open={defenseModalOpen}
-        onClose={() => setDefenseModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Noctis Defense Intelligence Briefing", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      {scienceModalOpen && (
-        <Suspense fallback={null}>
+        )}
+        {vaultModalOpen && (
+          <NoctisVaultModal
+            open={vaultModalOpen}
+            onClose={() => setVaultModalOpen(false)}
+          />
+        )}
+        {agentBuilderModalOpen && (
+          <NoctisAgentBuilderModal
+            open={agentBuilderModalOpen}
+            onClose={() => {
+              setAgentBuilderModalOpen(false);
+              setActiveCustomAgent(getActiveCustomAgent());
+            }}
+            onSelectAgent={(agent) => setActiveCustomAgent(agent)}
+          />
+        )}
+        {dataConnectorsModalOpen && (
+          <NoctisDataConnectorsModal
+            open={dataConnectorsModalOpen}
+            onClose={() => setDataConnectorsModalOpen(false)}
+            onInsertToChat={(text) => setDraft(text)}
+            initialTab={connectorsInitialTab}
+          />
+        )}
+        {councilModalOpen && (
+          <NoctisCouncilModal
+            open={councilModalOpen}
+            onClose={() => setCouncilModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Council Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+            initialTopic={draft}
+          />
+        )}
+        {digitalTwinModalOpen && (
+          <NoctisDigitalTwinModal
+            open={digitalTwinModalOpen}
+            onClose={() => setDigitalTwinModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Digital Twin Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {warRoomModalOpen && (
+          <NoctisWarRoomModal
+            open={warRoomModalOpen}
+            onClose={() => setWarRoomModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "War Room Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {truthLedgerModalOpen && (
+          <NoctisTruthLedgerModal
+            open={truthLedgerModalOpen}
+            onClose={() => setTruthLedgerModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Truth Ledger", md)}
+            onInsertToChat={(text) => setDraft(text)}
+            initialText={draft}
+          />
+        )}
+        {swarmModalOpen && (
+          <NoctisSwarmModal
+            open={swarmModalOpen}
+            onClose={() => setSwarmModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Work Swarm Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {cognitiveModalOpen && (
+          <NoctisCognitiveModal
+            open={cognitiveModalOpen}
+            onClose={() => setCognitiveModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Cognitive Benchmark Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {airGapModalOpen && (
+          <NoctisAirGapModal
+            open={airGapModalOpen}
+            onClose={() => setAirGapModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Air-Gap Audit Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {holodeckModalOpen && (
+          <NoctisHolodeckModal
+            open={holodeckModalOpen}
+            onClose={() => setHolodeckModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "3D Holodeck Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {remediationModalOpen && (
+          <NoctisAutoRemediationModal
+            open={remediationModalOpen}
+            onClose={() => setRemediationModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Auto-Remediation Playbook", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {defenseModalOpen && (
+          <NoctisDefenseModal
+            open={defenseModalOpen}
+            onClose={() => setDefenseModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Noctis Defense Intelligence Briefing", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {scienceModalOpen && (
           <NoctisScienceModal
             open={scienceModalOpen}
             onClose={() => setScienceModalOpen(false)}
             onOpenInCanvas={(md, title) => openInCanvas(title || "Noctis Science Research Dossier", md)}
             onInsertToChat={(text) => setDraft(text)}
           />
-        </Suspense>
-      )}
-      <NoctisCircuitBreakerModal
-        open={circuitBreakerModalOpen}
-        onClose={() => setCircuitBreakerModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Circuit Breaker Audit", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisCrisisNegotiationModal
-        open={crisisNegotiationModalOpen}
-        onClose={() => setCrisisNegotiationModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Crisis Negotiation Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisSteganographyModal
-        open={steganographyModalOpen}
-        onClose={() => setSteganographyModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Forensic Provenance Dossier", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisEnclaveModal
-        open={enclaveModalOpen}
-        onClose={() => setEnclaveModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Enclave Attestation Quote", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisPqcModal
-        open={pqcModalOpen}
-        onClose={() => setPqcModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "PQC Migration Audit", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisZkProofModal
-        open={zkProofModalOpen}
-        onClose={() => setZkProofModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Zero-Knowledge Proof", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisLexModal
-        open={lexModalOpen}
-        onClose={() => setLexModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Regulatory Harmonization", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
-      <NoctisCanaryModal
-        open={canaryModalOpen}
-        onClose={() => setCanaryModalOpen(false)}
-        onOpenInCanvas={(md, title) => openInCanvas(title || "Canary Tripwire Alert", md)}
-        onInsertToChat={(text) => setDraft(text)}
-      />
+        )}
+        {circuitBreakerModalOpen && (
+          <NoctisCircuitBreakerModal
+            open={circuitBreakerModalOpen}
+            onClose={() => setCircuitBreakerModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Circuit Breaker Audit", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {crisisNegotiationModalOpen && (
+          <NoctisCrisisNegotiationModal
+            open={crisisNegotiationModalOpen}
+            onClose={() => setCrisisNegotiationModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Crisis Negotiation Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {steganographyModalOpen && (
+          <NoctisSteganographyModal
+            open={steganographyModalOpen}
+            onClose={() => setSteganographyModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Forensic Provenance Dossier", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {enclaveModalOpen && (
+          <NoctisEnclaveModal
+            open={enclaveModalOpen}
+            onClose={() => setEnclaveModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Enclave Attestation Quote", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {pqcModalOpen && (
+          <NoctisPqcModal
+            open={pqcModalOpen}
+            onClose={() => setPqcModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "PQC Migration Audit", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {zkProofModalOpen && (
+          <NoctisZkProofModal
+            open={zkProofModalOpen}
+            onClose={() => setZkProofModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Zero-Knowledge Proof", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {lexModalOpen && (
+          <NoctisLexModal
+            open={lexModalOpen}
+            onClose={() => setLexModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Regulatory Harmonization", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+        {canaryModalOpen && (
+          <NoctisCanaryModal
+            open={canaryModalOpen}
+            onClose={() => setCanaryModalOpen(false)}
+            onOpenInCanvas={(md, title) => openInCanvas(title || "Canary Tripwire Alert", md)}
+            onInsertToChat={(text) => setDraft(text)}
+          />
+        )}
+      </Suspense>
       {patientDiagnosisModalOpen && (
         <Suspense fallback={null}>
           <NoctisPatientDiagnosisModal
@@ -11461,36 +11506,44 @@ export function NoctisDesk() {
           </div>
         </div>
       )}
-      <NoctisCapabilityMatrixModal
-        open={capabilityMatrixOpen}
-        onClose={() => setCapabilityMatrixOpen(false)}
-        onSelectEngine={handleSelectEngine}
-      />
-      <NoctisCommandPalette
-        open={commandPaletteOpen}
-        activePanel={desk}
-        onClose={() => setCommandPaletteOpen(false)}
-        onSelectPanel={(panel: NoctisPanelId) => switchDesk(panel)}
-        onOpenProject={(projectId: string) => {
-          setForgeProjectHandoff({ projectId, nonce: Date.now() });
-          switchDesk("forge");
-        }}
-        onOpenResponse={(responseId: string) => {
-          void recallSavedResponse(responseId);
-        }}
-        onPrefillCommand={(prefix: string) => {
-          switchDesk("chat");
-          setDraft((prev) => {
-            const cleaned = stripLeadingSlashOverride(prev).strippedPrompt || prev.trim();
-            return cleaned ? `${prefix}${cleaned}` : prefix;
-          });
-          setTimeout(() => box.current?.focus(), 60);
-        }}
-      />
-      <NoctisBrainModal
-        isOpen={brainModalOpen}
-        onClose={() => setBrainModalOpen(false)}
-      />
+      <Suspense fallback={null}>
+        {capabilityMatrixOpen && (
+          <NoctisCapabilityMatrixModal
+            open={capabilityMatrixOpen}
+            onClose={() => setCapabilityMatrixOpen(false)}
+            onSelectEngine={handleSelectEngine}
+          />
+        )}
+        {brainModalOpen && (
+          <NoctisBrainModal
+            isOpen={brainModalOpen}
+            onClose={() => setBrainModalOpen(false)}
+          />
+        )}
+      </Suspense>
+      {commandPaletteOpen && (
+        <NoctisCommandPalette
+          open={commandPaletteOpen}
+          activePanel={desk}
+          onClose={() => setCommandPaletteOpen(false)}
+          onSelectPanel={(panel: NoctisPanelId) => switchDesk(panel)}
+          onOpenProject={(projectId: string) => {
+            setForgeProjectHandoff({ projectId, nonce: Date.now() });
+            switchDesk("forge");
+          }}
+          onOpenResponse={(responseId: string) => {
+            void recallSavedResponse(responseId);
+          }}
+          onPrefillCommand={(prefix: string) => {
+            switchDesk("chat");
+            setDraft((prev) => {
+              const cleaned = stripLeadingSlashOverride(prev).strippedPrompt || prev.trim();
+              return cleaned ? `${prefix}${cleaned}` : prefix;
+            });
+            setTimeout(() => box.current?.focus(), 60);
+          }}
+        />
+      )}
       <NoctisVoiceSelectorModal
         isOpen={voiceModalOpen}
         currentPersona={voicePersona}

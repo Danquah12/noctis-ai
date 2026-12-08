@@ -1001,12 +1001,31 @@ export const Route = createFileRoute("/api/noctis")({
           }
           const status = getContinuousTrainingStatus();
           const latest = status.history[0] || null;
+          const wantsFullPayload = url.searchParams.get("full") === "1";
+          const compactStatus = wantsFullPayload
+            ? status
+            : {
+                ...status,
+                history: status.history.slice(0, 3).map((h) => ({
+                  ...h,
+                  verboseLogs: (h.verboseLogs || []).slice(-25),
+                  verboseEvents: (h.verboseEvents || []).slice(-25),
+                })),
+              };
           return Response.json(
             {
-              status,
-              latestEpoch: latest,
-              verboseLogs: latest?.verboseLogs || [],
-              verboseEvents: latest?.verboseEvents || [],
+              status: compactStatus,
+              latestEpoch: wantsFullPayload
+                ? latest
+                : latest
+                  ? {
+                      ...latest,
+                      verboseLogs: (latest.verboseLogs || []).slice(-40),
+                      verboseEvents: (latest.verboseEvents || []).slice(-40),
+                    }
+                  : null,
+              verboseLogs: wantsFullPayload ? latest?.verboseLogs || [] : (latest?.verboseLogs || []).slice(-40),
+              verboseEvents: wantsFullPayload ? latest?.verboseEvents || [] : (latest?.verboseEvents || []).slice(-40),
               markdown: latest ? formatContinuousTrainingMarkdown(latest) : null,
             },
             { headers: { ...CORS_HEADERS, "cache-control": "no-store" } }
@@ -1687,24 +1706,29 @@ export const Route = createFileRoute("/api/noctis")({
           const latestUserText =
             [...turns].reverse().find((t) => t.role === "user")?.content || "";
 
-          // BM25 Semantic Cross-Session Memory Recall (strictly isolated from clinical/classified prompts)
+          // BM25 Semantic Cross-Session Memory Recall (bounded at 250ms so Postgres never blocks SSE connect!)
           let recalledMemories: Array<{ id: string; category: string; fact: string; score: number }> = [];
           let enrichedContext = typeof body?.context === "string" ? body.context : "";
-          try {
-            const { recallRelevantNoctisMemories, formatRecalledMemoryContext } = await import("@/lib/noctis-memory.server");
-            const memRes = await recallRelevantNoctisMemories(latestUserText, memoryScope, 4);
-            if (memRes.hits.length > 0) {
-              recalledMemories = memRes.hits.map((h) => ({
-                id: h.memory.id,
-                category: h.memory.category,
-                fact: h.memory.fact,
-                score: h.score,
-              }));
-              const block = formatRecalledMemoryContext(memRes.hits);
-              enrichedContext = enrichedContext ? `${enrichedContext}\n\n${block}` : block;
+          if (latestUserText.trim().length >= 6) {
+            try {
+              const { recallRelevantNoctisMemories, formatRecalledMemoryContext } = await import("@/lib/noctis-memory.server");
+              const memRes = await Promise.race([
+                recallRelevantNoctisMemories(latestUserText, memoryScope, 4),
+                new Promise<{ hits: never[] }>((resolve) => setTimeout(() => resolve({ hits: [] }), 250)),
+              ]);
+              if (memRes.hits.length > 0) {
+                recalledMemories = memRes.hits.map((h) => ({
+                  id: h.memory.id,
+                  category: h.memory.category,
+                  fact: h.memory.fact,
+                  score: h.score,
+                }));
+                const block = formatRecalledMemoryContext(memRes.hits);
+                enrichedContext = enrichedContext ? `${enrichedContext}\n\n${block}` : block;
+              }
+            } catch {
+              /* memory recall is best-effort */
             }
-          } catch {
-            /* memory recall is best-effort */
           }
 
           // Universal Uploaded File Parsing (CSV/XLSX/DOCX/PDF/JSON/MD/TXT) — NOCTIS-ARTIFACT-INGEST-002
@@ -1854,8 +1878,27 @@ export const Route = createFileRoute("/api/noctis")({
             const streamBody = new ReadableStream<Uint8Array>({
               async start(controller) {
                 const sendEvent = (event: string, data: unknown) => {
-                  controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+                  try {
+                    controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+                  } catch {
+                    /* stream closed by client */
+                  }
                 };
+                // Flush immediate connected event so browser transitions out of "Connecting..." in <80ms
+                sendEvent("status", {
+                  subsystem: "NOCTIS-SSE-STREAM-001",
+                  step: "connected",
+                  label: resolvedEngine.name,
+                  elapsedMs: Date.now() - tStreamStart,
+                });
+                const heartbeat = setInterval(() => {
+                  sendEvent("progress", {
+                    subsystem: "NOCTIS-SSE-STREAM-001",
+                    step: "synthesizing",
+                    detail: "Synthesizing response...",
+                    elapsedMs: Date.now() - tStreamStart,
+                  });
+                }, 2500);
                 try {
                   const { classifySmartAutoTool } = await import("@/lib/noctis-smart-autorouter.server");
                   const previewRoute = classifySmartAutoTool(latestUserText);
@@ -1880,6 +1923,7 @@ export const Route = createFileRoute("/api/noctis")({
                       });
                     },
                   });
+                  clearInterval(heartbeat);
                   if ("error" in reply) {
                     sendEvent("error", { error: reply.error });
                     controller.close();
@@ -1941,7 +1985,8 @@ export const Route = createFileRoute("/api/noctis")({
                 } catch (err) {
                   sendEvent("error", { error: err instanceof Error ? err.message : "Stream execution error." });
                 } finally {
-                  controller.close();
+                  clearInterval(heartbeat);
+                  try { controller.close(); } catch { /* already closed */ }
                 }
               },
             });

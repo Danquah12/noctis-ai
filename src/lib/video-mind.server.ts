@@ -146,6 +146,7 @@ export function buildGeminiGenerationConfig(
   }
 ) {
   const is35Lite = model.includes("3.5-flash-lite") || model.includes("3.5");
+  const is25Flash = model.includes("2.5-flash");
   const config: Record<string, any> = {
     maxOutputTokens: options.maxTokens || 1800,
   };
@@ -159,6 +160,10 @@ export function buildGeminiGenerationConfig(
   } else {
     if (options.temperature !== undefined) {
       config.temperature = options.temperature;
+    }
+    if (is25Flash && (options.thinkingLevel === "minimal" || options.thinkingLevel === "low")) {
+      // Zero thinking budget for fast-tier everyday chat -> ~500-900ms response instead of 5-9s!
+      config.thinkingConfig = { thinkingBudget: 0 };
     }
   }
   return config;
@@ -533,14 +538,14 @@ export async function modelChat(
         const geminiModels =
           opts.tier === "reasoning"
             ? ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.5-flash-lite"]
-            : ["gemini-3.5-flash-lite"];
+            : ["gemini-2.5-flash", "gemini-3.5-flash-lite"];
         for (const m of geminiModels) {
           try {
             const genConfig = buildGeminiGenerationConfig(m, {
               maxTokens,
               json: json && !picture,
               temperature,
-              thinkingLevel,
+              thinkingLevel: opts.tier === "fast" ? "minimal" : thinkingLevel,
             });
             const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(geminiKey)}`, {
               method: "POST",

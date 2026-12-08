@@ -4032,20 +4032,34 @@ async function composeVibeReply(
   const brain = brainQuestion(question, skill.id) && !design && !wantsCode;
   const strict = !wantsCode && (["evidence", "library", "search", "tools", "check", "extract", "film"].includes(skill.id) || fresh);
   const lesson = teachingQuestion(question) && !hasHardRows && !wantsCode;
+  const isSimpleConversationalPrompt =
+    !lookUp && !fresh && !strict && !design && !hasHardRows && !wantsCode && question.trim().length <= 160;
   const [pulled, ndkrsGrounding, knowledgeGrounding] = await Promise.all([
     Promise.all([
       skill.source === "study" || skill.source === "both" || (brain && libraryQuestion(retrievalQuery)) ? libraryNotes(retrievalQuery).catch(() => "") : Promise.resolve(""),
-      !lesson && (skill.source === "web" || skill.source === "both" || lookUp || brain) ? within(liveBrief(retrievalQuery), 12000) : Promise.resolve(""),
-      brain || lesson ? within(wikiBrief(lesson ? searchSubject(retrievalQuery) : retrievalQuery), 8000) : Promise.resolve(""),
-      within(import("@/lib/noctis-outside.server").then((mod) => mod.outsideFacts(retrievalQuery)), 9000),
+      !lesson && (skill.source === "web" || skill.source === "both" || lookUp || brain) ? within(liveBrief(retrievalQuery), 8000) : Promise.resolve(""),
+      !isSimpleConversationalPrompt && (brain || lesson) ? within(wikiBrief(lesson ? searchSubject(retrievalQuery) : retrievalQuery), 4500) : Promise.resolve(""),
+      !isSimpleConversationalPrompt && (lookUp || fresh || strict)
+        ? within(import("@/lib/noctis-outside.server").then((mod) => mod.outsideFacts(retrievalQuery)), 4500)
+        : Promise.resolve(""),
     ]),
-    !wantsCode
-      ? import("@/lib/ndkrs/chat-bridge.server").then((m) => m.fetchNdkrsChatGrounding(retrievalQuery, { limit: 3 }))
+    !wantsCode && !isSimpleConversationalPrompt
+      ? Promise.race([
+          import("@/lib/ndkrs/chat-bridge.server").then((m) => m.fetchNdkrsChatGrounding(retrievalQuery, { limit: 3 })),
+          new Promise<{ hits: never[]; systemBlock: string; footer: string }>((resolve) =>
+            setTimeout(() => resolve({ hits: [], systemBlock: "", footer: "" }), 600),
+          ),
+        ])
       : Promise.resolve({ hits: [], systemBlock: "", footer: "" }),
-    !isClinicalCacheBypass
-      ? import("./noctis-knowledge-retrieval.server.ts").then((m) =>
-          m.buildChatKnowledgeGroundingBlock(retrievalQuery, { limit: 5 }),
-        )
+    !isClinicalCacheBypass && !isSimpleConversationalPrompt
+      ? Promise.race([
+          import("./noctis-knowledge-retrieval.server.ts").then((m) =>
+            m.buildChatKnowledgeGroundingBlock(retrievalQuery, { limit: 5 }),
+          ),
+          new Promise<{ systemBlock: string; tableRequested: boolean; matchCount: number; sourcesUsed: never[] }>((resolve) =>
+            setTimeout(() => resolve({ systemBlock: "", tableRequested: false, matchCount: 0, sourcesUsed: [] }), 600),
+          ),
+        ])
       : Promise.resolve({ systemBlock: "", tableRequested: false, matchCount: 0, sourcesUsed: [] }),
   ]);
   const notes = [...pulled, ndkrsGrounding.systemBlock].filter(Boolean).join("\n\n");
@@ -4181,16 +4195,23 @@ async function composeVibeReply(
         taught.splice(1, 0, { role: "system" as const, content: scratchpad.systemBlock });
       }
     }
+    const { needsFrontierReasoningEscalation: needsTeachFrontier } = await import("@/lib/noctis-sovereign-llm.server");
     const isInteractiveArtifactAsk = /\b(?:build|create)\s+(?:a\s+|an\s+)?(?:(?:self-?contained|functional)\s+){0,2}(?:browser-?based[\s\w/-]{0,60}(?:simulator|scheduler|visualizer|editor|dashboard|app|tool)|interactive[\s\w/-]{0,60}(?:html|visualization|lab|simulator|scheduler|dashboard|app|prototype|tool|queue)|functional\s+local\s+prototype|workflow\s+editor|portfolio\s+scenario\s+dashboard)\b/i.test(question);
+    const useDeepTeachTier =
+      needsTeachFrontier(question) ||
+      style.depth === "deep" ||
+      wantsCode ||
+      isInteractiveArtifactAsk ||
+      question.length > 420;
     const result = await modelChat(
       taught.map((message) => ({ role: message.role, content: message.content })),
       {
         temperature: 0.4,
-        maxTokens: isInteractiveArtifactAsk || wantsCode ? 8192 : 4096,
+        maxTokens: isInteractiveArtifactAsk || wantsCode ? 8192 : useDeepTeachTier ? 4096 : 2048,
         brain: style.brain,
-        tier: shouldThink ? "reasoning" : "fast",
-        preferredProvider: shouldThink ? "gemini" : activeEngine.preferredProviderHint,
-        thinkingLevel: shouldThink ? "high" : "medium",
+        tier: useDeepTeachTier ? "reasoning" : "fast",
+        preferredProvider: useDeepTeachTier ? "gemini" : (activeEngine.preferredProviderHint || "gemini"),
+        thinkingLevel: useDeepTeachTier ? "high" : "minimal",
       },
     );
     if ("error" in result) return result;
@@ -4351,7 +4372,13 @@ async function composeVibeReply(
   const precise = skill.id === "extract" || skill.id === "check" || skill.id === "sort" || skill.id === "guard" || skill.id === "library" || skill.id === "evidence" || skill.id === "quiz" || skill.id === "film";
   const { modelChat } = await import("@/lib/video-mind.server");
   const { needsFrontierReasoningEscalation } = await import("@/lib/noctis-sovereign-llm.server");
-  const escalateReasoning = shouldThink || needsFrontierReasoningEscalation(question);
+  const escalateReasoning =
+    needsFrontierReasoningEscalation(question) ||
+    style.depth === "deep" ||
+    engineeringDesign(question) ||
+    hasHardRows ||
+    wantsCode ||
+    question.length > 480;
   if (!wantsCode && !wantsRawJson && !seeing) {
     const { runComputeVerifyScratchpad } = await import("@/lib/noctis-compute-verify.server");
     const scratchpad = await runComputeVerifyScratchpad(question, (msgs, opts) =>
@@ -4367,11 +4394,11 @@ async function composeVibeReply(
   }));
   const result = await modelChat(flat, {
     temperature: seeing ? 0.2 : ground || fact || precise || hasHardRows ? 0 : 0.4,
-    maxTokens: seeing ? 2048 : engineeringDesign(question) || hasHardRows || wantsCode ? 8192 : shouldThink ? 4096 : 2048,
-    thinkingLevel: escalateReasoning ? "high" : "medium",
+    maxTokens: seeing ? 2048 : engineeringDesign(question) || hasHardRows || wantsCode ? 8192 : escalateReasoning ? 4096 : 2048,
+    thinkingLevel: escalateReasoning ? "high" : "minimal",
     tier: escalateReasoning ? "reasoning" : "fast",
     brain: style.brain,
-    preferredProvider: escalateReasoning ? "gemini" : activeEngine.preferredProviderHint,
+    preferredProvider: escalateReasoning ? "gemini" : (activeEngine.preferredProviderHint || "gemini"),
   });
   if ("error" in result) return result;
   const parsedModel = parseThinkEnvelope(result.text);
