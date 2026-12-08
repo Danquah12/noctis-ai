@@ -15,6 +15,7 @@ export type ArtifactFileFormat =
   | "csv"
   | "html"
   | "svg"
+  | "png"
   | "json"
   | "xml"
   | "md"
@@ -101,9 +102,16 @@ export interface NoctisArtifactSpec {
     branding_org: string;
     logo_label: string | null;
     sections: string[];
-    interactive_kind: "calculator" | "kanban" | "dashboard" | "quiz" | "table" | "generic" | null;
-    spreadsheet_kind: "risk_register" | "project_plan" | "financial_npv_irr" | "csv_dashboard" | "generic" | null;
+    interactive_kind: "calculator" | "kanban" | "cyber_risk_app" | "dashboard" | "quiz" | "table" | "generic" | null;
+    spreadsheet_kind: "risk_management_6sheet" | "risk_register" | "project_plan" | "financial_npv_irr" | "csv_dashboard" | "generic" | null;
     spreadsheet_row_count: number | null;
+    template?: "sermon" | "executive_report" | "cybersecurity_report" | "legal_memo" | "academic_paper" | "business_proposal" | "resume" | "personal_letter" | "standard";
+    no_charts?: boolean;
+    no_appendix?: boolean;
+    no_branding?: boolean;
+    min_font_size?: number;
+    margin_inches?: number;
+    no_intro_or_conclusion?: boolean;
     edit_target_section: string | null;
     downloadable: boolean;
     editable: boolean;
@@ -238,6 +246,7 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   if (wantsXlsx) { formats.add("xlsx"); ops.add("GENERATE_XLSX"); }
   if (wantsCsv) { formats.add("csv"); }
   if (wantsSvg || wantsDiagram) { formats.add("svg"); ops.add("GENERATE_DIAGRAM"); }
+  if (/\bpng\b/i.test(q)) { formats.add("png"); ops.add("GENERATE_CHART"); }
   if (wantsHtml) { formats.add("html"); ops.add("GENERATE_INTERACTIVE_ARTIFACT"); }
   if (wantsZip) { formats.add("zip"); ops.add("GENERATE_ZIP_BUNDLE"); }
   if (wantsJson) { formats.add("json"); }
@@ -257,16 +266,20 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   // Extract counts (pages, slides, bullets, numbered items, spreadsheet rows)
   // Check explicit reduction/target ("reduce ... to exactly two pages") BEFORE generic "ten-page" source mentions!
   const pageMatch =
-    q.match(/\b(?:reduce|condense|trim|shorten|expand|convert)[\s\S]{0,45}\bto\s+(?:exactly\s+)?(\d+|one|two|three|four|five|six|eight|ten|twelve|fifteen|twenty)\s+pages?\b/i) ||
-    q.match(/\bmake\s+it\s+(?:exactly\s+)?(\d+|one|two|three|four|five|ten)\s+pages?\b/i) ||
-    q.match(/\b(?:exactly\s+)?(\d+|one|two|three|four|five|six|eight|ten|twelve|fifteen|twenty)[-\s]+pages?\b/i);
+    q.match(/\b(?:reduce|condense|trim|shorten|expand|convert)[\s\S]{0,45}\bto\s+(?:exactly\s+)?(\d+|one|two|three|four|five|six|eight|ten|twelve|fifteen|twenty)\s+(?:physical\s+|printed\s+)?pages?\b/i) ||
+    q.match(/\bmake\s+it\s+(?:exactly\s+)?(\d+|one|two|three|four|five|ten)\s+(?:physical\s+|printed\s+)?pages?\b/i) ||
+    q.match(/\b(?:exactly\s+)?(\d+|one|two|three|four|five|six|eight|ten|twelve|fifteen|twenty)[-\s]+(?:physical\s+|printed\s+)?pages?\b/i);
   const pageCount = parseCountToken(pageMatch?.[1]);
   const pageCountMode: "exact" | "approximate" = /\bexactly\b|\breduce[\s\S]{0,30}to\b/i.test(q) ? "exact" : "exact";
   if (pageCount) ops.add("SET_PAGE_COUNT");
 
-  const slideMatch = q.match(/\b(\d+|five|ten|twelve|fifteen|twenty)[-\s]+slides?\b/i);
+  const slideMatch = q.match(/\b(\d+|five|ten|twelve|fifteen|twenty|twenty-five|thirty|fifty)[-\s]+slides?\b/i);
   const slideCount = parseCountToken(slideMatch?.[1]) ?? (wantsPptx ? 10 : null);
   if (slideMatch || wantsPptx) ops.add("SET_SLIDE_COUNT");
+
+  const exactWordMatch = q.match(/\bexactly\s+(\d{2,4})\s+words?\b/i);
+  const exactWordCount = exactWordMatch ? Number(exactWordMatch[1]) : null;
+  const noIntroOrConclusion = /\bno\s+introduction\s+or\s+conclusion\b|\bwithout\s+(?:an?\s+)?introduction\b/i.test(q);
 
   const bulletMatch = q.match(/\b(?:exactly\s+)?(\d+|three|five|seven|ten|twelve)\s+bullet\s+points?\b/i);
   const exactBulletCount = parseCountToken(bulletMatch?.[1]);
@@ -292,26 +305,46 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   }
 
   // Spreadsheet specifics
-  const rowMatch = q.match(/\b(\d{1,3})\s+(?:findings|rows|items|risks|tasks|entries)\b/i);
-  const spreadsheetRowCount = rowMatch ? Math.min(200, Math.max(5, Number(rowMatch[1]))) : null;
+  const rowMatch = q.match(/\b(\d{1,5})\s+(?:realistic\s+)?(?:synthetic\s+)?(?:security\s+)?(?:findings|rows|items|risks|tasks|entries|transactions|payments)\b/i);
+  const spreadsheetRowCount = rowMatch ? Math.min(500, Math.max(5, Number(rowMatch[1]))) : null;
   let spreadsheetKind: NoctisArtifactSpec["artifact"]["spreadsheet_kind"] = null;
   if (wantsXlsx) {
-    if (/risk\s+register/i.test(q)) spreadsheetKind = "risk_register";
-    else if (/project\s+plan|12-?month/i.test(q)) spreadsheetKind = "project_plan";
-    else if (/\bnpv\b|\birr\b|\bfinancial\b/i.test(q)) spreadsheetKind = "financial_npv_irr";
-    else if (/\bcsv\b[\s\S]{0,30}\b(?:excel|dashboard)\b/i.test(q)) spreadsheetKind = "csv_dashboard";
-    else spreadsheetKind = "generic";
+    if (
+      /\b(?:six|6)\s+worksheets?\b/i.test(q) ||
+      (/vulnerability\s+management/i.test(q) && /poa&?m\s+tracker/i.test(q) && /data\s+dictionary/i.test(q))
+    ) {
+      spreadsheetKind = "risk_management_6sheet";
+    } else if (/risk\s+register|cybersecurity\s+risk\s+management/i.test(q)) {
+      spreadsheetKind = "risk_register";
+    } else if (/project\s+plan|12-?month/i.test(q)) {
+      spreadsheetKind = "project_plan";
+    } else if (/\bnpv\b|\birr\b|\bfinancial\b/i.test(q)) {
+      spreadsheetKind = "financial_npv_irr";
+    } else if (/\bcsv\b[\s\S]{0,30}\b(?:excel|dashboard)\b/i.test(q)) {
+      spreadsheetKind = "csv_dashboard";
+    } else {
+      spreadsheetKind = "generic";
+    }
   }
 
   // Interactive app specifics
   let interactiveKind: NoctisArtifactSpec["artifact"]["interactive_kind"] = null;
   if (wantsHtml) {
-    if (/calculator|retirement|compound\s+interest|mortgage|loan|slider/i.test(q)) interactiveKind = "calculator";
-    else if (/kanban/i.test(q)) interactiveKind = "kanban";
-    else if (/dashboard|chart/i.test(q)) interactiveKind = "dashboard";
-    else if (/quiz|exam/i.test(q)) interactiveKind = "quiz";
-    else if (/table/i.test(q)) interactiveKind = "table";
-    else interactiveKind = "generic";
+    if (/cybersecurity\s+risk\s+management/i.test(q) && (/kanban|poa&?m|csv|json/i.test(q))) {
+      interactiveKind = "cyber_risk_app";
+    } else if (/calculator|retirement|compound\s+interest|mortgage|loan|slider/i.test(q)) {
+      interactiveKind = "calculator";
+    } else if (/kanban/i.test(q)) {
+      interactiveKind = "kanban";
+    } else if (/dashboard|chart/i.test(q)) {
+      interactiveKind = "dashboard";
+    } else if (/quiz|exam/i.test(q)) {
+      interactiveKind = "quiz";
+    } else if (/table/i.test(q)) {
+      interactiveKind = "table";
+    } else {
+      interactiveKind = "generic";
+    }
   }
 
   const editTargetMatch = q.match(/\b(?:edit|update|revise|shorten)\s+(?:only\s+)?((?:page|slide|paragraph|section)\s+[a-z0-9]+)\b/i);
@@ -365,6 +398,36 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
 
   const title = extractCleanTitle(q, domain, kind);
 
+  const noCharts = /\bno\s+(?:unnecessary\s+)?charts?\b|\bwithout\s+charts?\b/i.test(q);
+  const noAppendix = /\bno\s+(?:additional\s+|technical\s+)?(?:appendix|execution\s+report|verification\s+report|commentary)\b/i.test(q);
+  const noCoverPage = /\bno\s+cover\s+page\b|\bwithout\s+(?:a\s+)?cover\s+page\b/i.test(q);
+  const template: NonNullable<NoctisArtifactSpec["artifact"]["template"]> =
+    /\bsermon|preach|pulpit\b/i.test(q)
+      ? "sermon"
+      : /\br[ée]sum[ée]|curriculum\s+vitae|\bcv\b/i.test(q)
+        ? "resume"
+        : /\bpersonal\s+letter|resignation\s+letter|cover\s+letter\b/i.test(q)
+          ? "personal_letter"
+          : /\blegal\s+memo|memorandum\b/i.test(q)
+            ? "legal_memo"
+            : /\bacademic\s+paper|research\s+paper|apa\s*7\b/i.test(q)
+              ? "academic_paper"
+              : /\bbusiness\s+proposal\b/i.test(q)
+                ? "business_proposal"
+                : /\bcybersecurity|rmf|nist|vulnerability\b/i.test(q)
+                  ? "cybersecurity_report"
+                  : /\bexecutive\b/i.test(q)
+                    ? "executive_report"
+                    : "standard";
+  const noBranding =
+    /\bno\s+(?:unnecessary\s+)?branding\b/i.test(q) ||
+    template === "sermon" ||
+    template === "resume" ||
+    template === "personal_letter" ||
+    /\bdocument\s+content\s+integrity\s+test\b/i.test(q);
+  const minFontSize = /\b11[- ]?point\b|\b11\s*pt\b|\bbelow\s+11\b/i.test(q) ? 11 : 11;
+  const marginInches = 1.0;
+
   return {
     engine: "NOCTIS-ARTIFACT-001",
     shouldGenerateArtifact,
@@ -378,17 +441,24 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
       page_count: pageCount,
       page_count_mode: pageCountMode,
       slide_count: slideCount,
-      worksheet_count: wantsXlsx ? (spreadsheetKind === "risk_register" || spreadsheetKind === "financial_npv_irr" || /dashboard/i.test(q) ? 3 : 2) : null,
+      worksheet_count: wantsXlsx
+        ? spreadsheetKind === "risk_management_6sheet"
+          ? 6
+          : spreadsheetKind === "risk_register"
+            ? 3
+            : 2
+        : null,
       exact_bullet_count: exactBulletCount,
       exact_numbered_count: exactNumberedCount,
-      word_count_target: pageCount ? pageCount * 420 : null,
+      word_count_target: exactWordCount ?? (pageCount ? pageCount * 360 : null),
+      no_intro_or_conclusion: noIntroOrConclusion,
       page_size: pageSize,
       orientation,
       style,
       color_palette: colorPalette,
       font: {
-        family: style === "academic" ? "Georgia" : "Arial",
-        size: 11,
+        family: /\barial\b/i.test(q) ? "Arial" : /\bgeorgia\b/i.test(q) || style === "academic" ? "Georgia" : /\bcalibri\b/i.test(q) ? "Calibri" : "Arial",
+        size: minFontSize,
       },
       audience: /\bexecutive|leadership|board\b/i.test(q)
         ? "Executive Leadership"
@@ -399,15 +469,15 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
             : "Professional & General Audience",
       language: "English",
       citation_format: citationFormat,
-      include_cover_page: /\bcover\s+page\b|\btitle\s+page\b/i.test(q) || (pageCount !== null && pageCount >= 5),
+      include_cover_page: !noCoverPage && (/\bcover\s+page\b|\btitle\s+page\b/i.test(q) || (pageCount !== null && pageCount >= 6)),
       include_toc: /\btable\s+of\s+contents\b|\btoc\b/i.test(q),
       include_speaker_notes: wantsPptx && (/\bspeaker\s+notes\b/i.test(q) || true),
       include_formulas: wantsXlsx && (/\bformulas?\b|\bnpv\b|\birr\b|\bpercentage|\bdashboard|\brisk\s+register|\bproject\s+plan/i.test(q) || true),
       include_dashboard: wantsXlsx && /\bdashboard|\brisk\s+register|\bcsv\b/i.test(q),
-      include_charts: /\bcharts?\b|\bdashboard\b|\bvisualiz/i.test(q),
+      include_charts: !noCharts && template !== "sermon" && template !== "resume" && template !== "personal_letter" && /\bcharts?\b|\bdashboard\b|\bvisualiz|\bdistribution\s+chart\b/i.test(q),
       page_numbers: true,
       watermark,
-      branding_org: "NOCTIS INTELLIGENCE",
+      branding_org: noBranding ? "" : "NOCTIS INTELLIGENCE",
       logo_label: /\blogo\b/i.test(q) ? "ORGANIZATION BRAND LOGO" : null,
       sections: [
         "Executive Summary",
@@ -419,6 +489,12 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
       interactive_kind: interactiveKind,
       spreadsheet_kind: spreadsheetKind,
       spreadsheet_row_count: spreadsheetRowCount,
+      template,
+      no_charts: noCharts,
+      no_appendix: noAppendix,
+      no_branding: noBranding,
+      min_font_size: minFontSize,
+      margin_inches: marginInches,
       edit_target_section: editTargetMatch?.[1] || null,
       downloadable: shouldGenerateArtifact,
       editable: formats.has("docx") || formats.has("pptx") || formats.has("xlsx") || formats.has("html") || formats.has("md"),
@@ -444,7 +520,12 @@ export function buildUniversalFormattingDirective(spec: NoctisArtifactSpec): str
   const lines: string[] = [];
   if (spec.artifact.exact_bullet_count) {
     lines.push(
-      `UNIVERSAL FORMATTING RULE (NOCTIS-ARTIFACT-001): Deliver the core answer in EXACTLY ${spec.artifact.exact_bullet_count} concise, high-signal Markdown bullet points (\`- **Point**: ...\`). Count them carefully — not ${spec.artifact.exact_bullet_count - 1}, not ${spec.artifact.exact_bullet_count + 1}.`,
+      `UNIVERSAL FORMATTING RULE (NOCTIS-ARTIFACT-001): Deliver the core answer in EXACTLY ${spec.artifact.exact_bullet_count} concise, high-signal Markdown bullet points (\`- **Point**: ...\`). Count them carefully — not ${spec.artifact.exact_bullet_count - 1}, not ${spec.artifact.exact_bullet_count + 1}.${spec.artifact.no_intro_or_conclusion ? " Output ONLY the bullet points with ZERO introduction sentence before and ZERO conclusion paragraph after." : ""}`,
+    );
+  }
+  if (spec.artifact.word_count_target && !spec.artifact.page_count) {
+    lines.push(
+      `UNIVERSAL WORD COUNT RULE (NOCTIS-ARTIFACT-001): Deliver the visible prose response in EXACTLY ${spec.artifact.word_count_target} words (verify word count carefully before finishing).`,
     );
   }
   if (spec.artifact.exact_numbered_count) {

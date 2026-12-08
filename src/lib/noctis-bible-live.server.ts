@@ -1187,7 +1187,19 @@ function selectRelevantChapterVerses(
           ? `## ${verbatimTask.index}. Verbatim Scripture Passages (${primaryTrans} — Verified from PostgreSQL)`
           : `## Verbatim Scripture Passages (${primaryTrans} — Verified from PostgreSQL)`;
 
-        const renderedCombined = renderedParts.filter(Boolean).join("\n");
+        const normalizeHeadingMarkdown = (md: string): string =>
+          md.replace(/(^|\n)\s*(?:\*\*|__)\s*(#{1,4}\s+[^\n]+?)\s*(?:\*\*|__)\s*(?=\n|$)/g, "$1$2");
+
+        const normalizedParts = renderedParts.filter(Boolean).map((p) => normalizeHeadingMarkdown(p));
+        let normalizedSermon = sermonRes?.markdown ? normalizeHeadingMarkdown(sermonRes.markdown).trim() : "";
+        if (normalizedSermon && sermonTask) {
+          const hasSermonNumHeading = new RegExp(`(?:^|\\n)#{1,4}\\s*(?:Task\\s+)?${sermonTask.index}\\.\\s`, "i").test(normalizedSermon);
+          if (!hasSermonNumHeading) {
+            normalizedSermon = `## ${sermonTask.index}. ${sermonTask.text}\n\n${normalizedSermon}`;
+          }
+        }
+
+        const renderedCombined = normalizedParts.join("\n");
         const needsBayesAppendix =
           Boolean(formalLogic.bayesianSensitivityMarkdown) && !/99\.01%|9\.10%/.test(renderedCombined);
 
@@ -1197,9 +1209,9 @@ function selectRelevantChapterVerses(
           verbatimHeader,
           "",
           passageBlocks.join("\n\n"),
-          ...renderedParts.filter(Boolean).map((p) => `\n${p}`),
+          ...normalizedParts.map((p) => `\n${p}`),
           needsBayesAppendix ? `\n${formalLogic.bayesianSensitivityMarkdown}` : "",
-          sermonRes?.markdown ? `\n${sermonRes.markdown}` : "",
+          normalizedSermon ? `\n${normalizedSermon}` : "",
         ].filter(Boolean);
 
         if (completedBatches > 0) {

@@ -17,12 +17,14 @@ import {
   generateBinaryArtifactForFormat,
   sanitizeSpreadsheetText,
 } from "./noctis-artifact-generators.server.ts";
-import { validateGeneratedArtifact } from "./noctis-artifact-validator.server.ts";
+import { validateCrossFormatContentParity, validateGeneratedArtifact } from "./noctis-artifact-validator.server.ts";
 import { handleNoctisArtifactsRequest } from "./noctis-artifact-api.server.ts";
 import { generateAndStoreArtifacts, toArtifactSummary, tryHandleConversationalArtifactFollowUp } from "./noctis-artifact-store.server.ts";
 import { extractChartSeriesFromContent, renderChartPngBytes, renderChartSvg } from "./noctis-artifact-charts.server.ts";
 import { extractZipEntries, parseUploadedArtifactFile } from "./noctis-artifact-ingest.server.ts";
 import { deleteBrandKit } from "./noctis-artifact-brand.server.ts";
+import { verifyScriptureResponse, formatScriptureVerificationFooter } from "./noctis-bible-verifier.server.ts";
+import { decomposeBibleRequest, validateBibleTaskCompletion } from "./noctis-bible-operations.ts";
 
 describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet & Interactive Artifact Suite", () => {
   it("parses natural-language output instructions accurately across all 20 benchmark scenarios", () => {
@@ -73,12 +75,19 @@ describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet 
       `## Page ${i + 1}\n\nCritical cybersecurity finding #${i + 1}: Enforce least privilege, continuous monitoring, MFA, and NIST SP 800-53 control validation across all enterprise enclaves. `.repeat(8),
     ).join("\n\n");
 
-    // 1. Reduce 10-page report to EXACTLY 2 pages in PDF
-    const spec2 = parseArtifactSpecification("Reduce this ten-page report to exactly two pages in PDF with confidential watermark.");
-    const pdf2 = generateBinaryArtifactForFormat({ format: "pdf", markdown: long10PageContent, spec: spec2 });
-    const valPdf2 = validateGeneratedArtifact(pdf2, spec2);
-    assert.equal(valPdf2.valid, true, JSON.stringify(valPdf2.checks));
-    assert.equal(valPdf2.actualPageCount, 2, "Exact 2-page PDF requirement must be verified from actual /Type /Page count");
+    // 1A. Authentic 2-page executive PDF renders EXACTLY 2 physical pages at 11pt with zero truncation
+    const twoPageMd = "## Page 1\n\nExecutive Summary: Federal cybersecurity posture verified across 5 NIST SP 800-53 controls.\n\n## Page 2\n\nPrioritized remediation roadmap and 90-day governance milestones.";
+    const spec2Fit = parseArtifactSpecification("Create an exactly two-page executive report in PDF with confidential watermark.");
+    const pdf2Fit = generateBinaryArtifactForFormat({ format: "pdf", markdown: twoPageMd, spec: spec2Fit });
+    const valPdf2Fit = validateGeneratedArtifact(pdf2Fit, spec2Fit);
+    assert.equal(valPdf2Fit.valid, true, JSON.stringify(valPdf2Fit.checks));
+    assert.equal(valPdf2Fit.actualPageCount, 2, "Exact 2-page PDF requirement must be verified from actual /Type /Page count");
+
+    // 1B. P0 Zero-Truncation Guard: forcing 10 pages (~1,800 words) into 2 pages MUST preserve 100% content & report PAGINATION_CONSTRAINT_UNSATISFIED
+    const spec2Overflow = parseArtifactSpecification("Reduce this ten-page report to exactly two pages in PDF with confidential watermark.");
+    const pdf2Overflow = generateBinaryArtifactForFormat({ format: "pdf", markdown: long10PageContent, spec: spec2Overflow });
+    assert.equal(pdf2Overflow.meta.paginationStatus, "PAGINATION_CONSTRAINT_UNSATISFIED");
+    assert.ok(Buffer.from(pdf2Overflow.bytes).toString("latin1").includes("finding #10"), "100% of source content must be preserved with zero silent truncation");
 
     // 2. 4-page sermon PDF + DOCX
     const sermon4 = [1, 2, 3, 4].map((p) => `## Page ${p}\n\nExpository preaching on Galatians Chapter ${p} with verified KJV Scripture quotations and pastoral application.`).join("\n\n");
@@ -481,5 +490,249 @@ describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet 
 
     // Clean up test brand kit
     await deleteBrandKit(createdData.brandKit.id, "tenant-brand-test");
+  });
+
+  it("P0 Content Integrity Regression: 40 numbered paragraphs (01-40, 20 words each, START-CONTENT..END-CONTENT) preserve 100% content across DOCX & PDF on exact 4 physical pages", () => {
+    const pagesMd: string[] = [];
+    const requiredMarkers = ["START-CONTENT", "END-CONTENT"];
+    for (let p = 0; p < 4; p++) {
+      const paras: string[] = [`## Page ${p + 1}`];
+      for (let k = 1; k <= 10; k++) {
+        const num = p * 10 + k;
+        const pad = String(num).padStart(2, "0");
+        requiredMarkers.push(`${pad}.`);
+        const firstWord = num === 1 ? "START-CONTENT" : "Verified";
+        const lastWord = num === 40 ? "END-CONTENT" : "intact.";
+        // Exactly 20 words excluding the paragraph number!
+        paras.push(
+          `${pad}. ${firstWord} audit paragraph records disciplined enterprise documentation controls ensuring complete text preservation across Word and PDF exports remaining strictly ${lastWord}`,
+        );
+      }
+      pagesMd.push(paras.join("\n\n"));
+    }
+    const fullContent = pagesMd.join("\n\n");
+    const prompt =
+      'Generate a professional document titled "Document Content Integrity Test" in Word and PDF. Exactly four physical pages. US Letter, Arial 11-point body text, one-inch margins, no charts, no cover page, no technical appendix.';
+    const spec = parseArtifactSpecification(prompt);
+    assert.equal(spec.artifact.title, "Document Content Integrity Test");
+    assert.equal(spec.artifact.page_count, 4);
+    assert.equal(spec.artifact.no_charts, true);
+    assert.equal(spec.artifact.include_charts, false);
+    assert.equal(spec.artifact.margin_inches, 1.0);
+
+    const docx = generateBinaryArtifactForFormat({ format: "docx", markdown: fullContent, spec });
+    const pdf = generateBinaryArtifactForFormat({ format: "pdf", markdown: fullContent, spec });
+
+    assert.equal(docx.meta.hasEmbeddedChart, false, "No charts may be inserted when user said no charts");
+    assert.equal(pdf.meta.hasEmbeddedChart, false, "No charts may be inserted in PDF when user said no charts");
+    assert.equal(pdf.meta.renderedPageCount, 4, "PDF must render exactly 4 physical pages");
+    assert.equal(pdf.meta.paginationStatus, "EXACT_MATCH");
+
+    // Verify 1-inch margins (1440 twips) & Arial 11pt (sz=22) in DOCX XML
+    const docxXml = extractZipEntries(Buffer.from(docx.bytes)).get("word/document.xml")!.toString("utf8");
+    assert.ok(docxXml.includes('w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"'), "DOCX must have exact 1-inch margins");
+    assert.ok(docxXml.includes('w:ascii="Arial"'), "DOCX must use Arial font");
+    assert.ok(docxXml.includes('w:sz w:val="22"'), "DOCX must use 11pt body font");
+
+    // Independent cross-format parity extraction!
+    const parity = validateCrossFormatContentParity({
+      docxBytes: docx.bytes,
+      pdfBytes: pdf.bytes,
+      expectedPageCount: 4,
+      requiredMarkers,
+    });
+    assert.equal(parity.valid, true, `Cross-format parity failed: ${JSON.stringify(parity)}`);
+    assert.equal(parity.hasStartMarker, true);
+    assert.equal(parity.hasEndMarker, true);
+    assert.equal(parity.missingMarkers.length, 0);
+    assert.equal(parity.pdfPageCount, 4);
+    assert.equal(parity.leakedTechnicalMetadata, false);
+    assert.equal(parity.rawMarkdownSeparatorFound, false);
+  });
+
+  it("P0 Scripture Verification Honesty: catches Genesis 40:23 'forgave' vs 'forgat' mutation, reports UNVERIFIED when retrieval unavailable, and strips telemetry from Sermons", () => {
+    // 1. Altered Genesis 40:23 quotation ("forgave him" instead of canonical KJV "forgat him") MUST be caught!
+    const badSermon = [
+      "# From the Prison to the Palace",
+      "> Yet did not the chief butler remember Joseph, but forgave him. (Genesis 40:23)",
+    ].join("\n\n");
+    const badReport = verifyScriptureResponse({
+      responseMarkdown: badSermon,
+      primaryReference: null,
+      dbVerses: [],
+      databaseBacked: false,
+      engineSelected: "NOCTIS-SERMON-001",
+    });
+    assert.equal(badReport.status, "CONTENT_MISMATCH", "Altered Genesis 40:23 must fail with CONTENT_MISMATCH");
+    assert.ok(badReport.quotationMismatches >= 1, "Must report >= 1 quotation mismatch for forgave vs forgat");
+    assert.ok(formatScriptureVerificationFooter(badReport).includes("CONTENT_MISMATCH"));
+
+    // 2. When 0 canonical verses retrieved for an obscure uncited fallback passage & DB unavailable -> MUST report UNVERIFIED, NEVER 0 mismatches!
+    const unverifiedReport = verifyScriptureResponse({
+      responseMarkdown: "Reflection on Obadiah 1:4 regarding humility and faithfulness.",
+      primaryReference: null,
+      dbVerses: [],
+      databaseBacked: false,
+      engineSelected: "NOCTIS-BIBLE-001",
+    });
+    assert.equal(unverifiedReport.status, "UNVERIFIED");
+    assert.equal(unverifiedReport.quotationAccuracy, "UNVERIFIED");
+    const unvFooter = formatScriptureVerificationFooter(unverifiedReport);
+    assert.ok(unvFooter.includes("UNVERIFIED"), "Footer must explicitly state UNVERIFIED when 0 canonical verses compared");
+    assert.ok(!unvFooter.includes("0 mismatches detected"), "NEVER claim 0 mismatches when 0 verses were verified!");
+
+    // 3. Sermon DOCX/PDF export MUST strip Scripture Verification Report & execution latency tables and NOT embed latency chart!
+    const sermonWithTelemetry = `${badSermon.replace("forgave him", "forgat him")}\n\n${formatScriptureVerificationFooter({
+      ...badReport,
+      operationLedger: [
+        { operation: "RETRIEVAL", status: "EXECUTED", evidence: "ok", elapsedMs: 420 },
+        { operation: "GENERATION", status: "EXECUTED", evidence: "ok", elapsedMs: 14200 },
+      ],
+    })}`;
+    const sermonSpec = parseArtifactSpecification("Create a four-page prison ministry sermon in Word and PDF titled \"From the Prison to the Palace\".");
+    assert.equal(sermonSpec.artifact.title, "From the Prison to the Palace");
+    assert.equal(sermonSpec.artifact.include_charts, false, "Sermons must not auto-embed execution charts");
+    const sermonDocx = generateBinaryArtifactForFormat({ format: "docx", markdown: sermonWithTelemetry, spec: sermonSpec });
+    const sermonPdf = generateBinaryArtifactForFormat({ format: "pdf", markdown: sermonWithTelemetry, spec: sermonSpec });
+    assert.equal(sermonDocx.meta.hasEmbeddedChart, false);
+    assert.equal(sermonPdf.meta.hasEmbeddedChart, false);
+    const parity = validateCrossFormatContentParity({ docxBytes: sermonDocx.bytes, pdfBytes: sermonPdf.bytes });
+    assert.equal(parity.leakedTechnicalMetadata, false, "Technical verification telemetry must be stripped from user-facing sermon files");
+  });
+
+  it("Milestone Suite: 6-sheet Excel (100 findings), 20-slide NIST RMF PPTX, Cyber Risk HTML5 App, Library/Diff/Restore, ACL 403, Ministry 6-file ZIP & Enterprise 16-file ZIP", async () => {
+    // 1. 6-Worksheet Excel Cybersecurity Risk Management Workbook (100 findings + dropdowns + conditional formatting!)
+    const excelPrompt =
+      "Create a fully functional Microsoft Excel cybersecurity risk management workbook containing 100 realistic synthetic security findings with six worksheets: Executive Dashboard, Risk Register, Vulnerability Management, POA&M Tracker, Compliance Metrics, Data Dictionary.";
+    const excelSpec = parseArtifactSpecification(excelPrompt);
+    assert.equal(excelSpec.artifact.spreadsheet_kind, "risk_management_6sheet");
+    assert.equal(excelSpec.artifact.worksheet_count, 6);
+    const xlsxGen = generateBinaryArtifactForFormat({ format: "xlsx", markdown: "", spec: excelSpec });
+    const xlsxVal = validateGeneratedArtifact(xlsxGen, excelSpec);
+    assert.equal(xlsxVal.valid, true);
+    assert.equal(xlsxVal.actualWorksheetCount, 6);
+    assert.ok((xlsxVal.actualFormulaCount || 0) >= 350, `Expected >= 350 live formulas across 100 findings, got ${xlsxVal.actualFormulaCount}`);
+    const xlsxZip = extractZipEntries(Buffer.from(xlsxGen.bytes));
+    const riskSheetXml = xlsxZip.get("xl/worksheets/sheet2.xml")!.toString("utf8");
+    assert.ok(riskSheetXml.includes("<dataValidations"), "Risk Register must include OOXML dropdown dataValidations");
+    assert.ok(riskSheetXml.includes("<conditionalFormatting"), "Risk Register must include OOXML conditionalFormatting");
+
+    // 2. 20-Slide NIST RMF PowerPoint
+    const rmfSpec = parseArtifactSpecification('Create a professional 20-slide Microsoft PowerPoint presentation titled "Implementing NIST Risk Management Framework in a Federal Organization".');
+    const pptxGen = generateBinaryArtifactForFormat({ format: "pptx", markdown: "| Family | Findings |\n| --- | --- |\n| AC | 18 |\n| SI | 14 |\n| AU | 9 |", spec: rmfSpec });
+    const pptxVal = validateGeneratedArtifact(pptxGen, rmfSpec);
+    assert.equal(pptxVal.valid, true);
+    assert.equal(pptxVal.actualSlideCount, 20);
+    assert.equal(pptxVal.actualSpeakerNotesCount, 20);
+
+    // 3. Self-Contained Interactive Cyber Risk HTML5 App (Kanban + POA&M + Offline localStorage + CSV/JSON!)
+    const appSpec = parseArtifactSpecification("Build a complete interactive cybersecurity risk management application using HTML with drag-and-drop Kanban board, POA&M tracking, CSV and JSON export.");
+    assert.equal(appSpec.artifact.interactive_kind, "cyber_risk_app");
+    const appGen = generateBinaryArtifactForFormat({ format: "html", markdown: "", spec: appSpec });
+    const appHtml = Buffer.from(appGen.bytes).toString("utf8");
+    assert.ok(appHtml.includes("localStorage") && appHtml.includes("draggable") && appHtml.includes("exportCsvBtn") && appHtml.includes("exportJsonBtn"));
+    assert.equal(validateGeneratedArtifact(appGen, appSpec).valid, true);
+
+    // 4. Library Search, Version Snapshot Diff, One-Click Restore & Strict Tenant Access Control (403 FORBIDDEN Test #80!)
+    const genRes = await handleNoctisArtifactsRequest(
+      new Request("https://www.dstrike.app/api/artifacts/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-tenant-id": "tenant-alice" },
+        body: JSON.stringify({
+          prompt: "Create a private Word policy document",
+          title: "Alice Private Policy",
+          content: "Line one original.\n\nLine two original.",
+          formats: ["docx"],
+        }),
+      }),
+    );
+    const aliceId = ((await genRes.json()) as { artifacts: Array<{ id: string }> }).artifacts[0]!.id;
+
+    // Bob trying to download Alice's private artifact MUST receive 403 FORBIDDEN!
+    const bobDenied = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${aliceId}/download`, {
+        headers: { "x-tenant-id": "tenant-bob" },
+      }),
+    );
+    assert.equal(bobDenied.status, 403, "Cross-tenant private artifact download must be denied with 403");
+
+    // Alice edits v1 -> v2, diffs v1 -> v2, restores v1 as v3!
+    await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${aliceId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "x-tenant-id": "tenant-alice" },
+        body: JSON.stringify({ content: "Line one original.\n\nLine two REVISED." }),
+      }),
+    );
+    const diffRes = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${aliceId}/diff?from=1&to=2`, {
+        headers: { "x-tenant-id": "tenant-alice" },
+      }),
+    );
+    const diffData = (await diffRes.json()) as { ok: boolean; diff: { addedLines: number; removedLines: number } };
+    assert.equal(diffData.ok, true);
+    assert.ok(diffData.diff.addedLines >= 1 && diffData.diff.removedLines >= 1);
+
+    const restoreRes = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${aliceId}/restore`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-tenant-id": "tenant-alice" },
+        body: JSON.stringify({ version: 1 }),
+      }),
+    );
+    const restoreData = (await restoreRes.json()) as { ok: boolean; artifact: { version: number; previewText: string } };
+    assert.equal(restoreData.ok, true);
+    assert.equal(restoreData.artifact.version, 3);
+    assert.ok(restoreData.artifact.previewText.includes("Line two original."));
+
+    // 5. Complete Ministry & Teaching Package 6-file ZIP (POST /api/artifacts/ministry-package)
+    const minRes = await handleNoctisArtifactsRequest(
+      new Request("https://www.dstrike.app/api/artifacts/ministry-package", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ passage: "Psalm 23", prompt: "Complete ministry package on Psalm 23" }),
+      }),
+    );
+    const minData = (await minRes.json()) as { ok: boolean; manifest: Array<{ fileName: string }>; artifact: { valid: boolean } };
+    assert.equal(minData.ok, true);
+    assert.equal(minData.manifest.length, 6);
+    assert.equal(minData.artifact.valid, true);
+
+    // 6. Ultimate 14-Deliverable Enterprise Cybersecurity Package 16-file ZIP (POST /api/artifacts/enterprise-package)
+    const entRes = await handleNoctisArtifactsRequest(
+      new Request("https://www.dstrike.app/api/artifacts/enterprise-package", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ organizationName: "Federal Cyber Resilience Agency (FCRA)" }),
+      }),
+    );
+    const entData = (await entRes.json()) as { ok: boolean; findingsCount: number; manifest: Array<{ fileName: string; valid: boolean }>; artifact: { valid: boolean } };
+    assert.equal(entData.ok, true);
+    assert.equal(entData.findingsCount, 100);
+    assert.equal(entData.manifest.length, 16);
+    assert.ok(entData.manifest.every((m) => m.valid));
+    assert.equal(entData.artifact.valid, true);
+
+    // 7. Test 14 Bold-Wrapped Sermon Heading Lock (**## 23. Because He Lives** -> COMPLETED!)
+    const decomp = decomposeBibleRequest(
+      "1. Quote Matthew 28:1-6.\n2. Explain the resurrection witnesses.\n3. Compare the four Gospel empty tomb accounts.\n4. Write a sermon titled Because He Lives.",
+    );
+    const sermonBody = [
+      "### Introduction",
+      "Beloved congregation, on the first day of the week the tomb stood empty and hope broke into history.",
+      "### Point 1: The Empty Tomb",
+      "Imagine a traveler walking through darkness when dawn breaks across the horizon with unmistakable clarity.",
+      "### Point 2: The Risen Lord",
+      "Jesus met His doubting disciples with peace, showing His hands and opening the Scriptures in Luke 24.",
+      "### Point 3: Living Commission",
+      "Because He lives, believers walk in steadfast faith, prayer, obedience, and courageous witness every single day.",
+      "Every movement of the resurrection narrative anchors Christian preaching in verified eyewitness testimony, pastoral compassion, and daily spiritual transformation across every generation of the church. ".repeat(26),
+      "### Closing Prayer",
+      "Lord Jesus, thank You for conquering death and walking with us forever. Amen.",
+    ].join("\n\n");
+    const mockT14 = `## 1. Verbatim\n> In the end of the sabbath (Matthew 28:1)\n\n## 2. Witnesses\nThe four Gospels attest the women and disciples as primary witnesses to the empty tomb and risen Christ.\n\n## 3. Comparison\nMatthew, Mark, Luke, and John converge on the empty tomb at dawn.\n\n**## 4. Because He Lives**\n\n${sermonBody}`;
+    const t14Val = validateBibleTaskCompletion({ decomposition: decomp, responseMarkdown: mockT14, requiredCanonicalRefs: ["Matthew 28:1"] });
+    const taskSermonEval = t14Val.taskEvaluations.find((e) => e.id === "Task 4");
+    assert.equal(taskSermonEval?.status, "COMPLETED", "Bold-wrapped **## N.** sermon heading must deterministically score COMPLETED");
   });
 });

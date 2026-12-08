@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   BarChart3,
+  BookOpen,
   Check,
   Copy,
   Download,
@@ -8,15 +9,19 @@ import {
   FileSpreadsheet,
   FileText,
   FolderArchive,
+  GitCompare,
   History,
+  Library,
   Maximize2,
   Minimize2,
   Palette,
   Presentation,
   Printer,
   RefreshCw,
+  RotateCcw,
   Share2,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -117,6 +122,18 @@ export function NoctisArtifactWorkspace({
   const [bkFont, setBkFont] = useState("Calibri");
   const [bkLogoPng, setBkLogoPng] = useState<string | null>(null);
   const [savingBrand, setSavingBrand] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [libraryItems, setLibraryItems] = useState<WorkspaceArtifactSummary[]>([]);
+  const [libQuery, setLibQuery] = useState("");
+  const [libFormat, setLibFormat] = useState("all");
+  const [diffResult, setDiffResult] = useState<{
+    fromVersion: number;
+    toVersion: number;
+    addedLines: number;
+    removedLines: number;
+    lines: Array<{ type: "context" | "add" | "remove"; line: string }>;
+  } | null>(null);
+  const [buildingMinistryZip, setBuildingMinistryZip] = useState(false);
 
   useEffect(() => {
     if (!active) return;
@@ -194,12 +211,104 @@ export function NoctisArtifactWorkspace({
   };
 
   const handleLoadVersions = async () => {
-    setShowVersions((v) => !v);
+    const next = !showVersions;
+    setShowVersions(next);
+    setDiffResult(null);
+    if (next) {
+      try {
+        const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/versions`);
+        const data = await res.json();
+        if (data?.ok && Array.isArray(data.versions)) setVersions(data.versions);
+      } catch {}
+    }
+  };
+
+  const handleLoadDiff = async (fromV: number, toV: number) => {
     try {
-      const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/versions`);
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/diff?from=${fromV}&to=${toV}`);
       const data = await res.json();
-      if (data?.ok && Array.isArray(data.versions)) setVersions(data.versions);
+      if (data?.ok && data.diff) setDiffResult(data.diff);
     } catch {}
+  };
+
+  const handleRestoreVersion = async (targetV: number) => {
+    setStatusMsg(`Restoring verified snapshot from v${targetV}…`);
+    try {
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: targetV }),
+      });
+      const data = await res.json();
+      if (data?.ok && data.artifact) {
+        onArtifactUpdated?.(data.artifact);
+        setStatusMsg(`Restored v${targetV} as new verified v${data.artifact.version}`);
+        setShowVersions(false);
+        setDiffResult(null);
+      }
+    } catch {
+      setStatusMsg("Restore failed.");
+    }
+  };
+
+  const handleFetchLibrary = async (q = libQuery, fmt = libFormat) => {
+    try {
+      const params = new URLSearchParams();
+      if (q.trim()) params.set("q", q.trim());
+      if (fmt && fmt !== "all") params.set("format", fmt);
+      const res = await fetch(`/api/artifacts/library?${params.toString()}`);
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.artifacts)) setLibraryItems(data.artifacts);
+    } catch {}
+  };
+
+  const handleToggleLibrary = async () => {
+    const next = !showLibrary;
+    setShowLibrary(next);
+    if (next) await handleFetchLibrary(libQuery, libFormat);
+  };
+
+  const handleDeleteFromLibrary = async (id: string) => {
+    try {
+      await fetch(`/api/artifacts/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setLibraryItems((prev) => prev.filter((item) => item.id !== id));
+    } catch {}
+  };
+
+  const handleRevokeShare = async (id: string) => {
+    try {
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(id)}/share`, { method: "DELETE" });
+      if (res.ok) {
+        setLibraryItems((prev) => prev.map((it) => (it.id === id ? { ...it, sharedToken: null } : it)));
+        setStatusMsg("Share link revoked");
+      }
+    } catch {}
+  };
+
+  const handleBuildMinistryPackageZip = async () => {
+    setBuildingMinistryZip(true);
+    setStatusMsg("Compiling 6-file Complete Ministry & Teaching Package ZIP…");
+    try {
+      const res = await fetch("/api/artifacts/ministry-package", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: active.title,
+          title: `${active.title} — Complete Ministry Package`,
+          sermonMarkdown: sourceContent || previewText,
+        }),
+      });
+      const data = await res.json();
+      if (data?.ok && data.artifact) {
+        onArtifactUpdated?.(data.artifact);
+        onSelectArtifact(data.artifact.id);
+        setStatusMsg(`Ministry ZIP ready (${data.manifest?.length || 6} files verified)`);
+      }
+    } catch {
+      setStatusMsg("Ministry ZIP packaging failed.");
+    } finally {
+      setBuildingMinistryZip(false);
+    }
   };
 
   const handleToggleBrandStudio = async () => {
@@ -411,6 +520,15 @@ export function NoctisArtifactWorkspace({
         </button>
         <button
           type="button"
+          onClick={handleToggleLibrary}
+          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ${
+            showLibrary ? "bg-cyan-600 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+          }`}
+        >
+          <Library className="h-3.5 w-3.5" /> Library
+        </button>
+        <button
+          type="button"
           onClick={handleToggleBrandStudio}
           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ${
             showBrandStudio ? "bg-violet-600 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
@@ -418,6 +536,16 @@ export function NoctisArtifactWorkspace({
         >
           <Palette className="h-3.5 w-3.5" /> Brand Kit
         </button>
+        {String(active.domain || "").toUpperCase().includes("BIBLE") && active.format !== "zip" && (
+          <button
+            type="button"
+            disabled={buildingMinistryZip}
+            onClick={handleBuildMinistryPackageZip}
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-600/30 border border-amber-500/40 px-2.5 py-1.5 font-medium text-amber-200 hover:bg-amber-600/50 disabled:opacity-50"
+          >
+            <BookOpen className="h-3.5 w-3.5" /> {buildingMinistryZip ? "Packing…" : "Ministry ZIP"}
+          </button>
+        )}
         <button
           type="button"
           onClick={handleShare}
@@ -545,21 +673,162 @@ export function NoctisArtifactWorkspace({
         </div>
       )}
 
-      {/* Version History Drawer */}
+      {/* Artifact Library Drawer (PostgreSQL Saved Artifacts + Share Manager) */}
+      {showLibrary && (
+        <div className="border-b border-slate-800 bg-slate-900/95 px-4 py-3 space-y-2.5 text-xs max-h-64 overflow-y-auto">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold uppercase tracking-wider text-[11px] text-cyan-300">
+              Saved Artifact Library (PostgreSQL)
+            </span>
+            <button type="button" onClick={() => setShowLibrary(false)} className="text-slate-400 hover:text-white">
+              ✕
+            </button>
+          </div>
+          <div className="flex gap-1.5">
+            <input
+              value={libQuery}
+              onChange={(e) => {
+                setLibQuery(e.target.value);
+                void handleFetchLibrary(e.target.value, libFormat);
+              }}
+              placeholder="Search saved artifacts…"
+              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white"
+            />
+            <select
+              value={libFormat}
+              onChange={(e) => {
+                setLibFormat(e.target.value);
+                void handleFetchLibrary(libQuery, e.target.value);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+            >
+              <option value="all">All</option>
+              <option value="docx">DOCX</option>
+              <option value="pdf">PDF</option>
+              <option value="pptx">PPTX</option>
+              <option value="xlsx">XLSX</option>
+              <option value="html">HTML</option>
+              <option value="zip">ZIP</option>
+            </select>
+          </div>
+          {libraryItems.length === 0 ? (
+            <p className="text-slate-500">No saved artifacts matching filter.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {libraryItems.slice(0, 15).map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onArtifactUpdated?.(item);
+                      onSelectArtifact(item.id);
+                      setShowLibrary(false);
+                    }}
+                    className="min-w-0 text-left flex-1"
+                  >
+                    <div className="truncate font-medium text-slate-200">{item.fileName}</div>
+                    <div className="text-[10px] text-slate-400">
+                      {item.format.toUpperCase()} · v{item.version} · {(item.sizeBytes / 1024).toFixed(1)} KB
+                      {item.sharedToken ? " · Shared" : ""}
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {item.sharedToken && (
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeShare(item.id)}
+                        className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-amber-500/30"
+                      >
+                        Revoke
+                      </button>
+                    )}
+                    <a
+                      href={item.downloadUrl}
+                      download={item.fileName}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                      title="Download"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteFromLibrary(item.id)}
+                      className="rounded p-1 text-slate-400 hover:bg-rose-950 hover:text-rose-300"
+                      title="Delete"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Version History & Line Diff Viewer Drawer */}
       {showVersions && (
-        <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 max-h-40 overflow-y-auto space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Revision History</div>
+        <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 max-h-64 overflow-y-auto space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Revision History &amp; Diff</span>
+            {versions.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => handleLoadDiff(versions[1]!.version, versions[0]!.version)}
+                className="inline-flex items-center gap-1 rounded bg-blue-600/30 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-600/50"
+              >
+                <GitCompare className="h-3 w-3" /> Diff v{versions[1]!.version} → v{versions[0]!.version}
+              </button>
+            )}
+          </div>
           {versions.length === 0 ? (
             <p className="text-xs text-slate-500">v{active.version} — Verified initial release</p>
           ) : (
             versions.map((v) => (
-              <div key={v.version} className="flex items-center justify-between text-xs text-slate-300 border-b border-slate-800/60 pb-1">
-                <span>
+              <div key={v.version} className="flex items-center justify-between gap-2 text-xs text-slate-300 border-b border-slate-800/60 pb-1">
+                <span className="truncate">
                   <strong className="text-blue-300">v{v.version}</strong> · {v.changeNote}
                 </span>
-                <span className="text-[10px] text-slate-500 font-mono">{v.sha256.slice(0, 8)}</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] text-slate-500 font-mono">{v.sha256.slice(0, 8)}</span>
+                  {v.version !== active.version && (
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreVersion(v.version)}
+                      className="inline-flex items-center gap-0.5 rounded bg-emerald-600/25 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-600/40"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" /> Restore
+                    </button>
+                  )}
+                </div>
               </div>
             ))
+          )}
+          {diffResult && (
+            <div className="rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-[11px] space-y-0.5 max-h-36 overflow-y-auto">
+              <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1 border-b border-slate-800">
+                <span>Diff v{diffResult.fromVersion} → v{diffResult.toVersion}</span>
+                <span>
+                  <span className="text-emerald-400">+{diffResult.addedLines}</span>{" "}
+                  <span className="text-rose-400">-{diffResult.removedLines}</span>
+                </span>
+              </div>
+              {diffResult.lines.slice(0, 60).map((d, idx) => (
+                <div
+                  key={idx}
+                  className={
+                    d.type === "add"
+                      ? "bg-emerald-950/60 text-emerald-300 px-1"
+                      : d.type === "remove"
+                        ? "bg-rose-950/60 text-rose-300 px-1"
+                        : "text-slate-400 px-1"
+                  }
+                >
+                  {d.type === "add" ? "+ " : d.type === "remove" ? "- " : "  "}
+                  {d.line}
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

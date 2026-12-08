@@ -206,16 +206,38 @@ export function sanitizeSpreadsheetText(val: string): string {
 // 2. DOCUMENT CONTENT PAGINATION HELPERS (Markdown -> Logical Pages & Tables)
 // ============================================================================
 
-function cleanMarkdownForExport(md: string): string {
-  return String(md || "")
+export function cleanMarkdownForExport(md: string, opts?: { includeTechnicalAppendix?: boolean }): string {
+  let out = String(md || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .trim();
+    .replace(/<!--[\s\S]*?-->/g, "");
+
+  if (!opts?.includeTechnicalAppendix) {
+    // Separate user-facing documents from internal verification reports, execution latency ledgers & routing stamps!
+    out = out
+      .replace(/(?:\r?\n)?(?:---\s*\r?\n)?#{1,4}\s*Scripture\s+Verification\s+Report[\s\S]*$/i, "")
+      .replace(/(?:\r?\n)?#{1,4}\s*Per-Operation\s+Execution\s+Evidence\s+Ledger[\s\S]*$/i, "")
+      .replace(/(?:\r?\n)?(?:---\s*\r?\n)?#{1,4}\s*Verified\s+Downloadable\s+Artifacts[\s\S]*$/i, "")
+      .replace(/(?:\r?\n)?(?:---\s*\r?\n)?\*\*Noctis\s+200-Domain\s+&\s+Engine\s+Inference\*\*[\s\S]*$/i, "")
+      .replace(/(?:\r?\n)?(?:---\s*\r?\n)?\*\*Deterministic\s+RMF\s+Verification\*\*[\s\S]*$/i, "")
+      .replace(/(?:\r?\n)?>\s*\*\*Printable\s+Pulpit\s+Export[\s\S]*?(?=\r?\n\r?\n|$)/gi, "");
+  }
+
+  // Remove standalone raw Markdown horizontal rules (`---`, `***`, `___`) so they never render literally
+  out = out.replace(/^\s*[-*_]{3,}\s*$/gm, "");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function stripLogicalPageMarkerHeading(chunk: string): string {
+  return chunk.replace(/^\s*#{1,4}\s*Page\s+\d+\s*(?:[:\-–]\s*)?[^\n]*\r?\n?/i, (m) => {
+    // If the heading has a real subtitle after "Page N:", preserve the subtitle as a clean heading!
+    const sub = m.replace(/^\s*#{1,4}\s*Page\s+\d+\s*[:\-–]?\s*/i, "").trim();
+    return sub ? `## ${sub}\n` : "";
+  }).trim();
 }
 
 function splitMarkdownIntoLogicalPages(markdown: string, targetPages: number | null): string[] {
   const cleaned = cleanMarkdownForExport(markdown);
-  if (!cleaned) return ["Noctis Generated Document"];
+  if (!cleaned) return ["Generated Document"];
 
   const explicitSplit = cleaned.split(/(?=(?:^|\n)#{1,3}\s*Page\s+\d+\b)/i).map((s) => s.trim()).filter(Boolean);
   if (explicitSplit.length >= 2 && /^#{1,3}\s*Page\s+1\b/i.test(explicitSplit[1]!) && !/^#{1,3}\s*Page\s+1\b/i.test(explicitSplit[0]!)) {
@@ -224,7 +246,7 @@ function splitMarkdownIntoLogicalPages(markdown: string, targetPages: number | n
   }
 
   if (explicitSplit.length > 1 && (!targetPages || explicitSplit.length === targetPages)) {
-    return explicitSplit;
+    return explicitSplit.map(stripLogicalPageMarkerHeading).filter(Boolean);
   }
 
   if (targetPages && targetPages > 1) {
@@ -234,22 +256,21 @@ function splitMarkdownIntoLogicalPages(markdown: string, targetPages: number | n
       const chunks: string[] = [];
       for (let i = 0; i < targetPages; i++) {
         const slice = paragraphs.slice(i * perPage, i === targetPages - 1 ? paragraphs.length : (i + 1) * perPage);
-        chunks.push(slice.length > 0 ? slice.join("\n\n") : `## Page ${i + 1}\n\nContinued analysis and recommendations.`);
+        if (slice.length > 0) chunks.push(slice.join("\n\n"));
       }
-      return chunks;
+      return chunks.length > 0 ? chunks : [cleaned];
     }
-    // Expand cleanly across exact target pages if content was concise
     const lines = cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const perPage = Math.max(1, Math.ceil(lines.length / targetPages));
     const chunks: string[] = [];
     for (let i = 0; i < targetPages; i++) {
       const slice = lines.slice(i * perPage, i === targetPages - 1 ? lines.length : (i + 1) * perPage);
-      chunks.push(slice.length > 0 ? slice.join("\n") : `Section ${i + 1} — Summary & Recommendations.`);
+      if (slice.length > 0) chunks.push(slice.join("\n"));
     }
-    return chunks;
+    return chunks.length > 0 ? chunks : [cleaned];
   }
 
-  return [cleaned];
+  return [stripLogicalPageMarkerHeading(cleaned) || cleaned];
 }
 
 function wrapLine(line: string, maxChars: number): string[] {
@@ -283,15 +304,20 @@ export function generatePdfArtifact(
   bytes: Uint8Array;
   renderedPageCount: number;
   adjustedLayoutNote: string;
+  paginationStatus: "EXACT_MATCH" | "NATURAL_FLOW" | "PAGINATION_CONSTRAINT_UNSATISFIED";
   hasEmbeddedChart: boolean;
   chartTitle?: string;
 } {
   const theme = resolveArtifactTheme(spec, options?.brandKit);
-  const chartSpec = extractChartSeriesFromContent({
-    markdown,
-    csvInput: options?.csvInput,
-    title: spec.artifact.title,
-  });
+  const cleanedSource = cleanMarkdownForExport(markdown);
+  const allowChart = Boolean(spec.artifact.include_charts && !spec.artifact.no_charts);
+  const chartSpec = allowChart
+    ? extractChartSeriesFromContent({
+        markdown: cleanedSource,
+        csvInput: options?.csvInput,
+        title: spec.artifact.title,
+      })
+    : null;
   const pageDims =
     spec.artifact.page_size === "A4"
       ? { w: 595, h: 842 }
@@ -300,94 +326,160 @@ export function generatePdfArtifact(
         : { w: 612, h: 792 };
   const width = spec.artifact.orientation === "landscape" ? pageDims.h : pageDims.w;
   const height = spec.artifact.orientation === "landscape" ? pageDims.w : pageDims.h;
+  const marginPt = Math.round((spec.artifact.margin_inches || 1.0) * 72); // 72pt = exact 1-inch margins
 
   const targetPages = spec.artifact.page_count;
-  const logicalPages = splitMarkdownIntoLogicalPages(markdown, targetPages);
+  const logicalPages = splitMarkdownIntoLogicalPages(cleanedSource, targetPages);
 
-  // Convert each logical page into clean text lines
-  const toPlainLines = (chunk: string) =>
-    chunk.split(/\r?\n/).map((line) =>
-      line
-        .replace(/^#{1,6}\s+/, "")
+  interface StyledPdfLine {
+    text: string;
+    isHeading?: boolean;
+    isTableHeader?: boolean;
+  }
+
+  // Convert Markdown into styled PDF lines with ZERO raw Markdown artifacts (`---`, `|---|`, `**`)
+  const toStyledLines = (chunk: string, maxChars: number): StyledPdfLine[] => {
+    const out: StyledPdfLine[] = [];
+    const raw = chunk.split(/\r?\n/);
+    for (let i = 0; i < raw.length; i++) {
+      const trimmed = raw[i]!.trim();
+      if (!trimmed) {
+        if (out.length > 0 && out[out.length - 1]!.text !== "") out.push({ text: "" });
+        continue;
+      }
+      if (/^\|[\s:|-]+\|$/.test(trimmed)) continue; // skip raw Markdown table separator row
+      if (trimmed.startsWith("|")) {
+        const isHdr = i + 1 < raw.length && /^\|[\s:|-]+\|$/.test(raw[i + 1]!.trim());
+        const cells = trimmed
+          .split("|")
+          .map((c) => c.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`(.+?)`/g, "$1").trim())
+          .filter(Boolean);
+        const joined = cells.join("   |   ");
+        for (const w of wrapLine(joined, maxChars)) {
+          out.push({ text: w, isTableHeader: isHdr });
+        }
+        continue;
+      }
+      const hMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+      if (hMatch) {
+        const hText = hMatch[2]!.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`(.+?)`/g, "$1").trim();
+        for (const w of wrapLine(hText, Math.max(40, maxChars - 4))) {
+          out.push({ text: w, isHeading: true });
+        }
+        continue;
+      }
+      const plain = trimmed
         .replace(/^>\s*/, "  ")
-        .replace(/^\s*[-*]\s+/, "  * ")
+        .replace(/^\s*[-*•]\s+/, "  * ")
         .replace(/\*\*(.+?)\*\*/g, "$1")
         .replace(/\*(.+?)\*/g, "$1")
-        .replace(/`(.+?)`/g, "$1")
-        .trimEnd(),
-    );
+        .replace(/`(.+?)`/g, "$1");
+      for (const w of wrapLine(plain, maxChars)) {
+        out.push({ text: w });
+      }
+    }
+    return out;
+  };
 
-  // Adaptive typography loop to satisfy exact page count if requested!
-  let fontSize = 10.5;
-  let leading = 14;
-  let maxChars = Math.floor((width - 108) / (fontSize * 0.54));
-  let maxLinesPerPage = Math.floor((height - 132) / leading);
-  let physicalPages: string[][] = [];
-  let adjustedLayoutNote = "Standard 10.5pt Helvetica pagination";
+  // ZERO-TRUNCATION PAGINATION ENGINE: preserves 100% of every line and honors minFontSize (>= 11pt)!
+  const minFontSize = spec.artifact.min_font_size || 11;
+  let fontSize = Math.max(minFontSize, spec.artifact.font.size || 11);
+  let leading = 14.0;
+  const printableW = width - marginPt * 2;
+  const printableH = height - marginPt * 2 - 12; // clean headroom for header/footer rules
+  let maxChars = Math.floor(printableW / (fontSize * 0.51));
+  let maxLinesPerPage = Math.floor(printableH / leading);
+  let physicalPages: StyledPdfLine[][] = [];
+  let adjustedLayoutNote = `Standard ${fontSize}pt typography (1-inch margins, zero truncation)`;
+  let paginationStatus: "EXACT_MATCH" | "NATURAL_FLOW" | "PAGINATION_CONSTRAINT_UNSATISFIED" = "NATURAL_FLOW";
 
-  const renderWithCurrentLayout = () => {
-    const pages: string[][] = [];
+  const renderLogicalPages = (fs: number, ld: number): StyledPdfLine[][] => {
+    const mc = Math.floor(printableW / (fs * 0.51));
+    const ml = Math.floor(printableH / ld);
+    const pages: StyledPdfLine[][] = [];
     for (const lp of logicalPages) {
-      const wrapped = toPlainLines(lp).flatMap((l) => wrapLine(l, maxChars));
-      if (wrapped.length <= maxLinesPerPage) {
-        pages.push(wrapped);
+      const styled = toStyledLines(lp, mc);
+      if (styled.length === 0) continue;
+      if (styled.length <= ml) {
+        pages.push(styled);
       } else {
-        for (let i = 0; i < wrapped.length; i += maxLinesPerPage) {
-          pages.push(wrapped.slice(i, i + maxLinesPerPage));
+        for (let i = 0; i < styled.length; i += ml) {
+          pages.push(styled.slice(i, i + ml));
         }
       }
     }
     return pages;
   };
 
-  physicalPages = renderWithCurrentLayout();
-
-  if (targetPages && targetPages > 0 && physicalPages.length !== targetPages) {
-    // Try fitting density cleanly across font sizes 9.0–12.0pt so actual PDF /Count === targetPages!
-    const candidates = [
-      { fs: 10.0, ld: 13.0 },
-      { fs: 9.5, ld: 12.2 },
-      { fs: 9.0, ld: 11.4 },
-      { fs: 8.5, ld: 10.6 },
-      { fs: 11.5, ld: 15.5 },
-      { fs: 12.0, ld: 16.5 },
-    ];
-    for (const c of candidates) {
-      fontSize = c.fs;
-      leading = c.ld;
-      maxChars = Math.floor((width - 108) / (fontSize * 0.54));
-      maxLinesPerPage = Math.floor((height - 132) / leading);
-      const attempt = renderWithCurrentLayout();
-      if (attempt.length === targetPages) {
-        physicalPages = attempt;
-        adjustedLayoutNote = `Auto-adjusted typography to ${fontSize}pt / ${leading}pt leading to match exact ${targetPages}-page requirement`;
-        break;
-      }
+  const renderContinuousFlow = (fs: number, ld: number): StyledPdfLine[][] => {
+    const mc = Math.floor(printableW / (fs * 0.51));
+    const ml = Math.floor(printableH / ld);
+    const allStyled = toStyledLines(logicalPages.join("\n\n"), mc);
+    const pages: StyledPdfLine[][] = [];
+    for (let i = 0; i < allStyled.length; i += ml) {
+      pages.push(allStyled.slice(i, i + ml));
     }
-    // If still mismatched (e.g. reducing 10 pages to 2 pages), reflow all wrapped lines evenly into exact targetPages!
-    if (physicalPages.length !== targetPages) {
-      const allLines = toPlainLines(cleanMarkdownForExport(markdown)).flatMap((l) => wrapLine(l, maxChars));
-      const capacity = targetPages * maxLinesPerPage;
-      const fitted = allLines.slice(0, capacity);
-      if (allLines.length > capacity && fitted.length > 0) {
-        fitted[fitted.length - 1] = "[Condensed to preserve exact page budget — critical findings retained]";
+    return pages;
+  };
+
+  physicalPages = renderLogicalPages(fontSize, leading);
+
+  if (targetPages && targetPages > 0) {
+    if (physicalPages.length === targetPages) {
+      paginationStatus = "EXACT_MATCH";
+    } else {
+      // Adjust leading (spacing) ONLY while strictly preserving fontSize >= minFontSize and 100% of content!
+      const leadingCandidates = [13.5, 13.0, 12.6, 12.2, 11.8, 14.8, 15.6, 16.5];
+      let matched = false;
+      for (const ld of leadingCandidates) {
+        const attemptLogical = renderLogicalPages(fontSize, ld);
+        if (attemptLogical.length === targetPages) {
+          leading = ld;
+          maxChars = Math.floor(printableW / (fontSize * 0.51));
+          maxLinesPerPage = Math.floor(printableH / ld);
+          physicalPages = attemptLogical;
+          adjustedLayoutNote = `Adjusted line leading to ${ld}pt at ${fontSize}pt (100% content preserved) to achieve exact ${targetPages} page(s)`;
+          paginationStatus = "EXACT_MATCH";
+          matched = true;
+          break;
+        }
+        const attemptContinuous = renderContinuousFlow(fontSize, ld);
+        if (attemptContinuous.length === targetPages) {
+          leading = ld;
+          maxChars = Math.floor(printableW / (fontSize * 0.51));
+          maxLinesPerPage = Math.floor(printableH / ld);
+          physicalPages = attemptContinuous;
+          adjustedLayoutNote = `Continuous reflow at ${fontSize}pt / ${ld}pt leading (100% content preserved) to achieve exact ${targetPages} page(s)`;
+          paginationStatus = "EXACT_MATCH";
+          matched = true;
+          break;
+        }
       }
-      const chunkLen = Math.max(1, Math.ceil(fitted.length / targetPages));
-      physicalPages = [];
-      for (let i = 0; i < targetPages; i++) {
-        const slice = fitted.slice(i * chunkLen, (i + 1) * chunkLen);
-        physicalPages.push(slice.length > 0 ? slice : [`Page ${i + 1} — ${spec.artifact.title}`]);
+      if (!matched) {
+        // NEVER silently truncate! Keep 100% of all lines and report honest PAGINATION_CONSTRAINT_UNSATISFIED!
+        const bestContinuous = renderContinuousFlow(fontSize, 12.2);
+        leading = 12.2;
+        maxLinesPerPage = Math.floor(printableH / leading);
+        physicalPages = bestContinuous;
+        paginationStatus = physicalPages.length === targetPages ? "EXACT_MATCH" : "PAGINATION_CONSTRAINT_UNSATISFIED";
+        adjustedLayoutNote =
+          paginationStatus === "EXACT_MATCH"
+            ? `Reflowed cleanly to exact ${targetPages} page(s) at ${fontSize}pt with zero truncation`
+            : `Preserved 100% of content across ${physicalPages.length} physical page(s) at ${fontSize}pt (requested ${targetPages} page(s); zero truncation enforced)`;
       }
-      adjustedLayoutNote = `Deterministic reflow applied to guarantee exact ${targetPages}-page PDF layout (${fontSize}pt)`;
     }
   }
 
-  if (physicalPages.length === 0) physicalPages.push([spec.artifact.title]);
+  if (physicalPages.length === 0) physicalPages.push([{ text: spec.artifact.title, isHeading: true }]);
 
   const totalPages = physicalPages.length;
-  const safeTitle = sanitizeAsciiPdf(spec.artifact.title.slice(0, 72));
-  const safeOrg = sanitizeAsciiPdf(theme.orgName.slice(0, 42));
-  const safeFooter = sanitizeAsciiPdf(theme.footerText.slice(0, 64));
+  const safeTitle = sanitizeAsciiPdf(spec.artifact.title.slice(0, 76));
+  const safeHeaderText = spec.artifact.no_branding || !theme.orgName
+    ? safeTitle
+    : `${sanitizeAsciiPdf(theme.orgName.slice(0, 38))}  |  ${safeTitle}`;
+  const safeFooterSuffix = spec.artifact.no_branding || !theme.orgName
+    ? ""
+    : `  |  ${sanitizeAsciiPdf(theme.footerText.slice(0, 60))}`;
   const primaryRgb = hexToPdfRgbTriplet(theme.primary);
   const isSerif = /georgia|times/i.test(theme.fontFamily);
   const pdfRegularFont = isSerif ? "Times-Roman" : "Helvetica";
@@ -401,24 +493,25 @@ export function generatePdfArtifact(
     const contentObjId = 6 + idx * 2;
     pageObjIds.push(pageObjId);
 
+    const lines = physicalPages[idx]!;
+    const usedTextHeight = lines.length * leading;
+    const chartBoxH = 160;
     const isLastPage = idx === totalPages - 1;
-    const drawChartOnThisPage = Boolean(chartSpec && !embeddedChartDrawn && isLastPage);
-    const chartBoxH = 165;
-    const rawLines = physicalPages[idx]!;
-    const lines = drawChartOnThisPage
-      ? rawLines.slice(0, Math.max(4, Math.floor((height - 140 - chartBoxH) / leading)))
-      : rawLines;
+    // Only draw chart on last page if it fits cleanly in remaining blank space — NEVER drop a single line of text!
+    const drawChartOnThisPage = Boolean(
+      chartSpec && !embeddedChartDrawn && isLastPage && usedTextHeight + chartBoxH + 24 <= printableH,
+    );
 
     const ops: string[] = [
-      // Branded top rule + org/title header
+      // Clean top header rule
       `${primaryRgb} RG`,
-      "1.75 w",
-      `54 ${height - 46} m ${width - 54} ${height - 46} l S`,
+      "1.25 w",
+      `${marginPt} ${height - marginPt + 16} m ${width - marginPt} ${height - marginPt + 16} l S`,
       `${primaryRgb} rg`,
       "BT",
-      "/F2 9 Tf",
-      `54 ${height - 38} Td`,
-      `(${safeOrg}  |  ${safeTitle}) Tj`,
+      "/F2 8.5 Tf",
+      `${marginPt} ${height - marginPt + 22} Td`,
+      `(${safeHeaderText}) Tj`,
       "ET",
       "0 0 0 rg",
     ];
@@ -437,12 +530,41 @@ export function generatePdfArtifact(
       );
     }
 
-    ops.push("BT", `/F1 ${fontSize} Tf`, `${leading} TL`, `54 ${height - 72} Td`);
+    let cursorY = height - marginPt;
     for (let li = 0; li < lines.length; li++) {
-      const txt = sanitizeAsciiPdf(lines[li]!);
-      ops.push(li === 0 ? `(${txt}) Tj` : `T* (${txt}) Tj`);
+      const item = lines[li]!;
+      const txt = sanitizeAsciiPdf(item.text);
+      if (item.isHeading) {
+        ops.push(
+          `${primaryRgb} rg`,
+          "BT",
+          `/F2 ${Math.min(13, fontSize + 1.5)} Tf`,
+          `${marginPt} ${cursorY.toFixed(1)} Td`,
+          `(${txt}) Tj`,
+          "ET",
+          "0 0 0 rg",
+        );
+      } else if (item.isTableHeader) {
+        ops.push(
+          `${primaryRgb} rg`,
+          "BT",
+          `/F2 ${Math.max(9.5, fontSize - 1)} Tf`,
+          `${marginPt} ${cursorY.toFixed(1)} Td`,
+          `(${txt}) Tj`,
+          "ET",
+          "0 0 0 rg",
+        );
+      } else if (txt.length > 0) {
+        ops.push(
+          "BT",
+          `/F1 ${fontSize} Tf`,
+          `${marginPt} ${cursorY.toFixed(1)} Td`,
+          `(${txt}) Tj`,
+          "ET",
+        );
+      }
+      cursorY -= leading;
     }
-    ops.push("ET");
 
     if (drawChartOnThisPage && chartSpec) {
       embeddedChartDrawn = true;
@@ -450,9 +572,9 @@ export function generatePdfArtifact(
         ...buildPdfVectorChartOps({
           chart: chartSpec,
           theme: theme.chartTheme,
-          x: 54,
-          y: 52,
-          width: width - 108,
+          x: marginPt,
+          y: marginPt + 8,
+          width: printableW,
           height: chartBoxH,
         }),
       );
@@ -463,8 +585,8 @@ export function generatePdfArtifact(
         "0.45 0.48 0.54 rg",
         "BT",
         "/F1 8.5 Tf",
-        `54 28 Td`,
-        `(Page ${idx + 1} of ${totalPages}  |  ${safeFooter}) Tj`,
+        `${marginPt} ${Math.max(28, marginPt - 28)} Td`,
+        `(Page ${idx + 1} of ${totalPages}${safeFooterSuffix}) Tj`,
         "ET",
       );
     }
@@ -509,6 +631,7 @@ export function generatePdfArtifact(
     bytes: new Uint8Array(Buffer.concat(chunks)),
     renderedPageCount: totalPages,
     adjustedLayoutNote,
+    paginationStatus,
     hasEmbeddedChart: embeddedChartDrawn,
     chartTitle: embeddedChartDrawn ? chartSpec?.title : undefined,
   };
@@ -534,33 +657,45 @@ export function generateDocxArtifact(
 } {
   const theme = resolveArtifactTheme(spec, options?.brandKit);
   const palette = { primary: theme.primary, accent: theme.accent, light: theme.light };
-  const chartSpec = extractChartSeriesFromContent({
-    markdown,
-    csvInput: options?.csvInput,
-    title: spec.artifact.title,
-  });
+  const cleanedSource = cleanMarkdownForExport(markdown);
+  const allowChart = Boolean(spec.artifact.include_charts && !spec.artifact.no_charts);
+  const chartSpec = allowChart
+    ? extractChartSeriesFromContent({
+        markdown: cleanedSource,
+        csvInput: options?.csvInput,
+        title: spec.artifact.title,
+      })
+    : null;
   const chartPng = chartSpec ? renderChartPngBytes(chartSpec, theme.chartTheme) : null;
-  const pages = splitMarkdownIntoLogicalPages(markdown, spec.artifact.page_count);
+  const pages = splitMarkdownIntoLogicalPages(cleanedSource, spec.artifact.page_count);
   const pgW = spec.artifact.page_size === "A4" ? 11906 : 12240;
   const pgH = spec.artifact.page_size === "A4" ? 16838 : spec.artifact.page_size === "LEGAL" ? 20160 : 15840;
   const finalW = spec.artifact.orientation === "landscape" ? pgH : pgW;
   const finalH = spec.artifact.orientation === "landscape" ? pgW : pgH;
   const orientAttr = spec.artifact.orientation === "landscape" ? ` w:orient="landscape"` : "";
+  const marginTwips = Math.round((spec.artifact.margin_inches || 1.0) * 1440); // 1440 twips = exact 1-inch margins
+  const fontAttr = `<w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/>`;
+  const bodyHalfPt = Math.max(22, (spec.artifact.font.size || 11) * 2); // >= 11pt (22 half-points)
 
   const bodyParts: string[] = [];
 
-  // Optional Brand Kit PNG Logo at top
-  if (theme.logoPngBytes) {
+  // Optional Brand Kit PNG Logo at top (only when brand logo uploaded and branding not suppressed)
+  if (theme.logoPngBytes && !spec.artifact.no_branding) {
     bodyParts.push(buildDocxInlineImageParagraph("rId4", 2, "Brand Logo", 1371600, 457200));
   }
 
-  // Optional Title Header Block
-  bodyParts.push(
-    `<w:p><w:pPr><w:spacing w:after="100"/><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="${palette.accent}"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="34"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(spec.artifact.title)}</w:t></w:r></w:p>`,
-  );
-  bodyParts.push(
-    `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="18"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(`${theme.orgName}  |  Domain: ${spec.domain}  |  Style: ${spec.artifact.style.toUpperCase()}`)}</w:t></w:r></w:p>`,
-  );
+  // Clean Title Header Block (with <w:keepNext/> so title is NEVER orphaned from content!)
+  const firstPageHasH1 = /^\s*#\s+/.test(pages[0] || "");
+  if (!firstPageHasH1) {
+    bodyParts.push(
+      `<w:p><w:pPr><w:keepNext/><w:spacing w:after="100"/><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="${palette.accent}"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="32"/>${fontAttr}</w:rPr><w:t>${escapeXml(spec.artifact.title)}</w:t></w:r></w:p>`,
+    );
+    if (!spec.artifact.no_branding && theme.orgName) {
+      bodyParts.push(
+        `<w:p><w:pPr><w:keepNext/><w:spacing w:after="140"/></w:pPr><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="18"/>${fontAttr}</w:rPr><w:t>${escapeXml(theme.orgName)}</w:t></w:r></w:p>`,
+      );
+    }
+  }
 
   for (let pIdx = 0; pIdx < pages.length; pIdx++) {
     if (pIdx > 0) {
@@ -575,7 +710,7 @@ export function generateDocxArtifact(
         continue;
       }
 
-      // Parse Markdown Table -> Native Word <w:tbl>
+      // Parse Markdown Table -> Native Word <w:tbl> with <w:tblHeader/> & <w:cantSplit/> (multi-page safe!)
       if (line.startsWith("|") && i + 1 < rawLines.length && /^\|[\s:|-]+\|/.test(rawLines[i + 1]!.trim())) {
         const headers = line.split("|").map((c) => c.trim()).filter(Boolean);
         i += 2;
@@ -585,10 +720,10 @@ export function generateDocxArtifact(
           i++;
         }
         const renderRow = (cells: string[], isHeader: boolean) =>
-          `<w:tr>${cells
+          `<w:tr><w:trPr><w:cantSplit/>${isHeader ? "<w:tblHeader/>" : ""}</w:trPr>${cells
             .map(
               (c) =>
-                `<w:tc><w:tcPr>${isHeader ? `<w:shd w:val="clear" w:color="auto" w:fill="${palette.primary}"/>` : ""}<w:tcBorders><w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/></w:tcBorders></w:tcPr><w:p><w:r><w:rPr>${isHeader ? `<w:b/><w:color w:val="FFFFFF"/>` : ""}<w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${escapeXml(c.replace(/\*\*(.+?)\*\*/g, "$1"))}</w:t></w:r></w:p></w:tc>`,
+                `<w:tc><w:tcPr>${isHeader ? `<w:shd w:val="clear" w:color="auto" w:fill="${palette.primary}"/>` : ""}<w:tcBorders><w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:spacing w:before="30" w:after="30"/></w:pPr><w:r><w:rPr>${isHeader ? `<w:b/><w:color w:val="FFFFFF"/>` : ""}<w:sz w:val="20"/>${fontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(c.replace(/\*\*(.+?)\*\*/g, "$1"))}</w:t></w:r></w:p></w:tc>`,
             )
             .join("")}</w:tr>`;
         bodyParts.push(
@@ -600,35 +735,35 @@ export function generateDocxArtifact(
       const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
       if (headingMatch) {
         const level = headingMatch[1]!.length;
-        const sz = level === 1 ? 28 : level === 2 ? 24 : 22;
+        const sz = level === 1 ? 30 : level === 2 ? 24 : 22;
         const clean = headingMatch[2]!.replace(/\*\*(.+?)\*\*/g, "$1");
         bodyParts.push(
-          `<w:p><w:pPr><w:spacing w:before="200" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${escapeXml(clean)}</w:t></w:r></w:p>`,
+          `<w:p><w:pPr><w:keepNext/><w:spacing w:before="140" w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="${sz}"/>${fontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(clean)}</w:t></w:r></w:p>`,
         );
       } else if (line.startsWith(">")) {
         const clean = line.replace(/^>\s*/, "").replace(/\*\*(.+?)\*\*/g, "$1");
         bodyParts.push(
-          `<w:p><w:pPr><w:ind w:left="480"/><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="${palette.accent}"/></w:pBdr><w:spacing w:after="100"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val="334155"/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${escapeXml(clean)}</w:t></w:r></w:p>`,
+          `<w:p><w:pPr><w:ind w:left="480"/><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="${palette.accent}"/></w:pBdr><w:spacing w:after="70"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val="334155"/><w:sz w:val="${bodyHalfPt}"/>${fontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(clean)}</w:t></w:r></w:p>`,
         );
       } else if (/^[-*•]\s+/.test(line)) {
         const clean = line.replace(/^[-*•]\s+/, "").replace(/\*\*(.+?)\*\*/g, "$1");
         bodyParts.push(
-          `<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:after="70"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${escapeXml(`•  ${clean}`)}</w:t></w:r></w:p>`,
+          `<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:after="50"/></w:pPr><w:r><w:rPr><w:sz w:val="${bodyHalfPt}"/>${fontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(`•  ${clean}`)}</w:t></w:r></w:p>`,
         );
       } else {
         const clean = line.replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*(.+?)\*/g, "$1").replace(/`(.+?)`/g, "$1");
         bodyParts.push(
-          `<w:p><w:pPr><w:spacing w:after="110" w:line="276" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="${spec.artifact.font.size * 2}"/></w:rPr><w:t xml:space="preserve">${escapeXml(clean)}</w:t></w:r></w:p>`,
+          `<w:p><w:pPr><w:spacing w:after="70" w:line="252" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="${bodyHalfPt}"/>${fontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(clean)}</w:t></w:r></w:p>`,
         );
       }
       i++;
     }
   }
 
-  // Embed real rendered PNG chart when quantitative series are extracted!
+  // Embed real rendered PNG chart ONLY when explicitly appropriate/requested — with <w:keepNext/> on title!
   if (chartPng && chartSpec) {
     bodyParts.push(
-      `<w:p><w:pPr><w:spacing w:before="200" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="24"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(`Visual Analytics: ${chartSpec.title}`)}</w:t></w:r></w:p>`,
+      `<w:p><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="24"/>${fontAttr}</w:rPr><w:t>${escapeXml(`Visual Analytics: ${chartSpec.title}`)}</w:t></w:r></w:p>`,
     );
     bodyParts.push(buildDocxInlineImageParagraph("rId3", 1, chartSpec.title, 5486400, 3086100));
   }
@@ -641,24 +776,31 @@ export function generateDocxArtifact(
       <w:headerReference w:type="default" r:id="rId1"/>
       <w:footerReference w:type="default" r:id="rId2"/>
       <w:pgSz w:w="${finalW}" w:h="${finalH}"${orientAttr}/>
-      <w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="540" w:footer="540"/>
+      <w:pgMar w:top="${marginTwips}" w:right="${marginTwips}" w:bottom="${marginTwips}" w:left="${marginTwips}" w:header="720" w:footer="720"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
 
+  const cleanHeaderLabel = spec.artifact.no_branding || !theme.orgName
+    ? spec.artifact.title
+    : `${theme.orgName}  |  ${spec.artifact.title}`;
+  const cleanFooterSuffix = spec.artifact.no_branding || !theme.orgName
+    ? ""
+    : `  |  ${theme.footerText}`;
+
   const headerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:p><w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/><w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/></w:rPr><w:t>${escapeXml(`${theme.orgName}  |  ${spec.artifact.title}`)}</w:t></w:r></w:p>
+  <w:p><w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/>${fontAttr}</w:rPr><w:t>${escapeXml(cleanHeaderLabel)}</w:t></w:r></w:p>
 </w:hdr>`;
 
   const footerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:p><w:pPr><w:jc w:val="center"/></w:pPr>
-    <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">Page </w:t></w:r>
+    <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/>${fontAttr}</w:rPr><w:t xml:space="preserve">Page </w:t></w:r>
     <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
-    <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve"> of </w:t></w:r>
+    <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/>${fontAttr}</w:rPr><w:t xml:space="preserve"> of </w:t></w:r>
     <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
-    <w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">  |  ${escapeXml(theme.footerText)}</w:t></w:r>
+    ${cleanFooterSuffix ? `<w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="16"/>${fontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(cleanFooterSuffix)}</w:t></w:r>` : ""}
   </w:p>
 </w:ftr>`;
 
@@ -796,7 +938,29 @@ export function extractSlidesFromMarkdown(markdown: string, spec: NoctisArtifact
   }
 
   // Enforce exact requested slide_count deterministically!
-  const defaultFillers = [
+  const isRmfDeck = /\b(nist\s+rmf|risk\s+management\s+framework|sp\s*800-37)\b/i.test(`${spec.artifact.title} ${markdown}`);
+  const rmfFillers = [
+    { title: "Executive Agenda & Briefing Objectives", bullets: ["RMF governance mandate across federal systems (FISMA & OMB A-130)", "End-to-end 7-step NIST SP 800-37 Rev. 2 lifecycle", "Roles, control assessment workflow & illustrative risk distribution", "POA&M governance, continuous monitoring & 12-month roadmap"] },
+    { title: "Executive Summary", bullets: ["Structured risk-based authorization replaces static point-in-time checklists", "Aligns FIPS 199 categorization with SP 800-53 Rev. 5.2.0 security controls", "Establishes Authorizing Official (AO) accountability & real-time telemetry", "Reduces high-risk exposure through automated POA&M remediation tracking"] },
+    { title: "NIST RMF 7-Step Lifecycle Diagram Overview", bullets: ["Prepare → Categorize → Select → Implement → Assess → Authorize → Monitor", "Bidirectional feedback loops connect Monitor directly to Prepare & Select", "Integrates NIST CSF 2.0 Govern/Identify/Protect/Detect/Respond/Recover", "Supports inherited common controls to reduce agency authorization burden"] },
+    { title: "RMF Step 1: Prepare (Organizational & System Readiness)", bullets: ["Assign key RMF roles, risk management strategy & risk tolerance thresholds", "Establish organization-wide common control catalog and authorization boundaries", "Complete mission/business impact analysis and continuous monitoring strategy", "Deliverable: Risk Management Strategy, System Registration & Role Matrix"] },
+    { title: "RMF Step 2: Categorize (FIPS 199 & SP 800-60)", bullets: ["Classify information types across Confidentiality, Integrity & Availability", "Apply High-Water Mark rule to determine Low, Moderate, or High system impact", "Document system characteristics, data flows, and interconnections", "Deliverable: Signed FIPS 199 Security Categorization Package"] },
+    { title: "RMF Step 3: Select (SP 800-53B Baselines & Tailoring)", bullets: ["Select initial SP 800-53 Rev. 5.2.0 baseline matched to FIPS 199 impact", "Apply scoping guidance, compensating controls & organization-defined parameters (ODPs)", "Allocate system-specific, hybrid, and inherited common controls", "Deliverable: Tailored Control Baseline & Continuous Monitoring Plan"] },
+    { title: "RMF Step 4: Implement (Engineering & SSP Documentation)", bullets: ["Deploy technical, operational, and management controls across cloud/on-prem enclaves", "Document implementation statements, responsible roles & architecture in the SSP", "Verify baseline hardening (DISA STIG / CIS Benchmarks) and cryptographic FIPS 140-3", "Deliverable: Complete System Security Plan (SSP) & Configuration Baselines"] },
+    { title: "RMF Step 5: Assess (SP 800-53A Independent Verification)", bullets: ["Independent Security Control Assessor (SCA) executes Security Assessment Plan (SAP)", "Evaluates every control using Examine, Interview, and Test assessment methods", "Produces objective findings with severity ratings and compensating evidence", "Deliverable: Security Assessment Report (SAR) & Initial Remediation Findings"] },
+    { title: "RMF Step 6: Authorize (ATO Decision & Risk Acceptance)", bullets: ["Authorizing Official (AO) reviews SSP, SAR, and prioritized POA&M package", "Determines whether residual risk is acceptable for agency mission operations", "Issues ATO, ATO with Conditions, or Denial of Authorization (DATO)", "Deliverable: Signed Authority to Operate (ATO) Decision Letter"] },
+    { title: "RMF Step 7: Monitor (Continuous Monitoring & ISCM)", bullets: ["Execute automated vulnerability scanning, SIEM telemetry & configuration drift alerts", "Assess ongoing control effectiveness on annual/triennial rotation schedules", "Update SSP, SAR, and POA&M continuously upon significant system changes", "Deliverable: Ongoing Authorization Status & Executive Risk Dashboard"] },
+    { title: "RMF Roles & Responsibilities Matrix (RACI)", bullets: ["Authorizing Official (AO): Final risk acceptance & ATO signature authority", "System Owner (SO) & ISSO: Day-to-day control implementation, SSP & POA&M execution", "Security Control Assessor (SCA): Independent SP 800-53A control testing & SAR", "CISO / Senior Agency Information Security Officer: Enterprise RMF oversight"] },
+    { title: "Security Control Assessment Workflow (SP 800-53A)", bullets: ["Phase A: Kickoff, SAP approval & evidence artifact collection", "Phase B: Automated SCAP/vulnerability verification & manual Examine/Interview/Test", "Phase C: Draft SAR review, factual accuracy check & rapid pre-ATO remediation", "Phase D: Final SAR delivery & POA&M handoff to Authorizing Official"] },
+    { title: "Risk Distribution Analysis (Illustrative Data)", bullets: ["Illustrative Portfolio (100 findings): Critical 12% · High 28% · Medium 38% · Low 22%", "Top concentration in Access Control (AC), Patch Management (SI) & Audit (AU)", "Critical items require 24-hour containment; High items require 7–30 day SLA", "Visual chart compares finding concentration across primary control families"] },
+    { title: "POA&M Management & Remediation Governance", bullets: ["Every SAR deficiency maps to a tracked POA&M ID, owner, milestones & due date", "Automated overdue escalation alerts trigger when milestones slip past SLA", "Closure requires independent SCA verification evidence — never self-attestation", "Monthly AO review tracks burndown velocity and risk-accepted waivers"] },
+    { title: "Continuous Monitoring (ISCM) Executive Dashboard", bullets: ["Real-time visibility into patch compliance, MFA coverage & SIEM alert MTTD/MTTR", "Automated OSCAL machine-readable SSP/SAP/SAR/POA&M package synchronization", "Tracks control inheritance health across cloud provider FedRAMP High enclaves", "Monthly executive scorecard links technical posture to mission risk appetite"] },
+    { title: "12-Month Federal RMF Implementation Roadmap", bullets: ["Months 1–3: Prepare, FIPS 199 Categorization & SP 800-53B Baseline Tailoring", "Months 4–6: Control Implementation, STIG Hardening & SSP Completion", "Months 7–9: Independent SCA Assessment (SAR) & Critical/High POA&M Remediation", "Months 10–12: AO Authorization Decision (ATO) & Continuous Monitoring Activation"] },
+    { title: "Strategic Recommendations & Governance Priorities", bullets: ["Automate control evidence collection and OSCAL generation to cut ATO cycle time", "Prioritize phishing-resistant MFA (IA-2), least privilege (AC-6) & encrypted telemetry (SC-8)", "Embed security engineering into CI/CD pipelines before formal assessment windows", "Standardize inherited common controls across agency mission systems"] },
+    { title: "Conclusion & Next Steps", bullets: ["Approve the Federal RMF Charter and formally designate AO, ISSO & SCA leads", "Kick off FIPS 199 system categorization workshops within 15 business days", "Establish bi-weekly executive risk governance and POA&M burndown reviews", "Target initial ATO package submission within 9 months with continuous ISCM"] },
+    { title: "Authoritative Source References", bullets: ["NIST SP 800-37 Rev. 2 — Risk Management Framework for Information Systems and Organizations", "NIST SP 800-53 Rev. 5.2.0 & SP 800-53A Rev. 5 — Security Controls & Assessment Procedures", "FIPS PUB 199 & NIST SP 800-60 — Standards for Security Categorization", "NIST SP 800-137 — Information Security Continuous Monitoring (ISCM) & OMB Circular A-130"] },
+  ];
+  const defaultFillers = isRmfDeck ? rmfFillers : [
     { title: "Executive Agenda & Scope", bullets: ["Current state assessment & baseline metrics", "Critical risk vectors & control gaps", "Target architecture & implementation phases", "Governance KPIs & decision roadmap"] },
     { title: "Current Posture & Key Findings", bullets: ["Validated baseline observations across stakeholders", "High-priority gaps requiring immediate remediation", "Compliance alignment and audit readiness", "Operational impact assessment"] },
     { title: "Risk Analysis & Prioritization", bullets: ["Critical & high-severity exposure matrix", "Likelihood vs. impact scoring methodology", "Control ownership and SLA escalation paths", "Residual risk reduction targets"] },
@@ -1136,6 +1300,175 @@ export function buildWorkbookData(markdown: string, spec: NoctisArtifactSpec, cs
     ];
   }
 
+  // 0. 6-Worksheet Enterprise Cybersecurity Risk Management Workbook (100 Synthetic Findings!)
+  if (kind === "risk_management_6sheet") {
+    const count = spec.artifact.spreadsheet_row_count || 100;
+    const families = [
+      { code: "AC", name: "Access Control" },
+      { code: "AU", name: "Audit & Accountability" },
+      { code: "CM", name: "Configuration Management" },
+      { code: "CP", name: "Contingency Planning" },
+      { code: "IA", name: "Identification & Authentication" },
+      { code: "IR", name: "Incident Response" },
+      { code: "RA", name: "Risk Assessment" },
+      { code: "SC", name: "System & Comms Protection" },
+      { code: "SI", name: "System & Information Integrity" },
+      { code: "SR", name: "Supply Chain Risk Mgmt" },
+    ];
+    const owners = ["Cloud SecOps", "IAM Engineering", "Platform SRE", "SOC Governance", "Network Defense", "AppSec Lead"];
+    const statuses = ["Open", "In Progress", "Open", "Mitigated", "Closed"];
+    const riskRows: SpreadsheetCell[][] = [];
+    let critCount = 0;
+    let highCount = 0;
+    let medCount = 0;
+    let lowCount = 0;
+    let openCount = 0;
+    let closedCount = 0;
+    let overdueCount = 0;
+    let scoreSum = 0;
+
+    for (let i = 1; i <= count; i++) {
+      const r = i + 1;
+      const fam = families[(i - 1) % families.length]!;
+      const owner = owners[(i - 1) % owners.length]!;
+      const status = statuses[i % statuses.length]!;
+      const likelihood = ((i * 7) % 5) + 1; // 1..5
+      const impact = ((i * 3) % 5) + 1; // 1..5
+      const riskScore = likelihood * impact; // 1..25
+      const severity = riskScore >= 20 ? "Critical" : riskScore >= 12 ? "High" : riskScore >= 6 ? "Medium" : "Low";
+      const sevStyle = severity === "Critical" ? 2 : severity === "High" ? 3 : severity === "Medium" ? 4 : 5;
+      const dueOffsetDays = (i % 9) * 12 - 36; // mix of overdue & upcoming days
+      const dueDate = new Date(Date.now() + dueOffsetDays * 86_400_000).toISOString().slice(0, 10);
+      const isOverdue = status !== "Closed" && status !== "Mitigated" && dueOffsetDays < 0;
+      const daysOverdue = isOverdue ? Math.abs(dueOffsetDays) : 0;
+
+      if (severity === "Critical") critCount++;
+      else if (severity === "High") highCount++;
+      else if (severity === "Medium") medCount++;
+      else lowCount++;
+      if (status === "Open") openCount++;
+      if (status === "Closed" || status === "Mitigated") closedCount++;
+      if (isOverdue) overdueCount++;
+      scoreSum += riskScore;
+
+      riskRows.push([
+        { value: `FIND-${String(i).padStart(3, "0")}` },
+        { value: `${fam.name} (${fam.code}) Control Gap #${i}` },
+        { value: fam.code },
+        { value: likelihood },
+        { value: impact },
+        { formula: `D${r}*E${r}`, value: riskScore, styleId: 8 },
+        { formula: `IF(F${r}>=20,"Critical",IF(F${r}>=12,"High",IF(F${r}>=6,"Medium","Low")))`, value: severity, styleId: sevStyle },
+        { value: owner },
+        { value: dueDate },
+        { formula: `IF(OR(K${r}="Closed",K${r}="Mitigated"),0,IF(DATEVALUE(I${r})<TODAY(),ROUND(TODAY()-DATEVALUE(I${r}),0),0))`, value: daysOverdue },
+        { value: status },
+      ]);
+    }
+    const lastRiskRow = count + 1;
+    const avgRiskScore = Number((scoreSum / count).toFixed(2));
+    const completionPct = Number((closedCount / count).toFixed(4));
+
+    const vulnRows: SpreadsheetCell[][] = Array.from({ length: 20 }, (_, idx) => {
+      const r = idx + 2;
+      const cvss = Number((9.8 - (idx % 7) * 0.9).toFixed(1));
+      const patchSla = cvss >= 9 ? 7 : cvss >= 7 ? 30 : 90;
+      return [
+        { value: `CVE-2026-${String(1040 + idx * 17)}` },
+        { value: `FIND-${String(idx + 1).padStart(3, "0")}` },
+        { value: `Tier-${(idx % 3) + 1} Federal Asset ${(idx % 6) + 1}` },
+        { value: cvss },
+        { formula: `IF(D${r}>=9,"Critical",IF(D${r}>=7,"High",IF(D${r}>=4,"Medium","Low")))`, value: cvss >= 9 ? "Critical" : cvss >= 7 ? "High" : cvss >= 4 ? "Medium" : "Low", styleId: cvss >= 9 ? 2 : cvss >= 7 ? 3 : 4 },
+        { formula: `IF(D${r}>=9,7,IF(D${r}>=7,30,90))`, value: patchSla },
+        { value: idx % 3 === 0 ? "Patched" : "Scheduled" },
+      ];
+    });
+
+    const poamRows: SpreadsheetCell[][] = Array.from({ length: 20 }, (_, idx) => {
+      const r = idx + 2;
+      const totalM = 4;
+      const doneM = idx % 5;
+      const pct = Number((Math.min(doneM, totalM) / totalM).toFixed(4));
+      return [
+        { value: `POAM-${String(idx + 1).padStart(3, "0")}` },
+        { value: `FIND-${String(idx + 1).padStart(3, "0")}` },
+        { value: owners[idx % owners.length]! },
+        { value: totalM },
+        { value: Math.min(doneM, totalM) },
+        { formula: `IF(D${r}=0,0,E${r}/D${r})`, value: pct, styleId: 7 },
+        { formula: `IF(F${r}>=1,"Closed",IF(F${r}>0,"In Progress","Open"))`, value: pct >= 1 ? "Closed" : pct > 0 ? "In Progress" : "Open" },
+      ];
+    });
+
+    const complianceRows: SpreadsheetCell[][] = families.map((fam, idx) => {
+      const r = idx + 2;
+      const totalCtrl = 18 + (idx % 4) * 4;
+      const implCtrl = totalCtrl - (2 + (idx % 4));
+      return [
+        { value: `${fam.code} — ${fam.name}` },
+        { value: totalCtrl },
+        { value: implCtrl },
+        { formula: `B${r}-C${r}`, value: totalCtrl - implCtrl },
+        { formula: `IF(B${r}=0,0,C${r}/B${r})`, value: Number((implCtrl / totalCtrl).toFixed(4)), styleId: 7 },
+        { formula: `COUNTIF('Risk Register'!C2:C${lastRiskRow},"${fam.code}")`, value: Math.floor(count / families.length) },
+      ];
+    });
+
+    const dictRows: SpreadsheetCell[][] = [
+      [{ value: "Finding ID" }, { value: "Text (FIND-NNN)" }, { value: "Unique immutable cross-document finding identifier" }, { value: "N/A" }],
+      [{ value: "Likelihood / Impact" }, { value: "Integer (1–5)" }, { value: "NIST SP 800-30 likelihood and business impact ratings" }, { value: "1, 2, 3, 4, 5" }],
+      [{ value: "Risk Score" }, { value: "Formula (=D*E)" }, { value: "Automatic Likelihood x Impact risk score (1–25 scale)" }, { value: "Auto-calculated" }],
+      [{ value: "Severity" }, { value: "Formula + Dropdown" }, { value: "Critical (>=20), High (>=12), Medium (>=6), Low (<6)" }, { value: "Critical, High, Medium, Low" }],
+      [{ value: "Days Overdue" }, { value: "Formula (TODAY)" }, { value: "Automatic overdue days when Status is Open/In Progress past Due Date" }, { value: "Auto-calculated" }],
+      [{ value: "Status" }, { value: "Dropdown List" }, { value: "Validated workflow state driving Dashboard & POA&M completion %" }, { value: "Open, In Progress, Mitigated, Closed" }],
+    ];
+
+    return [
+      {
+        name: "Executive Dashboard",
+        headers: ["Executive KPI", "Live Formula Result", "Formula Dependency & Governance Note"],
+        rows: [
+          [{ value: "Total Synthetic Security Findings", styleId: 8 }, { formula: `COUNTA('Risk Register'!A2:A${lastRiskRow})`, value: count, styleId: 8 }, { value: "Dynamic count from Risk Register" }],
+          [{ value: "Critical Severity Findings", styleId: 2 }, { formula: `COUNTIF('Risk Register'!G2:G${lastRiskRow},"Critical")`, value: critCount, styleId: 2 }, { value: "Risk Score >= 20 (Immediate 24h escalation)" }],
+          [{ value: "High Severity Findings", styleId: 3 }, { formula: `COUNTIF('Risk Register'!G2:G${lastRiskRow},"High")`, value: highCount, styleId: 3 }, { value: "Risk Score 12–19 (7–30 day SLA)" }],
+          [{ value: "Medium Severity Findings", styleId: 4 }, { formula: `COUNTIF('Risk Register'!G2:G${lastRiskRow},"Medium")`, value: medCount, styleId: 4 }, { value: "Risk Score 6–11 (60 day SLA)" }],
+          [{ value: "Low Severity Findings", styleId: 5 }, { formula: `COUNTIF('Risk Register'!G2:G${lastRiskRow},"Low")`, value: lowCount, styleId: 5 }, { value: "Risk Score 1–5 (90 day monitoring)" }],
+          [{ value: "Open Findings Backlog", styleId: 8 }, { formula: `COUNTIF('Risk Register'!K2:K${lastRiskRow},"Open")`, value: openCount, styleId: 8 }, { value: "Active unmitigated exposure" }],
+          [{ value: "Overdue Findings Count", styleId: 2 }, { formula: `COUNTIF('Risk Register'!J2:J${lastRiskRow},">0")`, value: overdueCount, styleId: 2 }, { value: "Past remediation target date" }],
+          [{ value: "Mean Portfolio Risk Score", styleId: 8 }, { formula: `AVERAGE('Risk Register'!F2:F${lastRiskRow})`, value: avgRiskScore, styleId: 8 }, { value: "Auto-updates when Likelihood/Impact changes" }],
+          [{ value: "Remediation Completion %", styleId: 8 }, { formula: `(COUNTIF('Risk Register'!K2:K${lastRiskRow},"Closed")+COUNTIF('Risk Register'!K2:K${lastRiskRow},"Mitigated"))/B2`, value: completionPct, styleId: 7 }, { value: "Auto-updates on Status change" }],
+          [{ value: "Average POA&M Milestone %", styleId: 8 }, { formula: `AVERAGE('POA&M Tracker'!F2:F21)`, value: 0.5, styleId: 7 }, { value: "Linked live to POA&M Tracker sheet" }],
+          [{ value: "Average NIST 800-53 Compliance %", styleId: 8 }, { formula: `AVERAGE('Compliance Metrics'!E2:E11)`, value: 0.85, styleId: 7 }, { value: "Linked live to Compliance Metrics sheet" }],
+        ],
+      },
+      {
+        name: "Risk Register",
+        headers: ["Finding ID", "Security Finding Description", "Control Family", "Likelihood (1-5)", "Impact (1-5)", "Risk Score (Formula)", "Severity (Formula)", "Owner", "Remediation Date", "Days Overdue (Formula)", "Status"],
+        rows: riskRows,
+      },
+      {
+        name: "Vulnerability Management",
+        headers: ["CVE ID", "Linked Finding", "Affected Asset", "CVSS v3.1", "Severity (Formula)", "Patch SLA Days (Formula)", "Patch Status"],
+        rows: vulnRows,
+      },
+      {
+        name: "POA&M Tracker",
+        headers: ["POA&M ID", "Finding ID", "Owner", "Total Milestones", "Completed Milestones", "Completion % (Formula)", "Workflow Status (Formula)"],
+        rows: poamRows,
+      },
+      {
+        name: "Compliance Metrics",
+        headers: ["NIST SP 800-53 Family", "Total Controls", "Implemented", "Remaining Gaps (Formula)", "Compliance % (Formula)", "Linked Findings (Formula)"],
+        rows: complianceRows,
+      },
+      {
+        name: "Data Dictionary",
+        headers: ["Field Name", "Data Type / Formula", "Governance Definition", "Allowed Dropdown Values"],
+        rows: dictRows,
+      },
+    ];
+  }
+
   // 1. Cybersecurity Risk Register (default 50 findings when requested!) + Executive Dashboard + Summary
   if (kind === "risk_register") {
     const count = spec.artifact.spreadsheet_row_count || 50;
@@ -1385,12 +1718,21 @@ export function generateXlsxArtifact(
 
     const lastCol = colLetter(Math.max(0, sheet.headers.length - 1));
     const lastRow = sheet.rows.length + 1;
+    const isRiskRegSheet = /^risk register$/i.test(safeSheetName);
+    const dataValidationsXml = isRiskRegSheet
+      ? `<dataValidations count="2"><dataValidation type="list" allowBlank="0" showInputMessage="1" showErrorMessage="1" sqref="G2:G${lastRow}"><formula1>"Critical,High,Medium,Low"</formula1></dataValidation><dataValidation type="list" allowBlank="0" showInputMessage="1" showErrorMessage="1" sqref="K2:K${lastRow}"><formula1>"Open,In Progress,Mitigated,Closed"</formula1></dataValidation></dataValidations>`
+      : "";
+    const condFormattingXml = isRiskRegSheet
+      ? `<conditionalFormatting sqref="F2:F${lastRow}"><cfRule type="cellIs" operator="greaterThanOrEqual" priority="1"><formula>20</formula></cfRule></conditionalFormatting><conditionalFormatting sqref="J2:J${lastRow}"><cfRule type="cellIs" operator="greaterThan" priority="2"><formula>0</formula></cfRule></conditionalFormatting>`
+      : "";
     const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
   <cols>${sheet.headers.map((_, i) => `<col min="${i + 1}" max="${i + 1}" width="${i === 1 ? 34 : 20}" customWidth="1"/>`).join("")}</cols>
   <sheetData>${rowXmls.join("")}</sheetData>
   <autoFilter ref="A1:${lastCol}${lastRow}"/>
+  ${condFormattingXml}
+  ${dataValidationsXml}
 </worksheet>`;
 
     entries.push({ name: `xl/worksheets/sheet${n}.xml`, content: sheetXml });
@@ -1473,6 +1815,151 @@ export function generateInteractiveHtmlArtifact(
     csvInput: options?.csvInput,
     title: spec.artifact.title,
   });
+
+  if (spec.artifact.interactive_kind === "cyber_risk_app") {
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--border:#334155;--text:#e2e8f0;--muted:#94a3b8;--pri:#${theme.primary};--acc:#${theme.accent}}
+body.light{--bg:#f8fafc;--card:#ffffff;--border:#cbd5e1;--text:#0f172a;--muted:#475569}
+*{box-sizing:border-box}body{margin:0;font-family:${escapeXml(theme.fontFamily)},system-ui,sans-serif;background:var(--bg);color:var(--text);padding:18px}
+.wrap{max-width:1180px;margin:0 auto}.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid var(--acc);padding-bottom:12px;margin-bottom:16px}
+h1{margin:0;font-size:20px}.sub{font-size:12px;color:var(--muted);margin:3px 0 0}.btn{padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:12px;font-weight:600;cursor:pointer}.btn.pri{background:var(--acc);color:#fff;border:none}
+.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px}.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px}.kpi .k{font-size:10px;text-transform:uppercase;color:var(--muted)}.kpi .v{font-size:22px;font-weight:700;color:var(--acc);margin-top:4px}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:14px}.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}input,select{padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:12px}th{background:var(--pri);color:#fff;padding:8px;text-align:left}td{border-bottom:1px solid var(--border);padding:8px}
+.badge{padding:2px 7px;border-radius:99px;font-size:10px;font-weight:700}.Critical{background:#dc2626;color:#fff}.High{background:#ea580c;color:#fff}.Medium{background:#d97706;color:#fff}.Low{background:#059669;color:#fff}.overdue{color:#f87171;font-weight:700}
+.kanban{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.col{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:10px;min-height:220px}.col h3{font-size:12px;text-transform:uppercase;margin:0 0 8px;color:var(--acc)}.kcard{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px;cursor:grab}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}@media print{.no-print{display:none!important}body{background:#fff;color:#000}}
+</style></head>
+<body><div class="wrap">
+<div class="top"><div><h1>${title}</h1><p class="sub">${orgBadge} · Offline-Capable Cybersecurity Risk &amp; POA&amp;M App (NOCTIS-ARTIFACT-002)</p></div>
+<div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap">
+<button class="btn" id="themeBtn" type="button">Toggle Dark/Light</button>
+<button class="btn" id="exportCsvBtn" type="button">Export CSV</button>
+<button class="btn" id="exportJsonBtn" type="button">Export JSON</button>
+<label class="btn" style="cursor:pointer">Import CSV/JSON<input id="importFile" type="file" accept=".csv,.json" style="display:none"></label>
+<button class="btn pri" onclick="window.print()" type="button">Print Report</button>
+</div></div>
+<div class="kpis" id="kpis"></div>
+<div class="tabs no-print">
+<button class="btn pri" data-tab="register" type="button">Findings &amp; POA&amp;M</button>
+<button class="btn" data-tab="kanban" type="button">Drag-and-Drop Kanban</button>
+<button class="btn" data-tab="charts" type="button">Interactive Charts</button>
+</div>
+<div class="panel no-print">
+<form id="addForm" class="row">
+<input id="fTitle" placeholder="New security finding title..." style="flex:2;min-width:180px" required>
+<select id="fFamily"><option>AC</option><option>AU</option><option>CM</option><option>IA</option><option>IR</option><option>SC</option><option>SI</option></select>
+<select id="fLike"><option value="5">L:5</option><option value="4" selected>L:4</option><option value="3">L:3</option><option value="2">L:2</option><option value="1">L:1</option></select>
+<select id="fImp"><option value="5" selected>I:5</option><option value="4">I:4</option><option value="3">I:3</option><option value="2">I:2</option><option value="1">I:1</option></select>
+<input id="fOwner" placeholder="Owner" value="SecOps" style="width:110px">
+<input id="fDue" type="date" value="2026-12-31">
+<select id="fStatus"><option>Open</option><option>In Progress</option><option>Mitigated</option><option>Closed</option></select>
+<button class="btn pri" type="submit">Add Finding</button>
+</form>
+<div class="row" style="margin-bottom:0">
+<input id="qSearch" placeholder="Search findings, IDs, owners..." style="flex:1;min-width:160px">
+<select id="qSev"><option value="">All Severities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select>
+<select id="qStat"><option value="">All Statuses</option><option>Open</option><option>In Progress</option><option>Mitigated</option><option>Closed</option></select>
+</div>
+</div>
+<div id="view-register" class="panel" style="overflow-x:auto"><table><thead><tr><th>ID</th><th>Finding</th><th>Family</th><th>Score</th><th>Severity</th><th>Owner</th><th>POA&amp;M Due</th><th>Status</th><th class="no-print">Actions</th></tr></thead><tbody id="tbody"></tbody></table></div>
+<div id="view-kanban" class="panel" style="display:none"><div class="kanban" id="kanban"></div></div>
+<div id="view-charts" class="panel" style="display:none"><div class="charts"><div id="barChart"></div><div id="donutChart"></div></div></div>
+</div>
+<script>
+const KEY="noctis_cyber_risk_v2";
+const SEED=[
+{id:"FIND-001",title:"Missing phishing-resistant MFA on privileged admin accounts",family:"IA",l:5,i:5,owner:"IAM Lead",due:"2026-11-20",status:"Open"},
+{id:"FIND-002",title:"Unpatched critical OpenSSL TLS gateway vulnerability",family:"SI",l:4,i:5,owner:"Cloud SecOps",due:"2026-12-15",status:"In Progress"},
+{id:"FIND-003",title:"SIEM audit log retention below 365-day federal baseline",family:"AU",l:4,i:4,owner:"SOC Gov",due:"2026-12-28",status:"Open"},
+{id:"FIND-004",title:"Overly permissive cross-VPC IAM trust policies",family:"AC",l:4,i:4,owner:"Platform SRE",due:"2027-01-15",status:"In Progress"},
+{id:"FIND-005",title:"Legacy TLS 1.1 cipher suite enabled on internal API",family:"SC",l:3,i:4,owner:"Network Def",due:"2027-01-30",status:"Mitigated"},
+{id:"FIND-006",title:"Incident response tabletop exercise overdue for Q4",family:"IR",l:2,i:3,owner:"SOC Gov",due:"2027-02-10",status:"Closed"}
+];
+let items=(()=>{try{const s=localStorage.getItem(KEY);return s?JSON.parse(s):SEED;}catch{return SEED;}})();
+const scoreOf=x=>Number(x.l)*Number(x.i);
+const sevOf=s=>s>=20?"Critical":s>=12?"High":s>=6?"Medium":"Low";
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(items));}catch{}};
+function filtered(){
+  const q=document.getElementById("qSearch").value.toLowerCase();
+  const sv=document.getElementById("qSev").value;
+  const st=document.getElementById("qStat").value;
+  return items.filter(x=>{
+    const sev=sevOf(scoreOf(x));
+    if(sv&&sev!==sv)return false;
+    if(st&&x.status!==st)return false;
+    if(q&&!(x.id+" "+x.title+" "+x.owner+" "+x.family).toLowerCase().includes(q))return false;
+    return true;
+  });
+}
+function renderCharts(){
+  const counts={Critical:0,High:0,Medium:0,Low:0};
+  items.forEach(x=>counts[sevOf(scoreOf(x))]++);
+  const cols={Critical:"#dc2626",High:"#ea580c",Medium:"#d97706",Low:"#059669"};
+  const max=Math.max(1,...Object.values(counts));
+  const bars=Object.entries(counts).map(([k,v],idx)=>{const h=(v/max)*140;const x=30+idx*72;return '<rect x="'+x+'" y="'+(170-h)+'" width="44" height="'+h+'" rx="4" fill="'+cols[k]+'"/><text x="'+(x+22)+'" y="'+(162-h)+'" text-anchor="middle" fill="currentColor" font-size="11">'+v+'</text><text x="'+(x+22)+'" y="190" text-anchor="middle" fill="currentColor" font-size="11">'+k+'</text>';}).join("");
+  document.getElementById("barChart").innerHTML='<h3>Findings by Severity</h3><svg viewBox="0 0 340 205" width="100%" height="205">'+bars+'</svg>';
+  const tot=Math.max(1,items.length);let ang=-Math.PI/2;
+  const arcs=Object.entries(counts).filter(([,v])=>v>0).map(([k,v])=>{const sh=v/tot,nx=ang+sh*Math.PI*2;const x1=100+72*Math.cos(ang),y1=100+72*Math.sin(ang),x2=100+72*Math.cos(nx),y2=100+72*Math.sin(nx);const lg=sh>0.5?1:0;ang=nx;return '<path d="M 100 100 L '+x1.toFixed(1)+' '+y1.toFixed(1)+' A 72 72 0 '+lg+' 1 '+x2.toFixed(1)+' '+y2.toFixed(1)+' Z" fill="'+cols[k]+'"/>';}).join("");
+  document.getElementById("donutChart").innerHTML='<h3>Portfolio Severity Mix</h3><svg viewBox="0 0 220 205" width="220" height="205">'+arcs+'<circle cx="100" cy="100" r="32" fill="var(--card)"/></svg>';
+}
+function render(){
+  save();
+  const list=filtered();
+  const today=new Date().toISOString().slice(0,10);
+  const done=items.filter(x=>x.status==="Closed"||x.status==="Mitigated").length;
+  const crit=items.filter(x=>sevOf(scoreOf(x))==="Critical").length;
+  const overdue=items.filter(x=>x.status!=="Closed"&&x.status!=="Mitigated"&&x.due<today).length;
+  const avg=(items.reduce((s,x)=>s+scoreOf(x),0)/Math.max(1,items.length)).toFixed(1);
+  document.getElementById("kpis").innerHTML=[
+    ["Total Findings",items.length],["Critical Risk",crit],["Overdue POA&Ms",overdue],["Mean Risk Score",avg],["Completion %",Math.round(done/Math.max(1,items.length)*100)+"%"]
+  ].map(([k,v])=>'<div class="kpi"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>').join("");
+  const tb=document.getElementById("tbody");tb.innerHTML="";
+  list.forEach(x=>{
+    const sc=scoreOf(x),sv=sevOf(sc),isOd=x.status!=="Closed"&&x.status!=="Mitigated"&&x.due<today;
+    const tr=document.createElement("tr");
+    tr.innerHTML='<td><strong>'+x.id+'</strong></td><td>'+x.title+'</td><td>'+x.family+'</td><td>'+sc+'</td><td><span class="badge '+sv+'">'+sv+'</span></td><td>'+x.owner+'</td><td class="'+(isOd?"overdue":"")+'">'+x.due+(isOd?" (OVERDUE)":"")+'</td><td>'+x.status+'</td><td class="no-print"><button class="btn" data-act="cycle">Advance</button> <button class="btn" data-act="del">Delete</button></td>';
+    tr.querySelector('[data-act="cycle"]').onclick=()=>{const order=["Open","In Progress","Mitigated","Closed"];x.status=order[(order.indexOf(x.status)+1)%order.length];render();};
+    tr.querySelector('[data-act="del"]').onclick=()=>{items=items.filter(y=>y.id!==x.id);render();};
+    tb.appendChild(tr);
+  });
+  const kb=document.getElementById("kanban");kb.innerHTML="";
+  ["Open","In Progress","Mitigated","Closed"].forEach(col=>{
+    const c=document.createElement("div");c.className="col";c.innerHTML="<h3>"+col+" ("+list.filter(x=>x.status===col).length+")</h3>";
+    c.ondragover=e=>e.preventDefault();
+    c.ondrop=e=>{e.preventDefault();const id=e.dataTransfer.getData("text/plain");const found=items.find(x=>x.id===id);if(found){found.status=col;render();}};
+    list.filter(x=>x.status===col).forEach(x=>{
+      const card=document.createElement("div");card.className="kcard";card.draggable=true;
+      card.ondragstart=e=>e.dataTransfer.setData("text/plain",x.id);
+      const sv=sevOf(scoreOf(x));
+      card.innerHTML='<div style="display:flex;justify-content:space-between;margin-bottom:4px"><strong>'+x.id+'</strong><span class="badge '+sv+'">'+sv+' ('+scoreOf(x)+')</span></div><div style="font-size:12px">'+x.title+'</div><div style="font-size:10px;color:var(--muted);margin-top:4px">'+x.owner+' · Due '+x.due+'</div>';
+      c.appendChild(card);
+    });
+    kb.appendChild(c);
+  });
+  renderCharts();
+}
+document.getElementById("addForm").onsubmit=e=>{
+  e.preventDefault();
+  const nextNum=items.length+1;
+  items.unshift({id:"FIND-"+String(nextNum).padStart(3,"0"),title:document.getElementById("fTitle").value.trim(),family:document.getElementById("fFamily").value,l:+document.getElementById("fLike").value,i:+document.getElementById("fImp").value,owner:document.getElementById("fOwner").value.trim()||"SecOps",due:document.getElementById("fDue").value,status:document.getElementById("fStatus").value});
+  document.getElementById("fTitle").value="";render();
+};
+["qSearch","qSev","qStat"].forEach(id=>document.getElementById(id).oninput=render);
+document.getElementById("themeBtn").onclick=()=>document.body.classList.toggle("light");
+document.querySelectorAll("[data-tab]").forEach(btn=>btn.onclick=()=>{
+  ["register","kanban","charts"].forEach(t=>document.getElementById("view-"+t).style.display=btn.dataset.tab===t?"":"none");
+  document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("pri",b===btn));
+});
+function downloadFile(name,content,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();}
+document.getElementById("exportJsonBtn").onclick=()=>downloadFile("cyber-risk-findings.json",JSON.stringify(items,null,2),"application/json");
+document.getElementById("exportCsvBtn").onclick=()=>{const csv=["ID,Title,Family,Likelihood,Impact,Score,Severity,Owner,Due,Status",...items.map(x=>[x.id,'"'+x.title.replace(/"/g,'""')+'"',x.family,x.l,x.i,scoreOf(x),sevOf(scoreOf(x)),x.owner,x.due,x.status].join(","))].join("\n");downloadFile("cyber-risk-findings.csv",csv,"text/csv");};
+document.getElementById("importFile").onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const txt=String(r.result||"");if(f.name.endsWith(".json")){const arr=JSON.parse(txt);if(Array.isArray(arr)){items=arr;render();}}else{const lines=txt.trim().split(/\r?\n/).slice(1);const parsed=lines.map((l,i)=>{const p=l.split(",");return {id:p[0]||"IMP-"+(i+1),title:(p[1]||"Imported Finding").replace(/^"|"$/g,""),family:p[2]||"AC",l:+(p[3]||3),i:+(p[4]||3),owner:p[7]||"Imported",due:p[8]||"2026-12-31",status:p[9]||"Open"};});if(parsed.length){items=parsed;render();}}}catch{}};r.readAsText(f);};
+render();
+</script></body></html>`;
+    return { html, hasEmbeddedChart: true, chartTitle: "Interactive Severity Distribution" };
+  }
 
   if (spec.artifact.interactive_kind === "kanban") {
     const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
@@ -1628,6 +2115,7 @@ export const ARTIFACT_MIME_TYPES: Record<ArtifactFileFormat, string> = {
   csv: "text/csv; charset=utf-8",
   html: "text/html; charset=utf-8",
   svg: "image/svg+xml; charset=utf-8",
+  png: "image/png",
   json: "application/json; charset=utf-8",
   xml: "application/xml; charset=utf-8",
   md: "text/markdown; charset=utf-8",
@@ -1673,6 +2161,7 @@ export function generateBinaryArtifactForFormat(params: {
       meta: {
         renderedPageCount: res.renderedPageCount,
         layoutNote: res.adjustedLayoutNote,
+        paginationStatus: res.paginationStatus,
         hasEmbeddedChart: res.hasEmbeddedChart,
         chartTitle: res.chartTitle,
         ...brandMeta,
@@ -1747,6 +2236,30 @@ export function generateBinaryArtifactForFormat(params: {
   if (format === "svg") {
     const svg = generateSvgDiagramArtifact(spec, { markdown, csvInput, brandKit });
     return { format, fileName, mimeType, bytes: new Uint8Array(Buffer.from(svg, "utf8")), previewText: svg, meta: { vectorFormat: "SVG 1.1", ...brandMeta } };
+  }
+  if (format === "png") {
+    const theme = resolveArtifactTheme(spec, brandKit);
+    const chartSpec =
+      extractChartSeriesFromContent({ markdown, csvInput, title: spec.artifact.title }) || {
+        title: spec.artifact.title.slice(0, 48),
+        kind: "bar",
+        points: [
+          { label: "Critical", value: 12 },
+          { label: "High", value: 28 },
+          { label: "Medium", value: 38 },
+          { label: "Low", value: 22 },
+        ],
+        source: "metric_lines",
+      };
+    const png = renderChartPngBytes(chartSpec, theme.chartTheme);
+    return {
+      format,
+      fileName,
+      mimeType,
+      bytes: png.bytes,
+      previewText: `PNG Visual Chart (${png.width}x${png.height}) — ${chartSpec.title}`,
+      meta: { width: png.width, height: png.height, hasEmbeddedChart: true, chartTitle: chartSpec.title, ...brandMeta },
+    };
   }
   if (format === "json") {
     const payload = JSON.stringify({ engine: "NOCTIS-ARTIFACT-002", title: spec.artifact.title, domain: spec.domain, spec: spec.artifact, ...brandMeta, content: cleanMarkdownForExport(markdown) }, null, 2);

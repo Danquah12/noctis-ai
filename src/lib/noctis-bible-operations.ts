@@ -545,11 +545,12 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
 }
 
 function extractNumberedSectionWithHeading(markdown: string, taskIndex: number): { heading: string; body: string } {
+  const normalized = (markdown || "").replace(/(^|\n)\s*(?:\*\*|__)\s*(#{1,4}\s+[^\n]+?)\s*(?:\*\*|__)\s*(?=\n|$)/g, "$1$2");
   const re = new RegExp(
     `(?:^|\\n)(#{1,4}\\s*(?:Task\\s+)?${taskIndex}\\.\\s+[^\\n]*)\\n([\\s\\S]*?)(?=(?:\\n#{1,4}\\s*(?:Task\\s+)?\\d{1,2}\\.\\s+)|(?:\\n---\\s*\\n###\\s*Scripture\\s+Verification)|$)`,
     "i",
   );
-  const m = markdown.match(re);
+  const m = normalized.match(re);
   return m ? { heading: m[1]!.trim(), body: m[2]!.trim() } : { heading: "", body: "" };
 }
 

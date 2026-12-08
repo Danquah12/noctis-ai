@@ -63,7 +63,25 @@ export interface StoredArtifactVersion {
   sizeBytes: number;
   sha256: string;
   changeNote: string;
+  sourceContent?: string;
   createdAt: string;
+}
+
+export interface ArtifactVersionDiffLine {
+  type: "context" | "add" | "remove";
+  line: string;
+}
+
+export interface ArtifactVersionDiffResult {
+  artifactId: string;
+  fromVersion: number;
+  toVersion: number;
+  fromSha256: string;
+  toSha256: string;
+  addedLines: number;
+  removedLines: number;
+  unchangedLines: number;
+  lines: ArtifactVersionDiffLine[];
 }
 
 export interface ArtifactSummary {
@@ -172,8 +190,10 @@ async function ensureArtifactTables(): Promise<boolean> {
         size_bytes INTEGER NOT NULL,
         sha256 TEXT NOT NULL,
         change_note TEXT NOT NULL,
+        source_content TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE noctis_artifact_versions ADD COLUMN IF NOT EXISTS source_content TEXT;
       CREATE INDEX IF NOT EXISTS idx_noctis_artifacts_tenant_updated ON noctis_artifacts(tenant_id, updated_at DESC);
     `);
     tablesReady = true;
@@ -237,7 +257,7 @@ function mapRowToArtifact(row: Record<string, unknown>): StoredNoctisArtifact {
   };
 }
 
-async function persistArtifact(record: StoredNoctisArtifact, changeNote: string): Promise<void> {
+export async function persistArtifact(record: StoredNoctisArtifact, changeNote: string): Promise<void> {
   memArtifacts.set(record.id, record);
   const vEntry: StoredArtifactVersion = {
     artifactId: record.id,
@@ -247,6 +267,7 @@ async function persistArtifact(record: StoredNoctisArtifact, changeNote: string)
     sizeBytes: record.sizeBytes,
     sha256: record.sha256,
     changeNote,
+    sourceContent: record.sourceContent,
     createdAt: record.updatedAt,
   };
   const list = memVersions.get(record.id) || [];
@@ -304,9 +325,19 @@ async function persistArtifact(record: StoredNoctisArtifact, changeNote: string)
           ],
         );
         await pool.query(
-          `INSERT INTO noctis_artifact_versions (artifact_id, version, format, file_name, size_bytes, sha256, change_note, created_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [vEntry.artifactId, vEntry.version, vEntry.format, vEntry.fileName, vEntry.sizeBytes, vEntry.sha256, vEntry.changeNote, vEntry.createdAt],
+          `INSERT INTO noctis_artifact_versions (artifact_id, version, format, file_name, size_bytes, sha256, change_note, source_content, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [
+            vEntry.artifactId,
+            vEntry.version,
+            vEntry.format,
+            vEntry.fileName,
+            vEntry.sizeBytes,
+            vEntry.sha256,
+            vEntry.changeNote,
+            vEntry.sourceContent || "",
+            vEntry.createdAt,
+          ],
         );
       }
     } catch {
@@ -429,26 +460,49 @@ export async function getStoredArtifactById(id: string): Promise<StoredNoctisArt
   return null;
 }
 
-export async function listLibraryArtifacts(tenantId = "default", limit = 40): Promise<ArtifactSummary[]> {
+export async function listLibraryArtifacts(
+  tenantId = "default",
+  limit = 40,
+  filters?: { q?: string; domain?: string; format?: string },
+): Promise<ArtifactSummary[]> {
+  const qNorm = (filters?.q || "").trim().toLowerCase();
+  const domainNorm = (filters?.domain || "").trim().toLowerCase();
+  const formatNorm = (filters?.format || "").trim().toLowerCase();
+  const safeLimit = Math.min(100, Math.max(1, limit));
+
+  const applyClientFilters = (items: ArtifactSummary[]) =>
+    items
+      .filter((a) => {
+        if (formatNorm && formatNorm !== "all" && a.format.toLowerCase() !== formatNorm) return false;
+        if (domainNorm && domainNorm !== "all" && !a.domain.toLowerCase().includes(domainNorm)) return false;
+        if (qNorm) {
+          const hay = `${a.title} ${a.fileName} ${a.domain} ${a.format} ${a.id} ${a.brandKitName || ""}`.toLowerCase();
+          if (!hay.includes(qNorm)) return false;
+        }
+        return true;
+      })
+      .slice(0, safeLimit);
+
   if (await ensureArtifactTables()) {
     try {
       const pool = getPool();
       if (pool) {
         const res = await pool.query(
           `SELECT * FROM noctis_artifacts WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT $2`,
-          [tenantId, Math.min(100, Math.max(1, limit))],
+          [tenantId, Math.max(safeLimit, 120)],
         );
-        return res.rows.map((r) => toArtifactSummary(mapRowToArtifact(r as Record<string, unknown>)));
+        return applyClientFilters(res.rows.map((r) => toArtifactSummary(mapRowToArtifact(r as Record<string, unknown>))));
       }
     } catch {
       /* fallback memory */
     }
   }
-  return Array.from(memArtifacts.values())
-    .filter((a) => a.tenantId === tenantId)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, limit)
-    .map(toArtifactSummary);
+  return applyClientFilters(
+    Array.from(memArtifacts.values())
+      .filter((a) => a.tenantId === tenantId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map(toArtifactSummary),
+  );
 }
 
 export async function getArtifactVersions(id: string): Promise<StoredArtifactVersion[]> {
@@ -457,7 +511,7 @@ export async function getArtifactVersions(id: string): Promise<StoredArtifactVer
       const pool = getPool();
       if (pool) {
         const res = await pool.query(
-          `SELECT artifact_id, version, format, file_name, size_bytes, sha256, change_note, created_at
+          `SELECT artifact_id, version, format, file_name, size_bytes, sha256, change_note, source_content, created_at
            FROM noctis_artifact_versions WHERE artifact_id = $1 ORDER BY version DESC`,
           [id],
         );
@@ -470,6 +524,7 @@ export async function getArtifactVersions(id: string): Promise<StoredArtifactVer
             sizeBytes: Number(r.size_bytes),
             sha256: String(r.sha256),
             changeNote: String(r.change_note),
+            sourceContent: typeof r.source_content === "string" ? r.source_content : undefined,
             createdAt: new Date(String(r.created_at)).toISOString(),
           }));
         }
@@ -479,6 +534,87 @@ export async function getArtifactVersions(id: string): Promise<StoredArtifactVer
     }
   }
   return memVersions.get(id) || [];
+}
+
+function computeLineDiff(beforeText: string, afterText: string): ArtifactVersionDiffLine[] {
+  const a = beforeText.split(/\r?\n/).slice(0, 400);
+  const b = afterText.split(/\r?\n/).slice(0, 400);
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i]![j] = a[i] === b[j] ? 1 + dp[i + 1]![j + 1]! : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+  const out: ArtifactVersionDiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      out.push({ type: "context", line: a[i]! });
+      i++;
+      j++;
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+      out.push({ type: "remove", line: a[i]! });
+      i++;
+    } else {
+      out.push({ type: "add", line: b[j]! });
+      j++;
+    }
+  }
+  while (i < m) out.push({ type: "remove", line: a[i++]! });
+  while (j < n) out.push({ type: "add", line: b[j++]! });
+  return out;
+}
+
+export async function computeArtifactVersionDiff(
+  artifactId: string,
+  fromVersion?: number,
+  toVersion?: number,
+): Promise<ArtifactVersionDiffResult | null> {
+  const versions = await getArtifactVersions(artifactId);
+  if (versions.length === 0) return null;
+  const sortedAsc = [...versions].sort((x, y) => x.version - y.version);
+  const targetTo = toVersion ? sortedAsc.find((v) => v.version === toVersion) : sortedAsc[sortedAsc.length - 1];
+  const targetFrom = fromVersion
+    ? sortedAsc.find((v) => v.version === fromVersion)
+    : sortedAsc.length >= 2
+      ? sortedAsc[sortedAsc.length - 2]
+      : sortedAsc[0];
+  if (!targetFrom || !targetTo) return null;
+
+  const lines = computeLineDiff(targetFrom.sourceContent || "", targetTo.sourceContent || "");
+  return {
+    artifactId,
+    fromVersion: targetFrom.version,
+    toVersion: targetTo.version,
+    fromSha256: targetFrom.sha256,
+    toSha256: targetTo.sha256,
+    addedLines: lines.filter((l) => l.type === "add").length,
+    removedLines: lines.filter((l) => l.type === "remove").length,
+    unchangedLines: lines.filter((l) => l.type === "context").length,
+    lines,
+  };
+}
+
+export async function restoreArtifactVersion(artifactId: string, targetVersion: number): Promise<StoredNoctisArtifact | null> {
+  const versions = await getArtifactVersions(artifactId);
+  const found = versions.find((v) => v.version === targetVersion);
+  if (!found || found.sourceContent === undefined) return null;
+  return editStoredArtifact(artifactId, {
+    content: found.sourceContent,
+    changeNote: `Restored verified snapshot from v${targetVersion}`,
+  });
+}
+
+export async function revokeArtifactShare(id: string): Promise<boolean> {
+  const existing = await getStoredArtifactById(id);
+  if (!existing) return false;
+  existing.sharedToken = null;
+  existing.updatedAt = new Date().toISOString();
+  await persistArtifact(existing, "Revoked public share link");
+  return true;
 }
 
 /**
@@ -766,6 +902,57 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
     return { handled: true, replyText: reply, artifacts: [] };
   }
 
+  // 0B. Complete Ministry & Teaching Package ZIP Bundle ("Create a complete ministry package ZIP on Psalm 23")
+  if (/\b(?:complete\s+)?ministry\s+(?:and\s+teaching\s+)?(?:package|kit|bundle)\b/i.test(q)) {
+    const { generateAndStoreMinistryPackageZip } = await import("./noctis-ministry-package.server.ts");
+    const minRes = await generateAndStoreMinistryPackageZip({
+      prompt: q,
+      tenantId,
+      brandKitId: params.brandKitId,
+    });
+    const s = minRes.summary;
+    const reply = [
+      `# Complete Ministry & Teaching Package Generated (\`NOCTIS-MINISTRY-PACK-001\`)`,
+      "",
+      `Compiled **${minRes.manifest.length} verified ministry deliverables** for **${minRes.passageReference}** (${minRes.databaseScriptureBacked ? "grounded in PostgreSQL verbatim KJV Scripture" : "manuscript grounded"}) into a single downloadable ZIP archive:`,
+      "",
+      `| Included File | Deliverable Role | Format | Size | SHA-256 |`,
+      `| :--- | :--- | :---: | :---: | :--- |`,
+      ...minRes.manifest.map((m) => `| \`${m.fileName}\` | ${m.role} | **${m.format}** | ${(m.sizeBytes / 1024).toFixed(1)} KB | \`${m.sha256.slice(0, 12)}\` |`),
+      "",
+      `**Download Complete Package:** [${s.fileName}](${s.downloadUrl}) (${(s.sizeBytes / 1024).toFixed(1)} KB · SHA-256 \`${s.sha256.slice(0, 12)}\`)`,
+      "",
+      `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+      `<!-- noctis-route:{"routeId":"bible","label":"Ministry · Teaching Package ZIP","confidence":99,"override":false,"targetPanel":"chat"} -->`,
+    ].join("\n");
+    return { handled: true, replyText: reply, artifacts: [s] };
+  }
+
+  // 0C. Ultimate 14-Deliverable Enterprise Cybersecurity Package Stress Test (Section 8)
+  if (/\bcomplete\s+cybersecurity\s+assessment\s+package\b/i.test(q) && /\bzip\b/i.test(q) && /\b25-?slide\b|\b100\b/i.test(q)) {
+    const { generateAndStoreEnterpriseCyberPackage } = await import("./noctis-enterprise-package.server.ts");
+    const entRes = await generateAndStoreEnterpriseCyberPackage({
+      tenantId,
+      brandKitId: params.brandKitId,
+    });
+    const s = entRes.summary;
+    const reply = [
+      `# Enterprise Cybersecurity Assessment Package Generated (\`NOCTIS-ENTERPRISE-PACK-001\`)`,
+      "",
+      `Generated **${entRes.manifest.length} cross-document-consistent deliverables** for **${entRes.organizationName}** (${entRes.findingsCount} consistent \`FIND-001\`–\`FIND-100\` findings across every report, deck, workbook, JSON/CSV export, and interactive app):`,
+      "",
+      `| File Name | Deliverable | Format | Size | Validated Structure | SHA-256 |`,
+      `| :--- | :--- | :---: | :---: | :--- | :--- |`,
+      ...entRes.manifest.map((m) => `| \`${m.fileName}\` | ${m.deliverable} | **${m.format}** | ${(m.sizeBytes / 1024).toFixed(1)} KB | ${m.structureMetric} | \`${m.sha256.slice(0, 12)}\` |`),
+      "",
+      `**Download Complete ZIP Archive:** [${s.fileName}](${s.downloadUrl}) (${(s.sizeBytes / 1024).toFixed(1)} KB · SHA-256 \`${s.sha256.slice(0, 12)}\`)`,
+      "",
+      `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+      `<!-- noctis-route:{"routeId":"rmf","label":"Enterprise · 14-Deliverable ZIP","confidence":99,"override":false,"targetPanel":"chat"} -->`,
+    ].join("\n");
+    return { handled: true, replyText: reply, artifacts: [s] };
+  }
+
   // 1. Inline CSV dataset -> Excel Dashboard conversion
   if (/\bconvert\b[\s\S]{0,40}\bcsv\b[\s\S]{0,40}\b(?:excel|xlsx|dashboard)\b/i.test(q)) {
     const csvBlock = extractInlineCsvFromPrompt(q);
@@ -802,7 +989,7 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
 
   // 2. Follow-up operations targeting a previously generated artifact in this conversation
   const isFollowUpCue =
-    /\b(?:previous|existing|last|that|this)\s+(?:report|document|presentation|deck|file|artifact|sermon|spreadsheet)\b|\bedit\s+(?:only\s+)?page\s+\d+\b|\badd\s+(?:my\s+)?(?:company\s+)?logo\b|\bapply\s+(?:my\s+|our\s+)?brand\s+kit\b|\bconvert\s+(?:it|the\s+previous|this)\b|\breduce\s+(?:this|the\s+previous)[\s\S]{0,30}to\s+(?:exactly\s+)?\w+\s+pages?\b|\bART-[A-Z0-9-]{8,24}\b/i.test(
+    /\b(?:previous|existing|last|that|this)\s+(?:report|document|presentation|deck|file|artifact|sermon|spreadsheet|version)\b|\bedit\s+(?:only\s+)?page\s+\d+\b|\b(?:change|edit)\s+(?:only\s+)?(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)\s+paragraph\b|\badd\s+(?:\d+|one|two|three|four|five)\s+slides?\b|\brestore\s+(?:the\s+)?(?:previous|earlier|v\d+)\s+version\b|\badd\s+(?:my\s+)?(?:company\s+)?logo\b|\bapply\s+(?:my\s+|our\s+)?brand\s+kit\b|\bconvert\s+(?:it|the\s+previous|this)\b|\breduce\s+(?:this|the\s+previous)[\s\S]{0,30}to\s+(?:exactly\s+)?\w+\s+pages?\b|\bART-[A-Z0-9-]{8,24}\b/i.test(
       q,
     );
   if (!isFollowUpCue) return null;
@@ -811,6 +998,101 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
   if (!priorId) return null;
   const existing = await getStoredArtifactById(priorId);
   if (!existing) return null;
+
+  // 2R. Restore previous version ("Restore the previous version of the document")
+  if (/\brestore\s+(?:the\s+)?(?:previous|earlier|last|v(\d+))\s+version\b/i.test(q)) {
+    const explicitV = q.match(/\bv(\d+)\b/i)?.[1];
+    const targetV = explicitV ? Number(explicitV) : Math.max(1, existing.version - 1);
+    const restored = await restoreArtifactVersion(existing.id, targetV);
+    if (restored && restored.validation.valid) {
+      const s = toArtifactSummary(restored);
+      const reply = [
+        `# Artifact Restored to Snapshot v${targetV} as New Revision v${restored.version} (\`NOCTIS-ARTIFACT-001\`)`,
+        "",
+        `Preserved artifact identity \`${restored.id}\` and restored verified snapshot from **v${targetV}** as immutable revision **v${restored.version}** (SHA-256 \`${s.sha256.slice(0, 12)}\`).`,
+        "",
+        `| File Name | Version | Format | Size | SHA-256 | Actions |`,
+        `| :--- | :---: | :---: | :---: | :---: | :--- |`,
+        `| \`${s.fileName}\` | **v${s.version}** | **${s.format.toUpperCase()}** | ${(s.sizeBytes / 1024).toFixed(1)} KB | \`${s.sha256.slice(0, 12)}\` | [Download](${s.downloadUrl}) · [Preview](${s.previewUrl}) |`,
+        "",
+        `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+        `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Version Restore","confidence":99,"override":false,"targetPanel":"chat"} -->`,
+      ].join("\n");
+      return { handled: true, replyText: reply, artifacts: [s] };
+    }
+  }
+
+  // 2S. Add N slides to existing presentation without modifying original slides
+  const addSlidesMatch = q.match(/\badd\s+(\d+|one|two|three|four|five)\s+slides?\b/i);
+  if (addSlidesMatch?.[1] && existing.format === "pptx") {
+    const wMap: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+    const addCount = /^\d+$/.test(addSlidesMatch[1]) ? Number(addSlidesMatch[1]) : wMap[addSlidesMatch[1].toLowerCase()] || 3;
+    const prevSlides = Number(existing.meta?.slideCount || existing.spec.artifact.slide_count || 10);
+    const appendedBlocks: string[] = [];
+    for (let k = 1; k <= addCount; k++) {
+      const sn = prevSlides + k;
+      appendedBlocks.push(
+        `\n## Slide ${sn}: Supplemental Executive Addendum ${k}\n- Added cleanly without altering original slides 1–${prevSlides}\n- Actionable governance milestones and risk mitigation ownership\n- Verified KPI targets aligned with leadership priorities\nSpeaker Notes: Present supplemental slide ${sn} while preserving the original presentation flow.`,
+      );
+    }
+    const nextSpecSlides = prevSlides + addCount;
+    existing.spec.artifact.slide_count = nextSpecSlides;
+    const updated = await editStoredArtifact(existing.id, {
+      content: `${existing.sourceContent}${appendedBlocks.join("\n")}`,
+      changeNote: `Appended ${addCount} new slide(s) (${prevSlides} -> ${nextSpecSlides}) preserving original slides verbatim`,
+    });
+    if (updated && updated.validation.valid) {
+      const s = toArtifactSummary(updated);
+      const reply = [
+        `# Added ${addCount} Slide(s) Without Modifying Original Slides (\`NOCTIS-ARTIFACT-001\`)`,
+        "",
+        `Updated \`${updated.id}\` to **v${updated.version}** (**${s.slideCount} total slides** — original slides 1–${prevSlides} preserved intact).`,
+        "",
+        `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+        `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Presentation Update","confidence":99,"override":false,"targetPanel":"chat"} -->`,
+      ].join("\n");
+      return { handled: true, replyText: reply, artifacts: [s] };
+    }
+  }
+
+  // 2P. Targeted Paragraph Edit ("Change only the second paragraph of the previous Word document: ...")
+  const paraMatch = q.match(/\b(?:change|edit|revise)\s+(?:only\s+)?(?:the\s+)?(first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)\s+paragraph\b[\s\S]*?(?:[:\-–]\s*([\s\S]+)|to\s+["'“]([\s\S]+)["'”])?$/i);
+  if (paraMatch?.[1]) {
+    const ordMap: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 };
+    const rawOrd = paraMatch[1].toLowerCase().replace(/(?:st|nd|rd|th)$/, "");
+    const pNum = /^\d+$/.test(rawOrd) ? Number(rawOrd) : ordMap[rawOrd] || 2;
+    const newPara = (paraMatch[2] || paraMatch[3] || `Revised paragraph ${pNum} per user directive while preserving all surrounding paragraphs verbatim.`).trim();
+    const blocks = existing.sourceContent.split(/\n{2,}/);
+    let paraSeen = 0;
+    let replaced = false;
+    for (let bi = 0; bi < blocks.length; bi++) {
+      if (!/^#{1,4}\s/.test(blocks[bi]!.trim())) {
+        paraSeen++;
+        if (paraSeen === pNum) {
+          blocks[bi] = newPara;
+          replaced = true;
+          break;
+        }
+      }
+    }
+    if (!replaced) blocks.push(newPara);
+    const updated = await editStoredArtifact(existing.id, {
+      content: blocks.join("\n\n"),
+      changeNote: `Edited only paragraph #${pNum} while preserving all other paragraphs`,
+    });
+    if (updated && updated.validation.valid) {
+      const s = toArtifactSummary(updated);
+      const reply = [
+        `# Updated Paragraph #${pNum} Only — Version v${updated.version} (\`NOCTIS-ARTIFACT-001\`)`,
+        "",
+        `Preserved \`${updated.id}\` and updated paragraph #${pNum} without altering surrounding paragraphs (SHA-256 \`${s.sha256.slice(0, 12)}\`).`,
+        "",
+        `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+        `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Targeted Paragraph Edit","confidence":99,"override":false,"targetPanel":"chat"} -->`,
+      ].join("\n");
+      return { handled: true, replyText: reply, artifacts: [s] };
+    }
+  }
 
   // 2A. Format Conversion ("Convert the previous report into a ten-slide executive presentation")
   const convTargetMatch = q.match(

@@ -19,6 +19,7 @@
  */
 
 import {
+  computeArtifactVersionDiff,
   configureArtifactShare,
   convertStoredArtifact,
   deleteStoredArtifact,
@@ -28,8 +29,12 @@ import {
   getArtifactVersions,
   getStoredArtifactById,
   listLibraryArtifacts,
+  restoreArtifactVersion,
+  revokeArtifactShare,
   toArtifactSummary,
 } from "./noctis-artifact-store.server.ts";
+import { generateAndStoreMinistryPackageZip } from "./noctis-ministry-package.server.ts";
+import { generateAndStoreEnterpriseCyberPackage } from "./noctis-enterprise-package.server.ts";
 import {
   deleteBrandKit,
   getBrandKitById,
@@ -56,6 +61,7 @@ const ALLOWED_FORMATS = new Set<ArtifactFileFormat>([
   "csv",
   "html",
   "svg",
+  "png",
   "json",
   "xml",
   "md",
@@ -133,13 +139,17 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
     });
   }
 
-  // 2. GET /api/artifacts/library
+  // 2. GET /api/artifacts/library (with search, domain & format filters)
   if (request.method === "GET" && (segs[0] === "library" || segs.length === 0)) {
-    const limit = Number(url.searchParams.get("limit") || 40);
-    const items = await listLibraryArtifacts(tenantId, limit);
+    const limit = Number(url.searchParams.get("limit") || 50);
+    const items = await listLibraryArtifacts(tenantId, limit, {
+      q: url.searchParams.get("q") || undefined,
+      domain: url.searchParams.get("domain") || undefined,
+      format: url.searchParams.get("format") || undefined,
+    });
     return jsonRes({
       ok: true,
-      engine: "NOCTIS-ARTIFACT-001",
+      engine: "NOCTIS-ARTIFACT-LIBRARY-002",
       tenantId,
       count: items.length,
       artifacts: items,
@@ -238,14 +248,72 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
     });
   }
 
+  // 3D. POST /api/artifacts/ministry-package (Complete 6-file Ministry & Teaching Package ZIP)
+  if (request.method === "POST" && segs[0] === "ministry-package") {
+    const body = (await request.json().catch(() => ({}))) as {
+      prompt?: string;
+      passage?: string;
+      title?: string;
+      sermonMarkdown?: string;
+      brandKitId?: string;
+    };
+    const res = await generateAndStoreMinistryPackageZip({
+      prompt: body.prompt || body.passage || "Complete Ministry Package on Psalm 23",
+      passage: body.passage,
+      title: body.title,
+      sermonMarkdown: body.sermonMarkdown,
+      tenantId,
+      brandKitId: body.brandKitId,
+    });
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-MINISTRY-PACK-001",
+      passageReference: res.passageReference,
+      databaseScriptureBacked: res.databaseScriptureBacked,
+      manifest: res.manifest,
+      artifact: { ...res.summary, validation: res.artifact.validation },
+    });
+  }
+
+  // 3E. POST /api/artifacts/enterprise-package (Complete 14-deliverable Enterprise Cybersecurity ZIP)
+  if (request.method === "POST" && segs[0] === "enterprise-package") {
+    const body = (await request.json().catch(() => ({}))) as {
+      organizationName?: string;
+      brandKitId?: string;
+    };
+    const res = await generateAndStoreEnterpriseCyberPackage({
+      organizationName: body.organizationName,
+      tenantId,
+      brandKitId: body.brandKitId,
+    });
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-ENTERPRISE-PACK-001",
+      organizationName: res.organizationName,
+      findingsCount: res.findingsCount,
+      manifest: res.manifest,
+      artifact: { ...res.summary, validation: res.artifact.validation },
+    });
+  }
+
   const artifactId = segs[0];
   const subAction = segs[1] || "";
   if (!artifactId) return jsonRes({ ok: false, error: "ARTIFACT_ID_REQUIRED" }, 400);
+
+  // Strict Tenant Isolation & Access Control Gate (Adversarial Security Test #80)
+  const shareParam = url.searchParams.get("share") || "";
+  const isAccessAuthorized = (art: { tenantId: string; sharedToken: string | null }, allowShareToken = false): boolean => {
+    if (!art.tenantId || art.tenantId === "default") return true;
+    if (art.tenantId === tenantId) return true;
+    if (allowShareToken && shareParam && art.sharedToken && shareParam === art.sharedToken) return true;
+    return false;
+  };
 
   // 4. GET /api/artifacts/:id
   if (request.method === "GET" && !subAction) {
     const art = await getStoredArtifactById(artifactId);
     if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(art, true)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     return jsonRes({
       ok: true,
       artifact: {
@@ -263,6 +331,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
   if (request.method === "GET" && subAction === "preview") {
     const art = await getStoredArtifactById(artifactId);
     if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(art, true)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     if (url.searchParams.get("raw") === "1" && (art.format === "html" || art.format === "svg")) {
       return new Response(Buffer.from(art.binaryBase64, "base64"), {
         status: 200,
@@ -288,6 +357,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
   if (request.method === "GET" && subAction === "download") {
     const art = await getStoredArtifactById(artifactId);
     if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(art, true)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     if (!art.validation.valid || !art.binaryBase64) {
       return jsonRes({ ok: false, error: "ARTIFACT_VALIDATION_FAILED", validation: art.validation }, 422);
     }
@@ -382,15 +452,55 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
 
   // 11. GET /api/artifacts/:id/versions
   if (request.method === "GET" && subAction === "versions") {
+    const art = await getStoredArtifactById(artifactId);
+    if (art && !isAccessAuthorized(art)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     const versions = await getArtifactVersions(artifactId);
     return jsonRes({ ok: true, artifactId, count: versions.length, versions });
   }
 
-  // 12. POST /api/artifacts/:id/share
+  // 11B. GET /api/artifacts/:id/diff?from=1&to=2
+  if (request.method === "GET" && subAction === "diff") {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(art)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
+    const fromV = url.searchParams.get("from") ? Number(url.searchParams.get("from")) : undefined;
+    const toV = url.searchParams.get("to") ? Number(url.searchParams.get("to")) : undefined;
+    const diff = await computeArtifactVersionDiff(artifactId, fromV, toV);
+    if (!diff) return jsonRes({ ok: false, error: "VERSION_DIFF_UNAVAILABLE" }, 404);
+    return jsonRes({ ok: true, diff });
+  }
+
+  // 11C. POST /api/artifacts/:id/restore
+  if (request.method === "POST" && subAction === "restore") {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(art)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
+    const body = (await request.json().catch(() => ({}))) as { version?: number };
+    const targetV = Number(body.version || Math.max(1, art.version - 1));
+    const restored = await restoreArtifactVersion(artifactId, targetV);
+    if (!restored) return jsonRes({ ok: false, error: "VERSION_SNAPSHOT_NOT_FOUND" }, 404);
+    return jsonRes({
+      ok: true,
+      restoredFromVersion: targetV,
+      artifact: { ...toArtifactSummary(restored), validation: restored.validation, previewText: restored.previewText },
+    });
+  }
+
+  // 12. POST / DELETE /api/artifacts/:id/share
   if (request.method === "POST" && subAction === "share") {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(art)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     const shared = await configureArtifactShare(artifactId);
     if (!shared) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
     return jsonRes({ ok: true, ...shared });
+  }
+  if (request.method === "DELETE" && subAction === "share") {
+    const art = await getStoredArtifactById(artifactId);
+    if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(art)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
+    const revoked = await revokeArtifactShare(artifactId);
+    return jsonRes({ ok: true, revoked, artifactId });
   }
 
   // 13. DELETE /api/artifacts/:id

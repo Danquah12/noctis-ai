@@ -32,7 +32,7 @@ export interface OperationExecutionRecord {
 }
 
 export interface ScriptureVerificationReport {
-  status: "VERIFIED" | "REJECTED_INVALID_REFERENCE" | "WARNING_UNVERIFIED_CITATION";
+  status: "VERIFIED" | "PARTIALLY_VERIFIED" | "UNVERIFIED" | "CONTENT_MISMATCH" | "REJECTED_INVALID_REFERENCE" | "WARNING_UNVERIFIED_CITATION";
   queryExecutionId: string;
   datasetVersion: string;
   quotationVerificationSha256: string;
@@ -49,6 +49,7 @@ export interface ScriptureVerificationReport {
   intentionallyUndisplayedCount: number;
   individualVersesVerified: number;
   quotationMismatches: number;
+  alteredQuotations?: Array<{ ref: string; quotedSnippet: string; canonicalText: string; reason: string }>;
   originalLanguageSources?: string[];
   knowledgeGraphSummary?: string;
   taskCompletionSummary?: string;
@@ -59,10 +60,82 @@ export interface ScriptureVerificationReport {
   validReferences: string[];
   invalidReferences: Array<{ raw: string; reason: string }>;
   translationsUsed: PublicDomainTranslation[];
-  quotationAccuracy: "EXACT_DB_MATCH" | "LIVE_PUBLIC_DOMAIN_MATCH" | "NON_CANONICAL_IDENTIFIED" | "CONTEXTUAL_ONLY" | "REJECTED";
+  quotationAccuracy: "EXACT_DB_MATCH" | "LIVE_PUBLIC_DOMAIN_MATCH" | "NON_CANONICAL_IDENTIFIED" | "CONTEXTUAL_ONLY" | "UNVERIFIED" | "CONTENT_MISMATCH" | "REJECTED";
   crossReferencesValidated: number;
   fabricatedVersesDetected: number;
   databaseBacked: boolean;
+}
+
+/**
+ * Authoritative read-only local canonical KJV fallback index for high-frequency preaching & audit anchors.
+ * Ensures critical quotations (including Genesis 40:23 "but forgat him", never "forgave him") are
+ * deterministically verified even when PostgreSQL is momentarily unavailable.
+ */
+export const LOCAL_CANONICAL_KJV_FALLBACK: DbBibleVerse[] = [
+  { verse_id: "KJV-GEN-39-21", testament: "Old Testament", book: "Genesis", book_code: "GEN", book_number: 1, chapter: 39, verse: 21, translation: "KJV", text: "But the LORD was with Joseph, and shewed him mercy, and gave him favour in the sight of the keeper of the prison." },
+  { verse_id: "KJV-GEN-40-23", testament: "Old Testament", book: "Genesis", book_code: "GEN", book_number: 1, chapter: 40, verse: 23, translation: "KJV", text: "Yet did not the chief butler remember Joseph, but forgat him." },
+  { verse_id: "KJV-GEN-41-14", testament: "Old Testament", book: "Genesis", book_code: "GEN", book_number: 1, chapter: 41, verse: 14, translation: "KJV", text: "Then Pharaoh sent and called Joseph, and they brought him hastily out of the dungeon: and he shaved himself, and changed his raiment, and came in unto Pharaoh." },
+  { verse_id: "KJV-GEN-45-5", testament: "Old Testament", book: "Genesis", book_code: "GEN", book_number: 1, chapter: 45, verse: 5, translation: "KJV", text: "Now therefore be not grieved, nor angry with yourselves, that ye sold me hither: for God did send me before you to preserve life." },
+  { verse_id: "KJV-GEN-50-20", testament: "Old Testament", book: "Genesis", book_code: "GEN", book_number: 1, chapter: 50, verse: 20, translation: "KJV", text: "But as for you, ye thought evil against me; but God meant it unto good, to bring to pass, as it is this day, to save much people alive." },
+  { verse_id: "KJV-PSA-23-1", testament: "Old Testament", book: "Psalms", book_code: "PSA", book_number: 19, chapter: 23, verse: 1, translation: "KJV", text: "The LORD is my shepherd; I shall not want." },
+  { verse_id: "KJV-PSA-23-4", testament: "Old Testament", book: "Psalms", book_code: "PSA", book_number: 19, chapter: 23, verse: 4, translation: "KJV", text: "Yea, though I walk through the valley of the shadow of death, I will fear no evil: for thou art with me; thy rod and thy staff they comfort me." },
+  { verse_id: "KJV-JHN-3-16", testament: "New Testament", book: "John", book_code: "JHN", book_number: 43, chapter: 3, verse: 16, translation: "KJV", text: "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life." },
+  { verse_id: "KJV-ROM-8-28", testament: "New Testament", book: "Romans", book_code: "ROM", book_number: 45, chapter: 8, verse: 28, translation: "KJV", text: "And we know that all things work together for good to them that love God, to them who are the called according to his purpose." },
+];
+
+/**
+ * Detect word-level altered Scripture quotations (e.g. "but forgave him" instead of KJV "but forgat him")
+ * by comparing blockquote/quoted spans against canonical verses that were cited in the response.
+ */
+function detectAlteredQuotations(
+  responseMarkdown: string,
+  canonicalPool: DbBibleVerse[],
+): Array<{ ref: string; quotedSnippet: string; canonicalText: string; reason: string }> {
+  const findings: Array<{ ref: string; quotedSnippet: string; canonicalText: string; reason: string }> = [];
+  // Extract candidate quotation spans: blockquotes (`> ...`) and double/curly quoted strings (>= 22 chars)
+  const candidates: string[] = [];
+  for (const m of responseMarkdown.matchAll(/(?:^|\n)>\s*([^\n]{18,})/g)) {
+    candidates.push(m[1]!.trim());
+  }
+  for (const m of responseMarkdown.matchAll(/[“"]([^”"\n]{22,260})[”"]/g)) {
+    candidates.push(m[1]!.trim());
+  }
+  if (candidates.length === 0) return findings;
+
+  for (const v of canonicalPool) {
+    const normCanon = normalizeForMatch(v.text);
+    const canonWords = normCanon.split(" ").filter(Boolean);
+    if (canonWords.length < 6) continue;
+    const canonSet = new Set(canonWords);
+
+    for (const cand of candidates) {
+      const normCand = normalizeForMatch(cand);
+      if (!normCand || normCand.includes(normCanon) || normCanon.includes(normCand)) continue;
+      const candWords = normCand.split(" ").filter(Boolean);
+      if (candWords.length < 6) continue;
+
+      let overlap = 0;
+      for (const w of candWords) {
+        if (canonSet.has(w)) overlap++;
+      }
+      const overlapRatio = overlap / Math.max(canonWords.length, candWords.length);
+      // High lexical overlap (>= 65%) with non-identical words indicates a mutated quotation (e.g. forgave vs forgat)!
+      if (overlapRatio >= 0.65 && overlapRatio < 0.999) {
+        const extraInQuote = candWords.filter((w) => !canonSet.has(w));
+        const missingFromCanon = canonWords.filter((w) => !new Set(candWords).has(w));
+        if (extraInQuote.length > 0 && missingFromCanon.length > 0) {
+          findings.push({
+            ref: `${v.book} ${v.chapter}:${v.verse}`,
+            quotedSnippet: cand.slice(0, 140),
+            canonicalText: v.text,
+            reason: `Word substitution detected: quoted "${extraInQuote.slice(0, 3).join(", ")}" instead of canonical "${missingFromCanon.slice(0, 3).join(", ")}"`,
+          });
+          break;
+        }
+      }
+    }
+  }
+  return findings;
 }
 
 function normalizeForMatch(s: string): string {
@@ -164,7 +237,21 @@ export function verifyScriptureResponse(params: {
   let intentionallyUndisplayedCount = 0;
   const verifiedVerses: DbBibleVerse[] = [];
 
-  for (const v of dbVerses) {
+  // Merge authoritative local KJV fallback for cited anchor verses when PostgreSQL dbVerses are missing!
+  const effectiveDbVerses: DbBibleVerse[] = [...dbVerses];
+  const existingIds = new Set(effectiveDbVerses.map((v) => `${v.book_code}:${v.chapter}:${v.verse}`));
+  for (const fallbackV of LOCAL_CANONICAL_KJV_FALLBACK) {
+    const key = `${fallbackV.book_code}:${fallbackV.chapter}:${fallbackV.verse}`;
+    const refCited =
+      new RegExp(`\\b${fallbackV.book.replace(/s$/, "s?")}\\s+${fallbackV.chapter}\\s*:\\s*${fallbackV.verse}\\b`, "i").test(responseMarkdown) ||
+      normResponse.includes(normalizeForMatch(fallbackV.text).slice(0, 28));
+    if (!existingIds.has(key) && refCited) {
+      effectiveDbVerses.push(fallbackV);
+      existingIds.add(key);
+    }
+  }
+
+  for (const v of effectiveDbVerses) {
     const normVerse = normalizeForMatch(v.text);
     const fullSnippet = normVerse.slice(0, Math.min(60, normVerse.length));
 
@@ -214,21 +301,27 @@ export function verifyScriptureResponse(params: {
   const versesDisplayedCount = fullQuotationsVerified + partialQuotationsVerified + paraphrasesDetected;
   const individualVersesVerified = fullQuotationsVerified + partialQuotationsVerified;
 
-  // Quotation mismatches = ONLY fabricated/out-of-bounds citations (NEVER intentionally undisplayed DB verses!)
-  const quotationMismatches = invalidReferences.length;
+  // Detect word-level altered Scripture quotations (e.g. Genesis 40:23 "forgave him" vs canonical KJV "forgat him")!
+  const alteredQuotations = detectAlteredQuotations(responseMarkdown, effectiveDbVerses);
 
-  // Zero contradictory reports: NEVER return EXACT_MATCH if quotationMismatches > 0!
+  // Quotation mismatches = fabricated/out-of-bounds citations + word-level altered quotations
+  const quotationMismatches = invalidReferences.length + alteredQuotations.length;
+  const noCanonicalVerificationPerformed = effectiveDbVerses.length === 0 && !databaseBacked;
+
+  // Zero contradictory reports: NEVER return EXACT_MATCH or VERIFIED if retrieval was unavailable or mismatches exist!
   let retrievalStatus: BibleRetrievalStatus =
     explicitStatus ||
     (primaryReference && !primaryReference.valid
       ? "INVALID_REFERENCE"
-      : individualVersesVerified > 0 && databaseBacked
-        ? "EXACT_MATCH"
-        : individualVersesVerified > 0
-          ? "PARTIAL_MATCH"
-          : databaseBacked
-            ? "NO_MATCH_FOUND"
-            : "RETRIEVAL_UNAVAILABLE");
+      : alteredQuotations.length > 0
+        ? "PARTIAL_MATCH"
+        : individualVersesVerified > 0 && databaseBacked
+          ? "EXACT_MATCH"
+          : individualVersesVerified > 0
+            ? "PARTIAL_MATCH"
+            : databaseBacked
+              ? "NO_MATCH_FOUND"
+              : "RETRIEVAL_UNAVAILABLE");
 
   if (quotationMismatches > 0 && retrievalStatus === "EXACT_MATCH") {
     retrievalStatus = "PARTIAL_MATCH";
@@ -237,25 +330,33 @@ export function verifyScriptureResponse(params: {
   const quotationAccuracy: ScriptureVerificationReport["quotationAccuracy"] =
     primaryReference && !primaryReference.valid
       ? "REJECTED"
-      : retrievalStatus === "NON_CANONICAL_QUOTE" || retrievalStatus === "FALSE_ATTRIBUTION"
-        ? "NON_CANONICAL_IDENTIFIED"
-        : quotationMismatches > 0
-          ? "CONTEXTUAL_ONLY"
-          : individualVersesVerified > 0 && databaseBacked
-            ? "EXACT_DB_MATCH"
-            : individualVersesVerified > 0
-              ? "LIVE_PUBLIC_DOMAIN_MATCH"
-              : "CONTEXTUAL_ONLY";
+      : alteredQuotations.length > 0
+        ? "CONTENT_MISMATCH"
+        : retrievalStatus === "NON_CANONICAL_QUOTE" || retrievalStatus === "FALSE_ATTRIBUTION"
+          ? "NON_CANONICAL_IDENTIFIED"
+          : noCanonicalVerificationPerformed
+            ? "UNVERIFIED"
+            : quotationMismatches > 0
+              ? "CONTENT_MISMATCH"
+              : individualVersesVerified > 0 && databaseBacked
+                ? "EXACT_DB_MATCH"
+                : individualVersesVerified > 0
+                  ? "LIVE_PUBLIC_DOMAIN_MATCH"
+                  : "CONTEXTUAL_ONLY";
 
   const status: ScriptureVerificationReport["status"] =
     primaryReference && !primaryReference.valid
       ? "REJECTED_INVALID_REFERENCE"
-      : invalidReferences.length > 0
-        ? "WARNING_UNVERIFIED_CITATION"
-        : "VERIFIED";
+      : alteredQuotations.length > 0
+        ? "CONTENT_MISMATCH"
+        : invalidReferences.length > 0
+          ? "WARNING_UNVERIFIED_CITATION"
+          : noCanonicalVerificationPerformed
+            ? "UNVERIFIED"
+            : "VERIFIED";
 
   const quotationVerificationSha256 = computeReproducibleHash(
-    verifiedVerses.length > 0 ? verifiedVerses : dbVerses,
+    verifiedVerses.length > 0 ? verifiedVerses : effectiveDbVerses,
     responseMarkdown.slice(0, 240),
   );
   const queryExecutionId = makeQueryExecutionId(
@@ -272,7 +373,7 @@ export function verifyScriptureResponse(params: {
     operationsExecuted,
     operationLedger,
     passagesRetrieved,
-    versesRetrievedCount: dbVerses.length,
+    versesRetrievedCount: effectiveDbVerses.length,
     versesDisplayedCount,
     fullQuotationsVerified,
     partialQuotationsVerified,
@@ -280,6 +381,7 @@ export function verifyScriptureResponse(params: {
     intentionallyUndisplayedCount,
     individualVersesVerified,
     quotationMismatches,
+    alteredQuotations,
     originalLanguageSources,
     knowledgeGraphSummary,
     taskCompletionSummary,
@@ -308,19 +410,32 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
   const quoteBadge =
     report.quotationAccuracy === "EXACT_DB_MATCH"
       ? "EXACT MATCH (PostgreSQL Canonical Bible DB)"
-      : report.quotationAccuracy === "NON_CANONICAL_IDENTIFIED"
-        ? `${report.retrievalStatus} — Related Scriptures Verified in PostgreSQL`
-        : report.quotationAccuracy === "LIVE_PUBLIC_DOMAIN_MATCH"
-          ? "EXACT MATCH (Verified Public-Domain Text)"
-          : report.quotationAccuracy === "REJECTED"
-            ? "REJECTED — Nonexistent Passage"
-            : "CONTEXTUAL ANALYSIS";
+      : report.quotationAccuracy === "CONTENT_MISMATCH"
+        ? `CONTENT_MISMATCH (${report.quotationMismatches} quotation discrepancy detected)`
+        : report.quotationAccuracy === "UNVERIFIED"
+          ? "UNVERIFIED (RETRIEVAL_UNAVAILABLE — 0 canonical verses compared)"
+          : report.quotationAccuracy === "NON_CANONICAL_IDENTIFIED"
+            ? `${report.retrievalStatus} — Related Scriptures Verified in PostgreSQL`
+            : report.quotationAccuracy === "LIVE_PUBLIC_DOMAIN_MATCH"
+              ? "EXACT MATCH (Verified Canonical Public-Domain Text)"
+              : report.quotationAccuracy === "REJECTED"
+                ? "REJECTED — Nonexistent Passage"
+                : "CONTEXTUAL ANALYSIS";
 
   const transLabel = report.translationsUsed.length > 0 ? report.translationsUsed.join(" / ") : "KJV / ASV / WEB (Public Domain)";
   const fabricatedLabel =
-    report.fabricatedVersesDetected === 0
-      ? "NONE DETECTED"
-      : `${report.fabricatedVersesDetected} FLAGGED (${report.invalidReferences.map((x) => x.raw).join(", ")})`;
+    report.status === "UNVERIFIED"
+      ? "UNVERIFIED (Canonical Scripture database retrieval unavailable)"
+      : report.fabricatedVersesDetected === 0
+        ? "NONE DETECTED"
+        : `${report.fabricatedVersesDetected} FLAGGED (${report.invalidReferences.map((x) => x.raw).join(", ")})`;
+
+  const mismatchRowText =
+    report.status === "UNVERIFIED"
+      ? "UNVERIFIED (0 canonical verses verified — quotation accuracy cannot be confirmed)"
+      : report.alteredQuotations && report.alteredQuotations.length > 0
+        ? `${report.quotationMismatches} MISMATCH(ES) DETECTED: ${report.alteredQuotations.map((a) => `${a.ref} (${a.reason})`).join("; ")}`
+        : `${report.quotationMismatches} mismatch${report.quotationMismatches === 1 ? "" : "es"} detected (intentionally undisplayed verses excluded)`;
 
   const defaultUnavailable = [
     "Copyright-restricted translations (NIV/ESV/NKJV/NLT/NASB) without publisher license",
@@ -363,7 +478,7 @@ export function formatScriptureVerificationFooter(report: ScriptureVerificationR
         : "",
     `| **Scripture Reference** | ${refBadge} |`,
     `| **Quotation Accuracy** | ${quoteBadge} |`,
-    `| **Quotation Mismatches** | ${report.quotationMismatches} mismatch${report.quotationMismatches === 1 ? "" : "es"} detected (intentionally undisplayed verses excluded) |`,
+    `| **Quotation Mismatches** | ${mismatchRowText} |`,
     `| **Translation(s)** | ${transLabel} |`,
     report.sermonQualityEvaluation
       ? `| **Sermon Quality & Delivery** | Score: **${report.sermonQualityEvaluation.overallScore}/100** (${report.sermonQualityEvaluation.status}) · ${report.sermonQualityEvaluation.wordCount} words · Est. Delivery: **${report.sermonQualityEvaluation.durationEstimate.estimatedMinutesLow}–${report.sermonQualityEvaluation.durationEstimate.estimatedMinutesHigh} min** (${report.sermonQualityEvaluation.durationEstimate.modeBasis}) · Coherence ${report.sermonQualityEvaluation.dimensions.coherence} · Depth ${report.sermonQualityEvaluation.dimensions.theologicalDepth} · Audience ${report.sermonQualityEvaluation.dimensions.audienceRelevance} · Readability ${report.sermonQualityEvaluation.dimensions.oralReadability} · Application ${report.sermonQualityEvaluation.dimensions.practicalApplication} |`

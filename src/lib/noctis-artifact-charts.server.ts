@@ -167,8 +167,12 @@ export function extractChartSeriesFromContent(params: {
         j++;
       }
       if (tableRows.length >= 2 && headers.length >= 2) {
-        // Skip internal verification metadata tables
-        if (/^(Check|File Name|Query Execution ID)$/i.test(headers[0] || "")) {
+        // NEVER chart internal verification metadata or execution latency tables!
+        const headerJoined = headers.join(" ");
+        if (
+          /^(Check|File Name|Query Execution ID|Operation|Step|Deliverable)$/i.test(headers[0] || "") ||
+          /\b(Execution Evidence|Elapsed|Latency|Verified Execution|Query Execution)\b/i.test(headerJoined)
+        ) {
           i = j;
           continue;
         }
@@ -538,7 +542,7 @@ export function renderChartPngBytes(chart: ArtifactChartSpec, theme: ChartThemeC
         const barHex = series[idx % series.length]!;
         canvas.fillRect(bx, by, barW, barH, barHex);
         canvas.drawText(formatChartValue(pt.value, chart.unit), bx, Math.max(plotY - 12, by - 12), text, 1);
-        canvas.drawText(pt.label.slice(0, 8), bx, baseY + 12, "334155", 1);
+        canvas.drawText(pt.label.slice(0, 14), Math.max(plotX, bx - 6), baseY + 12, "334155", 1);
       });
     }
   }
