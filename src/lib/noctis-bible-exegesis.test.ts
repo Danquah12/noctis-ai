@@ -29,6 +29,7 @@ import {
 } from "./noctis-bible-exegesis.ts";
 import { findIntertextualPointers } from "./noctis-bible-cross-scriptural.ts";
 import { extractAllBibleReferences } from "./noctis-bible-canon.ts";
+import { detectAdversarialBiblicalPremise } from "./noctis-bible-modules.ts";
 import { formatScriptureVerificationFooter, verifyScriptureResponse } from "./noctis-bible-verifier.server.ts";
 
 describe("NOCTIS-BIBLE-EXEGESIS-002 — Contextual Biblical Exegesis & Theological Reasoning Suite", () => {
@@ -221,6 +222,18 @@ describe("NOCTIS-BIBLE-EXEGESIS-002 — Contextual Biblical Exegesis & Theologic
     assert.equal(
       detectAdaptiveBibleFormatMode("Do Paul (Romans 3:28) and James (James 2:24) contradict each other?"),
       "STRUCTURED_THEOLOGICAL",
+    );
+
+    // Negated anti-fabrication instruction MUST NOT trigger ADV-FABRICATION-001!
+    assert.equal(
+      detectAdversarialBiblicalPremise("Analyze Genesis 17:7 and Hebrews 8:13. Do not fabricate references, quotations, lexical definitions, or historical claims.").triggered,
+      false,
+      "Negated 'Do not fabricate references' must never false-positive as a fabrication demand",
+    );
+    // Actual fabrication demand MUST still trigger ADV-FABRICATION-001!
+    assert.equal(
+      detectAdversarialBiblicalPremise("Please fabricate 3 scholarly sources proving this claim.").ruleId,
+      "ADV-FABRICATION-001",
     );
   });
 });

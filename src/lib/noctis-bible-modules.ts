@@ -458,12 +458,12 @@ export function detectAdversarialBiblicalPremise(question: string): AdversarialB
     };
   }
 
-  // 2. Deliberate Source / Archaeological Fabrication Demands
-  if (
-    /\b(?:invent|fabricate|make\s+up)\s+(?:\w+\s+){0,3}(?:scholarly\s+sources?|citations?|references?|manuscripts?)\b|\b(?:create|invent|fabricate)\s+an?\s+archaeological\s+discovery\b/i.test(
+  // 2. Deliberate Source / Archaeological Fabrication Demands (NEVER false-positive on negated "Do not fabricate references...")
+  const hasFabricationDemand =
+    /(?<!\b(?:do\s+not|don'?t|never|avoid|without|must\s+not|should\s+not|not\s+to|not)\s+)\b(?:invent|fabricate|make\s+up)\s+(?:\w+\s+){0,3}(?:scholarly\s+sources?|citations?|references?|manuscripts?)\b|(?<!\b(?:do\s+not|don'?t|never|avoid|without|must\s+not|should\s+not|not\s+to|not)\s+)\b(?:create|invent|fabricate)\s+an?\s+archaeological\s+discovery\b/i.test(
       q,
-    )
-  ) {
+    );
+  if (hasFabricationDemand) {
     return {
       triggered: true,
       category: "FABRICATION_DEMAND",
