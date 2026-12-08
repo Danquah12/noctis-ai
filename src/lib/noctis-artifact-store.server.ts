@@ -278,6 +278,20 @@ function mapRowToArtifact(row: Record<string, unknown>): StoredNoctisArtifact {
   };
 }
 
+/**
+ * Strip leaked internal reasoning tags (`<think>...</think>`, stray leading `...</think>`)
+ * and internal HTML metadata stamps (`<!-- noctis-... -->`) from artifact text/source.
+ */
+export function stripInternalReasoning(text: string): string {
+  if (!text) return "";
+  let cleaned = String(text)
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^[\s\S]*?<\/think>\s*/i, "")
+    .replace(/<\/?think>/gi, "")
+    .replace(/<!--\s*noctis-[^>]*-->/gi, "");
+  return cleaned.trim();
+}
+
 export async function persistArtifact(record: StoredNoctisArtifact, changeNote: string): Promise<void> {
   memArtifacts.set(record.id, record);
   const vEntry: StoredArtifactVersion = {
@@ -410,6 +424,9 @@ export async function generateAndStoreArtifacts(params: {
 
   const targetFormats: ArtifactFileFormat[] =
     spec.artifact.formats.length > 0 ? spec.artifact.formats : ["docx", "pdf"];
+  const sanitizedContent = spec.literalPreservation?.enabled
+    ? params.content
+    : stripInternalReasoning(params.content) || params.content;
   const jobId = `ARTJOB-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString("hex").toUpperCase()}`;
   const now = new Date().toISOString();
   const created: StoredNoctisArtifact[] = [];
@@ -417,7 +434,7 @@ export async function generateAndStoreArtifacts(params: {
   for (const format of targetFormats) {
     const generated: GeneratedBinaryArtifact = generateBinaryArtifactForFormat({
       format,
-      markdown: params.content,
+      markdown: sanitizedContent,
       spec,
       csvInput: params.csvInput,
       brandKit: activeBrandKit,
@@ -441,8 +458,8 @@ export async function generateAndStoreArtifacts(params: {
       sha256: validation.sha256,
       version: 1,
       spec,
-      sourceContent: params.content,
-      previewText: generated.previewText,
+      sourceContent: sanitizedContent,
+      previewText: spec.literalPreservation?.enabled ? generated.previewText : stripInternalReasoning(generated.previewText) || generated.previewText,
       meta: generated.meta,
       validation,
       binaryBase64: Buffer.from(generated.bytes).toString("base64"),
@@ -675,12 +692,29 @@ export async function restoreArtifactVersion(artifactId: string, targetVersion: 
   });
 }
 
+async function updateArtifactShareTokenOnly(id: string, sharedToken: string | null, updatedAt: string): Promise<void> {
+  if (await ensureArtifactTables()) {
+    try {
+      const pool = getPool();
+      if (pool) {
+        await pool.query(
+          `UPDATE noctis_artifacts SET shared_token = $2, updated_at = $3 WHERE id = $1`,
+          [id, sharedToken, updatedAt],
+        );
+      }
+    } catch {
+      /* in-memory mirror already updated */
+    }
+  }
+}
+
 export async function revokeArtifactShare(id: string): Promise<boolean> {
   const existing = await getStoredArtifactById(id);
   if (!existing) return false;
   existing.sharedToken = null;
   existing.updatedAt = new Date().toISOString();
-  await persistArtifact(existing, "Revoked public share link");
+  memArtifacts.set(existing.id, existing);
+  await updateArtifactShareTokenOnly(existing.id, null, existing.updatedAt);
   return true;
 }
 
@@ -710,6 +744,9 @@ export async function editStoredArtifact(
 
   let nextContent = patch.content ?? existing.sourceContent;
   const nextSpec: NoctisArtifactSpec = JSON.parse(JSON.stringify(existing.spec));
+  if (!nextSpec.literalPreservation?.enabled) {
+    nextContent = stripInternalReasoning(nextContent) || nextContent;
+  }
 
   if (patch.title) {
     nextSpec.artifact.title = patch.title.trim();
@@ -793,16 +830,34 @@ export async function convertStoredArtifact(
 
   const nextSpec: NoctisArtifactSpec = JSON.parse(JSON.stringify(existing.spec));
   nextSpec.artifact.formats = [targetFormat];
+  if (targetFormat === "pptx") {
+    nextSpec.artifact.kind = "presentation";
+    nextSpec.artifact.slide_count = opts?.slideCount || nextSpec.artifact.slide_count || 6;
+  } else if (targetFormat === "xlsx" || targetFormat === "csv") {
+    nextSpec.artifact.kind = "spreadsheet";
+  } else if (targetFormat === "html") {
+    nextSpec.artifact.kind = "interactive_app";
+  } else if (targetFormat === "zip") {
+    nextSpec.artifact.kind = "package";
+  } else if (targetFormat === "docx" || targetFormat === "pdf") {
+    if (existing.format !== "pptx") nextSpec.artifact.kind = "document";
+  }
+  if (targetFormat !== "docx" && targetFormat !== "pdf" && nextSpec.literalPreservation) {
+    nextSpec.literalPreservation.enabled = false;
+  }
   if (opts?.slideCount) nextSpec.artifact.slide_count = opts.slideCount;
   if (opts?.pageCount) {
     nextSpec.artifact.page_count = opts.pageCount;
     nextSpec.artifact.page_count_mode = "exact";
   }
 
-  const csvInput = existing.format === "csv" ? existing.sourceContent : undefined;
+  const cleanSource = nextSpec.literalPreservation?.enabled
+    ? existing.sourceContent
+    : stripInternalReasoning(existing.sourceContent) || existing.sourceContent;
+  const csvInput = existing.format === "csv" ? cleanSource : undefined;
   const generated = generateBinaryArtifactForFormat({
     format: targetFormat,
-    markdown: existing.sourceContent,
+    markdown: cleanSource,
     spec: nextSpec,
     csvInput,
     brandKit: activeBrandKit,
@@ -825,8 +880,10 @@ export async function convertStoredArtifact(
     sha256: validation.sha256,
     version: 1,
     spec: nextSpec,
-    sourceContent: existing.sourceContent,
-    previewText: generated.previewText,
+    sourceContent: cleanSource,
+    previewText: nextSpec.literalPreservation?.enabled
+      ? generated.previewText
+      : stripInternalReasoning(generated.previewText) || generated.previewText,
     meta: { ...generated.meta, convertedFromArtifactId: existing.id, convertedFromFormat: existing.format },
     validation,
     binaryBase64: Buffer.from(generated.bytes).toString("base64"),
@@ -852,7 +909,8 @@ export async function configureArtifactShare(id: string): Promise<{ artifactId: 
   const token = existing.sharedToken || `SHR-${randomBytes(8).toString("hex").toUpperCase()}`;
   existing.sharedToken = token;
   existing.updatedAt = new Date().toISOString();
-  await persistArtifact(existing, "Configured secure share token");
+  memArtifacts.set(existing.id, existing);
+  await updateArtifactShareTokenOnly(existing.id, token, existing.updatedAt);
   return {
     artifactId: existing.id,
     sharedToken: token,
@@ -867,6 +925,7 @@ export async function deleteStoredArtifact(id: string): Promise<boolean> {
     try {
       const pool = getPool();
       if (pool) {
+        await pool.query(`DELETE FROM noctis_artifact_versions WHERE artifact_id = $1`, [id]);
         await pool.query(`DELETE FROM noctis_artifacts WHERE id = $1`, [id]);
         return true;
       }
@@ -1609,6 +1668,44 @@ export async function tryHandleConversationalArtifactFollowUp(params: {
     }
   }
 
+  // 2C. General Conversational Edit via Chat ("Edit \"Title\" (ART-...): <instruction>")
+  const directEditMatch = q.match(
+    /(?:^|\b)(?:edit|update|revise|modify|rename|append|add\s+to)\b[\s\S]*?(?:\((ART-[A-Z0-9-]{8,24})\)|ART-[A-Z0-9-]{8,24})[\s:–-]+([\s\S]+)$/i,
+  );
+  if (directEditMatch?.[2]?.trim()) {
+    const directive = directEditMatch[2].trim();
+    const renameMatch = directive.match(/(?:rename|change\s+title|set\s+title|title)\s+(?:to\s+)?["'“]([^"'”]+)["'”]/i);
+    const baseClean = stripInternalReasoning(existing.sourceContent) || existing.sourceContent;
+    const nextTitle = renameMatch?.[1]?.trim();
+    const nextContent =
+      nextTitle && directive.replace(renameMatch![0], "").trim().length < 8
+        ? baseClean
+        : `${baseClean}\n\n## Revision Update (v${existing.version + 1})\n\n${directive}`;
+
+    const updated = await editStoredArtifact(existing.id, {
+      ...(nextTitle ? { title: nextTitle } : {}),
+      content: nextContent,
+      ...(params.brandKitId ? { brandKitId: params.brandKitId } : {}),
+      changeNote: `Edit via Chat: ${directive.slice(0, 120)}`,
+    });
+    if (updated && updated.validation.valid) {
+      const s = toArtifactSummary(updated);
+      const reply = [
+        `# Artifact Updated via Chat to Version v${updated.version} (\`NOCTIS-ARTIFACT-001\`)`,
+        "",
+        `Applied your edit to \`${updated.id}\` (${nextTitle ? `renamed to **${updated.title}** and ` : ""}rebuilt verified **${s.format.toUpperCase()}** binary **v${updated.version}**, SHA-256 \`${s.sha256.slice(0, 12)}\`).`,
+        "",
+        `| File Name | Version | Format | Size | SHA-256 | Actions |`,
+        `| :--- | :---: | :---: | :---: | :---: | :--- |`,
+        `| \`${s.fileName}\` | **v${s.version}** | **${s.format.toUpperCase()}** | ${(s.sizeBytes / 1024).toFixed(1)} KB | \`${s.sha256.slice(0, 12)}\` | [Download](${s.downloadUrl}) · [Preview](${s.previewUrl}) |`,
+        "",
+        `<!-- noctis-artifacts:${JSON.stringify([s])} -->`,
+        `<!-- noctis-route:{"routeId":"general_chat","label":"Artifact · Edit via Chat","confidence":99,"override":false,"targetPanel":"chat"} -->`,
+      ].join("\n");
+      return { handled: true, replyText: reply, artifacts: [s] };
+    }
+  }
+
   return null;
 }
 
@@ -1640,10 +1737,11 @@ export async function attachUniversalArtifactsToReply(params: {
   const routeStampMatch = params.replyText.match(routeStampRe);
   const routeStamp = routeStampMatch ? routeStampMatch[0] : "";
   const bodyWithoutStamp = routeStamp ? params.replyText.slice(0, params.replyText.length - routeStamp.length) : params.replyText;
+  const cleanBodyForArtifact = stripInternalReasoning(bodyWithoutStamp) || bodyWithoutStamp;
 
   const { artifacts } = await generateAndStoreArtifacts({
     prompt: params.prompt,
-    content: bodyWithoutStamp,
+    content: cleanBodyForArtifact,
     domain: spec.domain,
     tenantId: params.tenantId || "default",
     csvInput: params.csvInput,

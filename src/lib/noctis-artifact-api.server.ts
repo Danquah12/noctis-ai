@@ -31,6 +31,7 @@ import {
   listLibraryArtifacts,
   restoreArtifactVersion,
   revokeArtifactShare,
+  stripInternalReasoning,
   toArtifactSummary,
 } from "./noctis-artifact-store.server.ts";
 import { generateAndStoreMinistryPackageZip } from "./noctis-ministry-package.server.ts";
@@ -314,6 +315,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
     const art = await getStoredArtifactById(artifactId);
     if (!art) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
     if (!isAccessAuthorized(art, true)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
+    const keepRaw = Boolean(art.spec?.literalPreservation?.enabled);
     return jsonRes({
       ok: true,
       artifact: {
@@ -321,8 +323,8 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
         spec: art.spec,
         meta: art.meta,
         validation: art.validation,
-        sourceContent: art.sourceContent,
-        previewText: art.previewText,
+        sourceContent: keepRaw ? art.sourceContent : stripInternalReasoning(art.sourceContent),
+        previewText: keepRaw ? art.previewText : stripInternalReasoning(art.previewText),
       },
     });
   }
@@ -343,11 +345,12 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
         },
       });
     }
+    const keepRaw = Boolean(art.spec?.literalPreservation?.enabled);
     return jsonRes({
       ok: true,
       artifact: toArtifactSummary(art),
-      previewText: art.previewText,
-      sourceContent: art.sourceContent,
+      previewText: keepRaw ? art.previewText : stripInternalReasoning(art.previewText),
+      sourceContent: keepRaw ? art.sourceContent : stripInternalReasoning(art.sourceContent),
       meta: art.meta,
       validation: art.validation,
     });
@@ -379,6 +382,9 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
 
   // 7. PATCH /api/artifacts/:id (edit content, rename, section/page edit, branding)
   if (request.method === "PATCH" && !subAction) {
+    const existing = await getStoredArtifactById(artifactId);
+    if (!existing) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(existing)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     const body = (await request.json().catch(() => ({}))) as {
       title?: string;
       content?: string;
@@ -391,14 +397,24 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
     };
     const updated = await editStoredArtifact(artifactId, body);
     if (!updated) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    const keepRaw = Boolean(updated.spec?.literalPreservation?.enabled);
     return jsonRes({
       ok: true,
-      artifact: { ...toArtifactSummary(updated), validation: updated.validation, previewText: updated.previewText },
+      artifact: {
+        ...toArtifactSummary(updated),
+        validation: updated.validation,
+        previewText: keepRaw ? updated.previewText : stripInternalReasoning(updated.previewText),
+        sourceContent: keepRaw ? updated.sourceContent : stripInternalReasoning(updated.sourceContent),
+        meta: updated.meta,
+      },
     });
   }
 
   // 8. POST /api/artifacts/:id/convert & POST /api/artifacts/:id/export
   if (request.method === "POST" && (subAction === "convert" || subAction === "export")) {
+    const existing = await getStoredArtifactById(artifactId);
+    if (!existing) return jsonRes({ ok: false, error: "ARTIFACT_NOT_FOUND" }, 404);
+    if (!isAccessAuthorized(existing)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     const body = (await request.json().catch(() => ({}))) as {
       targetFormat?: string;
       format?: string;
@@ -479,10 +495,17 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
     const targetV = Number(body.version || Math.max(1, art.version - 1));
     const restored = await restoreArtifactVersion(artifactId, targetV);
     if (!restored) return jsonRes({ ok: false, error: "VERSION_SNAPSHOT_NOT_FOUND" }, 404);
+    const keepRaw = Boolean(restored.spec?.literalPreservation?.enabled);
     return jsonRes({
       ok: true,
       restoredFromVersion: targetV,
-      artifact: { ...toArtifactSummary(restored), validation: restored.validation, previewText: restored.previewText },
+      artifact: {
+        ...toArtifactSummary(restored),
+        validation: restored.validation,
+        previewText: keepRaw ? restored.previewText : stripInternalReasoning(restored.previewText),
+        sourceContent: keepRaw ? restored.sourceContent : stripInternalReasoning(restored.sourceContent),
+        meta: restored.meta,
+      },
     });
   }
 
@@ -505,6 +528,8 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
 
   // 13. DELETE /api/artifacts/:id
   if (request.method === "DELETE" && !subAction) {
+    const art = await getStoredArtifactById(artifactId);
+    if (art && !isAccessAuthorized(art)) return jsonRes({ ok: false, error: "ARTIFACT_ACCESS_DENIED" }, 403);
     await deleteStoredArtifact(artifactId);
     return jsonRes({ ok: true, deleted: true, artifactId });
   }

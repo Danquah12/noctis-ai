@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   FolderArchive,
@@ -77,6 +78,7 @@ interface Props {
   onSelectArtifact: (id: string) => void;
   onClose: () => void;
   onArtifactUpdated?: (updated: WorkspaceArtifactSummary) => void;
+  onArtifactDeleted?: (deletedId: string) => void;
   onContinueInChat?: (prefillPrompt: string) => void;
 }
 
@@ -91,12 +93,58 @@ export function extractArtifactsFromReplyText(text: string): WorkspaceArtifactSu
   }
 }
 
+function stripInternalThink(text: string): string {
+  if (!text) return "";
+  return String(text)
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^[\s\S]*?<\/think>\s*/i, "")
+    .replace(/<\/?think>/gi, "")
+    .replace(/<!--\s*noctis-[^>]*-->/gi, "")
+    .trim();
+}
+
+function escapeHtml(value: string): string {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function copyTextReliable(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fallback below */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function NoctisArtifactWorkspace({
   artifacts,
   activeArtifactId,
   onSelectArtifact,
   onClose,
   onArtifactUpdated,
+  onArtifactDeleted,
   onContinueInChat,
 }: Props) {
   const active = artifacts.find((a) => a.id === activeArtifactId) || artifacts[0] || null;
@@ -105,25 +153,31 @@ export function NoctisArtifactWorkspace({
   const [meta, setMeta] = useState<Record<string, unknown>>({});
   const [loading, setLoading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [editDraft, setEditDraft] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
-  const [showVersions, setShowVersions] = useState(false);
+  const [activeDrawer, setActiveDrawer] = useState<"versions" | "library" | "brand" | null>(null);
   const [versions, setVersions] = useState<ArtifactVersionItem[]>([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ text: string; tone: "info" | "success" | "error" } | null>(null);
   const [converting, setConverting] = useState(false);
-  const [showBrandStudio, setShowBrandStudio] = useState(false);
   const [brandKits, setBrandKits] = useState<WorkspaceBrandKit[]>([]);
+  const [loadingBrandKits, setLoadingBrandKits] = useState(false);
+  const [applyingBrandKitId, setApplyingBrandKitId] = useState<string | null>(null);
   const [bkName, setBkName] = useState("");
   const [bkPrimary, setBkPrimary] = useState("#1E3A8A");
   const [bkAccent, setBkAccent] = useState("#0EA5E9");
   const [bkFont, setBkFont] = useState("Calibri");
   const [bkLogoPng, setBkLogoPng] = useState<string | null>(null);
   const [savingBrand, setSavingBrand] = useState(false);
-  const [showLibrary, setShowLibrary] = useState(false);
   const [libraryItems, setLibraryItems] = useState<WorkspaceArtifactSummary[]>([]);
+  const [loadingLibrary, setLoadingLibrary] = useState(false);
   const [libQuery, setLibQuery] = useState("");
   const [libFormat, setLibFormat] = useState("all");
   const [diffResult, setDiffResult] = useState<{
@@ -135,25 +189,59 @@ export function NoctisArtifactWorkspace({
   } | null>(null);
   const [buildingMinistryZip, setBuildingMinistryZip] = useState(false);
 
+  const showVersions = activeDrawer === "versions";
+  const showLibrary = activeDrawer === "library";
+  const showBrandStudio = activeDrawer === "brand";
+
+  const notify = (text: string, tone: "info" | "success" | "error" = "info") => {
+    setStatusMsg({ text, tone });
+  };
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen]);
+
   useEffect(() => {
     if (!active) return;
+    let cancelled = false;
     setRenameDraft(active.title);
     setSlideIdx(0);
     setIsEditing(false);
-    setShowVersions(false);
+    setDiffResult(null);
     setLoading(true);
     fetch(active.previewUrl)
-      .then((r) => r.json())
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data?.ok) {
+          throw new Error(data?.error || `HTTP ${r.status}`);
+        }
+        return data;
+      })
       .then((data) => {
-        if (data?.ok) {
-          setPreviewText(data.previewText || "");
-          setSourceContent(data.sourceContent || data.previewText || "");
-          setEditDraft(data.sourceContent || data.previewText || "");
-          setMeta(data.meta || {});
+        if (cancelled) return;
+        const cleanPreview = stripInternalThink(data.previewText || "") || data.previewText || "";
+        const cleanSource = stripInternalThink(data.sourceContent || data.previewText || "") || data.sourceContent || data.previewText || "";
+        setPreviewText(cleanPreview);
+        setSourceContent(cleanSource);
+        setEditDraft(cleanSource);
+        setMeta(data.meta || {});
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          notify(`Could not load artifact preview (${err instanceof Error ? err.message : "network error"})`, "error");
         }
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [active?.id, active?.version]);
 
   if (!active) return null;
@@ -165,8 +253,40 @@ export function NoctisArtifactWorkspace({
     ? (meta.sheets as Array<{ name: string; headers: string[]; rows: Array<Array<{ value?: string | number; formula?: string }>> }>)
     : [];
 
+  const shareUrlForActive = active.sharedToken
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}/api/artifacts/${encodeURIComponent(active.id)}/download?share=${encodeURIComponent(active.sharedToken)}`
+    : null;
+
+  const handleDownload = async (item: WorkspaceArtifactSummary) => {
+    setDownloadingId(item.id);
+    try {
+      const res = await fetch(item.downloadUrl);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        notify(`Download failed: ${errData?.error || `HTTP ${res.status}`}`, "error");
+        return;
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = item.fileName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      notify(`Downloaded ${item.fileName} (${(blob.size / 1024).toFixed(1)} KB)`, "success");
+    } catch {
+      notify(`Download failed for ${item.fileName}.`, "error");
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   const handleSaveEdit = async () => {
-    setStatusMsg("Saving & re-validating artifact…");
+    setSavingEdit(true);
+    notify("Saving & rebuilding verified artifact binary…", "info");
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}`, {
         method: "PATCH",
@@ -177,117 +297,182 @@ export function NoctisArtifactWorkspace({
           changeNote: "Edited directly inside Noctis Artifact Workspace",
         }),
       });
-      const data = await res.json();
-      if (data?.ok && data.artifact) {
-        setIsEditing(false);
-        setStatusMsg(`Saved v${data.artifact.version} (SHA-256 verified)`);
-        onArtifactUpdated?.(data.artifact);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.artifact) {
+        notify(`Save failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
+      const cleanPreview = stripInternalThink(data.artifact.previewText || editDraft) || editDraft;
+      const cleanSource = stripInternalThink(data.artifact.sourceContent || editDraft) || editDraft;
+      setPreviewText(cleanPreview);
+      setSourceContent(cleanSource);
+      setEditDraft(cleanSource);
+      if (data.artifact.meta) setMeta(data.artifact.meta);
+      setIsEditing(false);
+      notify(`Saved v${data.artifact.version} (SHA-256 ${String(data.artifact.sha256 || "").slice(0, 10)} verified)`, "success");
+      onArtifactUpdated?.(data.artifact);
     } catch {
-      setStatusMsg("Save failed.");
+      notify("Save failed — network or server error.", "error");
+    } finally {
+      setSavingEdit(false);
     }
   };
 
   const handleConvert = async (targetFormat: string) => {
     setConverting(true);
-    setStatusMsg(`Converting to ${targetFormat.toUpperCase()}…`);
+    notify(`Converting to ${targetFormat.toUpperCase()}…`, "info");
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/convert`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetFormat }),
       });
-      const data = await res.json();
-      if (data?.ok && data.artifact) {
-        onArtifactUpdated?.(data.artifact);
-        onSelectArtifact(data.artifact.id);
-        setStatusMsg(`Converted to ${targetFormat.toUpperCase()} (${data.conversionType})`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.artifact) {
+        notify(`Conversion failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
+      onArtifactUpdated?.(data.artifact);
+      onSelectArtifact(data.artifact.id);
+      notify(`Converted to ${targetFormat.toUpperCase()} (${data.conversionType || "verified"})`, "success");
     } catch {
-      setStatusMsg("Conversion failed.");
+      notify(`Conversion to ${targetFormat.toUpperCase()} failed.`, "error");
     } finally {
       setConverting(false);
     }
   };
 
+  const fetchVersionsList = async () => {
+    setLoadingVersions(true);
+    try {
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/versions`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        notify(`Could not load versions: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
+      }
+      if (Array.isArray(data.versions)) setVersions(data.versions);
+    } catch {
+      notify("Could not load version history.", "error");
+    } finally {
+      setLoadingVersions(false);
+    }
+  };
+
   const handleLoadVersions = async () => {
     const next = !showVersions;
-    setShowVersions(next);
+    setActiveDrawer(next ? "versions" : null);
     setDiffResult(null);
-    if (next) {
-      try {
-        const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/versions`);
-        const data = await res.json();
-        if (data?.ok && Array.isArray(data.versions)) setVersions(data.versions);
-      } catch {}
-    }
+    if (next) await fetchVersionsList();
   };
 
   const handleLoadDiff = async (fromV: number, toV: number) => {
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/diff?from=${fromV}&to=${toV}`);
-      const data = await res.json();
-      if (data?.ok && data.diff) setDiffResult(data.diff);
-    } catch {}
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.diff) {
+        notify(`Diff unavailable: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
+      }
+      setDiffResult(data.diff);
+    } catch {
+      notify("Could not compute version diff.", "error");
+    }
   };
 
   const handleRestoreVersion = async (targetV: number) => {
-    setStatusMsg(`Restoring verified snapshot from v${targetV}…`);
+    notify(`Restoring verified snapshot from v${targetV}…`, "info");
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/restore`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ version: targetV }),
       });
-      const data = await res.json();
-      if (data?.ok && data.artifact) {
-        onArtifactUpdated?.(data.artifact);
-        setStatusMsg(`Restored v${targetV} as new verified v${data.artifact.version}`);
-        setShowVersions(false);
-        setDiffResult(null);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.artifact) {
+        notify(`Restore failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
+      const cleanPreview = stripInternalThink(data.artifact.previewText || "") || data.artifact.previewText || "";
+      const cleanSource = stripInternalThink(data.artifact.sourceContent || cleanPreview) || cleanPreview;
+      if (cleanPreview) setPreviewText(cleanPreview);
+      if (cleanSource) {
+        setSourceContent(cleanSource);
+        setEditDraft(cleanSource);
+      }
+      if (data.artifact.meta) setMeta(data.artifact.meta);
+      onArtifactUpdated?.(data.artifact);
+      notify(`Restored v${targetV} as new verified v${data.artifact.version}`, "success");
+      setActiveDrawer(null);
+      setDiffResult(null);
     } catch {
-      setStatusMsg("Restore failed.");
+      notify("Restore failed.", "error");
     }
   };
 
   const handleFetchLibrary = async (q = libQuery, fmt = libFormat) => {
+    setLoadingLibrary(true);
     try {
       const params = new URLSearchParams();
       if (q.trim()) params.set("q", q.trim());
       if (fmt && fmt !== "all") params.set("format", fmt);
       const res = await fetch(`/api/artifacts/library?${params.toString()}`);
-      const data = await res.json();
-      if (data?.ok && Array.isArray(data.artifacts)) setLibraryItems(data.artifacts);
-    } catch {}
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        notify(`Library load failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
+      }
+      if (Array.isArray(data.artifacts)) setLibraryItems(data.artifacts);
+    } catch {
+      notify("Could not load Saved Artifact Library.", "error");
+    } finally {
+      setLoadingLibrary(false);
+    }
   };
 
   const handleToggleLibrary = async () => {
     const next = !showLibrary;
-    setShowLibrary(next);
+    setActiveDrawer(next ? "library" : null);
     if (next) await handleFetchLibrary(libQuery, libFormat);
   };
 
-  const handleDeleteFromLibrary = async (id: string) => {
+  const handleDeleteFromLibrary = async (item: WorkspaceArtifactSummary) => {
     try {
-      await fetch(`/api/artifacts/${encodeURIComponent(id)}`, { method: "DELETE" });
-      setLibraryItems((prev) => prev.filter((item) => item.id !== id));
-    } catch {}
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        notify(`Delete failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
+      }
+      setLibraryItems((prev) => prev.filter((x) => x.id !== item.id));
+      onArtifactDeleted?.(item.id);
+      notify(`Deleted ${item.fileName}`, "success");
+    } catch {
+      notify(`Could not delete ${item.fileName}.`, "error");
+    }
   };
 
   const handleRevokeShare = async (id: string) => {
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(id)}/share`, { method: "DELETE" });
-      if (res.ok) {
-        setLibraryItems((prev) => prev.map((it) => (it.id === id ? { ...it, sharedToken: null } : it)));
-        setStatusMsg("Share link revoked");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        notify(`Revoke failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
-    } catch {}
+      setLibraryItems((prev) => prev.map((it) => (it.id === id ? { ...it, sharedToken: null } : it)));
+      if (id === active.id) {
+        onArtifactUpdated?.({ ...active, sharedToken: null });
+      }
+      notify("Share link revoked", "success");
+    } catch {
+      notify("Could not revoke share link.", "error");
+    }
   };
 
   const handleBuildMinistryPackageZip = async () => {
     setBuildingMinistryZip(true);
-    setStatusMsg("Compiling 6-file Complete Ministry & Teaching Package ZIP…");
+    notify("Compiling 6-file Complete Ministry & Teaching Package ZIP…", "info");
     try {
       const res = await fetch("/api/artifacts/ministry-package", {
         method: "POST",
@@ -298,14 +483,16 @@ export function NoctisArtifactWorkspace({
           sermonMarkdown: sourceContent || previewText,
         }),
       });
-      const data = await res.json();
-      if (data?.ok && data.artifact) {
-        onArtifactUpdated?.(data.artifact);
-        onSelectArtifact(data.artifact.id);
-        setStatusMsg(`Ministry ZIP ready (${data.manifest?.length || 6} files verified)`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.artifact) {
+        notify(`Ministry ZIP failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
+      onArtifactUpdated?.(data.artifact);
+      onSelectArtifact(data.artifact.id);
+      notify(`Ministry ZIP ready (${data.manifest?.length || 6} files verified)`, "success");
     } catch {
-      setStatusMsg("Ministry ZIP packaging failed.");
+      notify("Ministry ZIP packaging failed.", "error");
     } finally {
       setBuildingMinistryZip(false);
     }
@@ -313,18 +500,28 @@ export function NoctisArtifactWorkspace({
 
   const handleToggleBrandStudio = async () => {
     const next = !showBrandStudio;
-    setShowBrandStudio(next);
+    setActiveDrawer(next ? "brand" : null);
     if (next) {
+      setLoadingBrandKits(true);
       try {
         const res = await fetch("/api/artifacts/brand-kits");
-        const data = await res.json();
-        if (data?.ok && Array.isArray(data.brandKits)) setBrandKits(data.brandKits);
-      } catch {}
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          notify(`Could not load Brand Kits: ${data?.error || `HTTP ${res.status}`}`, "error");
+          return;
+        }
+        if (Array.isArray(data.brandKits)) setBrandKits(data.brandKits);
+      } catch {
+        notify("Could not load Brand Kits.", "error");
+      } finally {
+        setLoadingBrandKits(false);
+      }
     }
   };
 
   const handleApplyBrandKit = async (brandKitId: string) => {
-    setStatusMsg("Applying Brand Kit & regenerating artifact…");
+    setApplyingBrandKitId(brandKitId);
+    notify("Applying Brand Kit & regenerating artifact…", "info");
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}`, {
         method: "PATCH",
@@ -334,13 +531,17 @@ export function NoctisArtifactWorkspace({
           changeNote: "Applied custom Brand Kit inside Noctis Artifact Workspace",
         }),
       });
-      const data = await res.json();
-      if (data?.ok && data.artifact) {
-        onArtifactUpdated?.(data.artifact);
-        setStatusMsg(`Re-branded v${data.artifact.version} (${data.artifact.brandKitName || "Brand Kit"})`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.artifact) {
+        notify(`Brand Kit apply failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
+      onArtifactUpdated?.(data.artifact);
+      notify(`Re-branded v${data.artifact.version} (${data.artifact.brandKitName || "Brand Kit"})`, "success");
     } catch {
-      setStatusMsg("Brand Kit apply failed.");
+      notify("Brand Kit apply failed.", "error");
+    } finally {
+      setApplyingBrandKitId(null);
     }
   };
 
@@ -362,34 +563,216 @@ export function NoctisArtifactWorkspace({
           isDefault: true,
         }),
       });
-      const data = await res.json();
-      if (data?.ok && data.brandKit) {
-        setBrandKits((prev) => [data.brandKit, ...prev.filter((k) => k.id !== data.brandKit.id)]);
-        await handleApplyBrandKit(data.brandKit.id);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.brandKit) {
+        notify(`Could not save Brand Kit: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
+      setBrandKits((prev) => [data.brandKit, ...prev.filter((k) => k.id !== data.brandKit.id)]);
+      setBkName("");
+      setBkLogoPng(null);
+      await handleApplyBrandKit(data.brandKit.id);
     } catch {
-      setStatusMsg("Could not save Brand Kit.");
+      notify("Could not save Brand Kit.", "error");
     } finally {
       setSavingBrand(false);
     }
   };
 
   const handleShare = async () => {
+    setSharing(true);
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/share`, { method: "POST" });
-      const data = await res.json();
-      if (data?.ok && data.shareUrl) {
-        const fullUrl = `${window.location.origin}${data.shareUrl}`;
-        await navigator.clipboard?.writeText(fullUrl);
-        setStatusMsg("Share download link copied to clipboard");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.shareUrl) {
+        notify(`Share failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
       }
-    } catch {}
+      const fullUrl = `${window.location.origin}${data.shareUrl}`;
+      const copiedOk = await copyTextReliable(fullUrl);
+      onArtifactUpdated?.({ ...active, sharedToken: data.sharedToken });
+      setLibraryItems((prev) =>
+        prev.map((it) => (it.id === active.id ? { ...it, sharedToken: data.sharedToken } : it)),
+      );
+      notify(
+        copiedOk ? "Share download link copied to clipboard" : "Share link created — copy from the bar below",
+        "success",
+      );
+    } catch {
+      notify("Could not create share link.", "error");
+    } finally {
+      setSharing(false);
+    }
   };
 
   const handleCopy = async () => {
-    await navigator.clipboard?.writeText(sourceContent || previewText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    const cleanText = stripInternalThink(sourceContent || previewText) || sourceContent || previewText;
+    if (!cleanText) {
+      notify("Nothing to copy yet — artifact content is still loading.", "error");
+      return;
+    }
+    const ok = await copyTextReliable(cleanText);
+    if (ok) {
+      setCopied(true);
+      notify("Copied artifact text to clipboard", "success");
+      setTimeout(() => setCopied(false), 1800);
+    } else {
+      notify("Clipboard copy blocked by browser permissions.", "error");
+    }
+  };
+
+  const handlePrint = async () => {
+    setPrinting(true);
+    try {
+      const printViaIframe = (htmlContent: string) => {
+        const iframe = document.createElement("iframe");
+        iframe.style.position = "fixed";
+        iframe.style.right = "0";
+        iframe.style.bottom = "0";
+        iframe.style.width = "0";
+        iframe.style.height = "0";
+        iframe.style.border = "0";
+        document.body.appendChild(iframe);
+        const doc = iframe.contentDocument || iframe.contentWindow?.document;
+        if (!doc || !iframe.contentWindow) {
+          document.body.removeChild(iframe);
+          window.print();
+          return;
+        }
+        doc.open();
+        doc.write(htmlContent);
+        doc.close();
+        setTimeout(() => {
+          try {
+            iframe.contentWindow?.focus();
+            iframe.contentWindow?.print();
+          } finally {
+            setTimeout(() => {
+              if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+            }, 1500);
+          }
+        }, 250);
+      };
+
+      if (active.format === "html" || active.format === "svg") {
+        const res = await fetch(`${active.previewUrl}?raw=1`);
+        if (res.ok) {
+          const raw = await res.text();
+          printViaIframe(raw);
+          notify(`Opened print dialog for ${active.fileName}`, "success");
+          return;
+        }
+      }
+
+      if (active.format === "pdf") {
+        const res = await fetch(active.downloadUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          const pdfUrl = URL.createObjectURL(blob);
+          const iframe = document.createElement("iframe");
+          iframe.style.position = "fixed";
+          iframe.style.right = "0";
+          iframe.style.bottom = "0";
+          iframe.style.width = "0";
+          iframe.style.height = "0";
+          iframe.style.border = "0";
+          iframe.src = pdfUrl;
+          iframe.onload = () => {
+            try {
+              iframe.contentWindow?.focus();
+              iframe.contentWindow?.print();
+            } catch {
+              window.open(pdfUrl, "_blank", "noopener,noreferrer");
+            }
+            setTimeout(() => {
+              if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+              URL.revokeObjectURL(pdfUrl);
+            }, 60000);
+          };
+          document.body.appendChild(iframe);
+          notify(`Prepared PDF print preview for ${active.fileName}`, "success");
+          return;
+        }
+      }
+
+      let bodyHtml = "";
+      if (active.format === "pptx" && slides.length > 0) {
+        bodyHtml = slides
+          .map(
+            (s) =>
+              `<section class="slide"><h2>Slide ${s.index}: ${escapeHtml(s.title)}</h2><ul>${(s.bullets || [])
+                .map((b) => `<li>${escapeHtml(b)}</li>`)
+                .join("")}</ul>${
+                s.speakerNotes
+                  ? `<p class="notes"><strong>Speaker Notes:</strong> ${escapeHtml(s.speakerNotes)}</p>`
+                  : ""
+              }</section>`,
+          )
+          .join("");
+      } else if (active.format === "xlsx" && sheets.length > 0) {
+        bodyHtml = sheets
+          .map(
+            (sh) =>
+              `<section class="sheet"><h2>Worksheet: ${escapeHtml(sh.name)}</h2><table><thead><tr>${sh.headers
+                .map((h) => `<th>${escapeHtml(h)}</th>`)
+                .join("")}</tr></thead><tbody>${sh.rows
+                .slice(0, 100)
+                .map(
+                  (r) =>
+                    `<tr>${r
+                      .map((c) => `<td>${escapeHtml(String(c.value ?? ""))}</td>`)
+                      .join("")}</tr>`,
+                )
+                .join("")}</tbody></table></section>`,
+          )
+          .join("");
+      } else {
+        const cleanBody = stripInternalThink(previewText || sourceContent) || previewText || sourceContent;
+        bodyHtml = `<pre class="doc-body">${escapeHtml(cleanBody)}</pre>`;
+      }
+
+      const printableHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(active.title)}</title>
+<style>
+  @page { margin: 0.75in; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #fff; margin: 0; line-height: 1.55; font-size: 11pt; }
+  header { border-bottom: 2px solid #1d4ed8; padding-bottom: 10px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: baseline; }
+  header h1 { font-size: 16pt; margin: 0; color: #0f172a; }
+  header .meta { font-size: 9pt; color: #475569; }
+  pre.doc-body { white-space: pre-wrap; font-family: Georgia, "Times New Roman", serif; font-size: 11pt; line-height: 1.6; margin: 0; }
+  section.slide { border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px 18px; margin-bottom: 14px; page-break-inside: avoid; }
+  section.slide h2 { margin: 0 0 8px; font-size: 13pt; color: #1e3a8a; }
+  section.slide .notes { margin-top: 10px; font-size: 9.5pt; color: #475569; border-top: 1px solid #e2e8f0; padding-top: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 9.5pt; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 8px; text-align: left; }
+  th { background: #f1f5f9; font-weight: 600; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>${escapeHtml(active.title)}</h1>
+    <div class="meta">${escapeHtml(active.fileName)} · v${active.version} · SHA ${escapeHtml(active.sha256.slice(0, 10))}</div>
+  </header>
+  ${bodyHtml}
+</body>
+</html>`;
+      printViaIframe(printableHtml);
+      notify(`Opened clean print view for ${active.fileName}`, "success");
+    } catch {
+      notify("Could not open print dialog.", "error");
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handleEditViaChat = () => {
+    if (!onContinueInChat) return;
+    if (fullscreen) setFullscreen(false);
+    onContinueInChat(`Edit "${active.title}" (${active.id}): `);
+    notify("Ready in chat composer — type your edit instructions and send", "info");
   };
 
   const Icon =
@@ -405,8 +788,8 @@ export function NoctisArtifactWorkspace({
     <aside
       className={`${
         fullscreen
-          ? "fixed inset-3 z-50"
-          : "w-full lg:w-[460px] xl:w-[540px] h-full shrink-0"
+          ? "fixed inset-3 z-[80]"
+          : "w-full md:w-[440px] lg:w-[460px] xl:w-[540px] h-full shrink-0"
       } flex flex-col rounded-2xl border border-slate-700/80 bg-slate-950/95 text-slate-100 shadow-2xl overflow-hidden backdrop-blur-xl`}
     >
       {/* Header */}
@@ -416,11 +799,11 @@ export function NoctisArtifactWorkspace({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="truncate text-sm font-semibold text-white">{active.fileName}</span>
-              <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-blue-300">
+              <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-blue-300 shrink-0">
                 {active.format} · v{active.version}
               </span>
               {(active.hasEmbeddedChart || Boolean(meta.hasEmbeddedChart)) && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
                   <BarChart3 className="h-2.5 w-2.5" /> Chart
                 </span>
               )}
@@ -444,15 +827,20 @@ export function NoctisArtifactWorkspace({
             type="button"
             onClick={() => setFullscreen((f) => !f)}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            title={fullscreen ? "Exit Fullscreen" : "Full-Screen Editor"}
+            title={fullscreen ? "Exit Fullscreen (Esc)" : "Full-Screen Editor"}
+            aria-label={fullscreen ? "Exit Fullscreen" : "Expand Workspace"}
           >
             {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              setFullscreen(false);
+              onClose();
+            }}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             title="Close Workspace"
+            aria-label="Close Workspace"
           >
             <X className="h-4 w-4" />
           </button>
@@ -481,13 +869,19 @@ export function NoctisArtifactWorkspace({
 
       {/* Action Toolbar */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 px-3 py-2 bg-slate-900/40 text-xs">
-        <a
-          href={active.downloadUrl}
-          download={active.fileName}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1.5 font-semibold text-white hover:bg-blue-500"
+        <button
+          type="button"
+          disabled={downloadingId === active.id}
+          onClick={() => void handleDownload(active)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
         >
-          <Download className="h-3.5 w-3.5" /> Download
-        </a>
+          {downloadingId === active.id ? (
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Download className="h-3.5 w-3.5" />
+          )}
+          {downloadingId === active.id ? "Downloading…" : "Download"}
+        </button>
         <button
           type="button"
           onClick={() => setIsEditing((e) => !e)}
@@ -499,28 +893,32 @@ export function NoctisArtifactWorkspace({
         </button>
         <button
           type="button"
-          onClick={handleCopy}
+          onClick={() => void handleCopy()}
           className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1.5 text-slate-200 hover:bg-slate-700"
         >
           {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />} Copy
         </button>
         <button
           type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1.5 text-slate-200 hover:bg-slate-700"
+          disabled={printing}
+          onClick={() => void handlePrint()}
+          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-60"
         >
-          <Printer className="h-3.5 w-3.5" /> Print
+          <Printer className="h-3.5 w-3.5" /> {printing ? "Printing…" : "Print"}
         </button>
         <button
           type="button"
-          onClick={handleLoadVersions}
-          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1.5 text-slate-200 hover:bg-slate-700"
+          onClick={() => void handleLoadVersions()}
+          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 font-medium ${
+            showVersions ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+          }`}
+          title="Revision History & Diff"
         >
           <History className="h-3.5 w-3.5" /> v{active.version}
         </button>
         <button
           type="button"
-          onClick={handleToggleLibrary}
+          onClick={() => void handleToggleLibrary()}
           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ${
             showLibrary ? "bg-cyan-600 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
           }`}
@@ -529,7 +927,7 @@ export function NoctisArtifactWorkspace({
         </button>
         <button
           type="button"
-          onClick={handleToggleBrandStudio}
+          onClick={() => void handleToggleBrandStudio()}
           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ${
             showBrandStudio ? "bg-violet-600 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
           }`}
@@ -540,7 +938,7 @@ export function NoctisArtifactWorkspace({
           <button
             type="button"
             disabled={buildingMinistryZip}
-            onClick={handleBuildMinistryPackageZip}
+            onClick={() => void handleBuildMinistryPackageZip()}
             className="inline-flex items-center gap-1 rounded-lg bg-amber-600/30 border border-amber-500/40 px-2.5 py-1.5 font-medium text-amber-200 hover:bg-amber-600/50 disabled:opacity-50"
           >
             <BookOpen className="h-3.5 w-3.5" /> {buildingMinistryZip ? "Packing…" : "Ministry ZIP"}
@@ -548,21 +946,24 @@ export function NoctisArtifactWorkspace({
         )}
         <button
           type="button"
-          onClick={handleShare}
-          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700"
+          disabled={sharing}
+          onClick={() => void handleShare()}
+          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium disabled:opacity-60 ${
+            active.sharedToken ? "bg-amber-600/30 border border-amber-500/40 text-amber-200 hover:bg-amber-600/50" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+          }`}
         >
-          <Share2 className="h-3.5 w-3.5" /> Share
+          <Share2 className="h-3.5 w-3.5" /> {sharing ? "Sharing…" : active.sharedToken ? "Shared" : "Share"}
         </button>
         <select
           disabled={converting}
           value=""
           onChange={(e) => {
-            if (e.target.value) handleConvert(e.target.value);
+            if (e.target.value) void handleConvert(e.target.value);
           }}
-          className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-200"
+          className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-200 disabled:opacity-60"
           aria-label="Convert artifact format"
         >
-          <option value="">Convert to…</option>
+          <option value="">{converting ? "Converting…" : "Convert to…"}</option>
           <option value="pdf">PDF (.pdf)</option>
           <option value="docx">Word (.docx)</option>
           <option value="pptx">PowerPoint (.pptx)</option>
@@ -574,7 +975,7 @@ export function NoctisArtifactWorkspace({
         {onContinueInChat && (
           <button
             type="button"
-            onClick={() => onContinueInChat(`Edit "${active.title}" (${active.id}): `)}
+            onClick={handleEditViaChat}
             className="inline-flex items-center gap-1 rounded-lg bg-indigo-600/30 border border-indigo-500/40 px-2 py-1.5 text-indigo-200 hover:bg-indigo-600/50"
           >
             <Sparkles className="h-3.5 w-3.5" /> Edit via Chat
@@ -582,41 +983,104 @@ export function NoctisArtifactWorkspace({
         )}
       </div>
 
+      {/* Status Toast Bar */}
       {statusMsg && (
-        <div className="border-b border-slate-800 bg-blue-950/40 px-4 py-1.5 text-[11px] text-blue-200 flex items-center justify-between">
-          <span>{statusMsg}</span>
-          <button type="button" onClick={() => setStatusMsg(null)} className="text-slate-400 hover:text-white">
+        <div
+          className={`border-b border-slate-800 px-4 py-1.5 text-[11px] flex items-center justify-between gap-2 ${
+            statusMsg.tone === "error"
+              ? "bg-rose-950/60 text-rose-200"
+              : statusMsg.tone === "success"
+                ? "bg-emerald-950/50 text-emerald-200"
+                : "bg-blue-950/40 text-blue-200"
+          }`}
+        >
+          <span className="truncate">{statusMsg.text}</span>
+          <button type="button" onClick={() => setStatusMsg(null)} className="text-slate-400 hover:text-white shrink-0">
             ✕
           </button>
         </div>
       )}
 
+      {/* Active Share Link Bar */}
+      {shareUrlForActive && (
+        <div className="border-b border-slate-800 bg-amber-950/25 px-4 py-1.5 text-[11px] text-amber-100 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 shrink-0">
+              Shared Link
+            </span>
+            <a
+              href={shareUrlForActive}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="truncate text-amber-200 underline hover:text-white inline-flex items-center gap-1"
+            >
+              <ExternalLink className="h-3 w-3 shrink-0" />
+              <span className="truncate">{shareUrlForActive}</span>
+            </a>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await copyTextReliable(shareUrlForActive);
+                notify(ok ? "Share URL copied to clipboard" : "Could not copy share URL", ok ? "success" : "error");
+              }}
+              className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-slate-700"
+            >
+              Copy URL
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRevokeShare(active.id)}
+              className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/35"
+            >
+              Revoke
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Brand Kit Studio Drawer */}
       {showBrandStudio && (
-        <div className="border-b border-slate-800 bg-slate-900/95 px-4 py-3 space-y-2.5 text-xs">
+        <div className="border-b border-slate-800 bg-slate-900/95 px-4 py-3 space-y-2.5 text-xs max-h-72 overflow-y-auto">
           <div className="flex items-center justify-between">
             <span className="font-semibold uppercase tracking-wider text-[11px] text-violet-300">
               Custom Brand Kits (PostgreSQL)
             </span>
-            <button type="button" onClick={() => setShowBrandStudio(false)} className="text-slate-400 hover:text-white">
+            <button type="button" onClick={() => setActiveDrawer(null)} className="text-slate-400 hover:text-white">
               ✕
             </button>
           </div>
-          {brandKits.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {brandKits.map((kit) => (
-                <button
-                  key={kit.id}
-                  type="button"
-                  onClick={() => handleApplyBrandKit(kit.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px] text-slate-200 hover:border-violet-400"
-                >
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: kit.primaryColor }} />
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: kit.accentColor }} />
-                  <span>{kit.name}</span>
-                </button>
-              ))}
+          {loadingBrandKits ? (
+            <div className="flex items-center gap-2 text-slate-400 text-[11px]">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading saved Brand Kits…
             </div>
+          ) : brandKits.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {brandKits.map((kit) => {
+                const isApplied = (active.brandKitName || String(meta.brandKitName || "")) === kit.name;
+                return (
+                  <button
+                    key={kit.id}
+                    type="button"
+                    disabled={applyingBrandKitId !== null}
+                    onClick={() => void handleApplyBrandKit(kit.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition disabled:opacity-60 ${
+                      isApplied
+                        ? "border-violet-400 bg-violet-950/60 text-violet-200"
+                        : "border-slate-700 bg-slate-800/90 text-slate-200 hover:border-violet-400"
+                    }`}
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: kit.primaryColor }} />
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: kit.accentColor }} />
+                    <span>{applyingBrandKitId === kit.id ? "Applying…" : kit.name}</span>
+                    {isApplied && <Check className="h-3 w-3 text-violet-300" />}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">No custom Brand Kits saved yet — create one below.</p>
           )}
           <div className="grid grid-cols-2 gap-2">
             <input
@@ -665,7 +1129,7 @@ export function NoctisArtifactWorkspace({
           <button
             type="button"
             disabled={savingBrand || !bkName.trim()}
-            onClick={handleSaveAndApplyBrandKit}
+            onClick={() => void handleSaveAndApplyBrandKit()}
             className="w-full rounded-lg bg-violet-600 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
           >
             {savingBrand ? "Saving Brand Kit…" : "Save Brand Kit & Apply to Artifact"}
@@ -680,9 +1144,19 @@ export function NoctisArtifactWorkspace({
             <span className="font-semibold uppercase tracking-wider text-[11px] text-cyan-300">
               Saved Artifact Library (PostgreSQL)
             </span>
-            <button type="button" onClick={() => setShowLibrary(false)} className="text-slate-400 hover:text-white">
-              ✕
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleFetchLibrary(libQuery, libFormat)}
+                className="text-slate-400 hover:text-white"
+                title="Refresh Library"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingLibrary ? "animate-spin" : ""}`} />
+              </button>
+              <button type="button" onClick={() => setActiveDrawer(null)} className="text-slate-400 hover:text-white">
+                ✕
+              </button>
+            </div>
           </div>
           <div className="flex gap-1.5">
             <input
@@ -707,22 +1181,34 @@ export function NoctisArtifactWorkspace({
               <option value="pdf">PDF</option>
               <option value="pptx">PPTX</option>
               <option value="xlsx">XLSX</option>
+              <option value="csv">CSV</option>
               <option value="html">HTML</option>
               <option value="zip">ZIP</option>
             </select>
           </div>
-          {libraryItems.length === 0 ? (
+          {loadingLibrary && libraryItems.length === 0 ? (
+            <div className="flex items-center gap-2 text-slate-400 text-[11px]">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading saved artifacts…
+            </div>
+          ) : libraryItems.length === 0 ? (
             <p className="text-slate-500">No saved artifacts matching filter.</p>
           ) : (
             <div className="space-y-1.5">
-              {libraryItems.slice(0, 15).map((item) => (
-                <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+              {libraryItems.slice(0, 20).map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 ${
+                    item.id === active.id
+                      ? "border-cyan-500/60 bg-cyan-950/25"
+                      : "border-slate-800 bg-slate-950/70"
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
                       onArtifactUpdated?.(item);
                       onSelectArtifact(item.id);
-                      setShowLibrary(false);
+                      setActiveDrawer(null);
                     }}
                     className="min-w-0 text-left flex-1"
                   >
@@ -736,23 +1222,24 @@ export function NoctisArtifactWorkspace({
                     {item.sharedToken && (
                       <button
                         type="button"
-                        onClick={() => handleRevokeShare(item.id)}
+                        onClick={() => void handleRevokeShare(item.id)}
                         className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-amber-500/30"
                       >
                         Revoke
                       </button>
                     )}
-                    <a
-                      href={item.downloadUrl}
-                      download={item.fileName}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                    <button
+                      type="button"
+                      disabled={downloadingId === item.id}
+                      onClick={() => void handleDownload(item)}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-50"
                       title="Download"
                     >
                       <Download className="h-3.5 w-3.5" />
-                    </a>
+                    </button>
                     <button
                       type="button"
-                      onClick={() => handleDeleteFromLibrary(item.id)}
+                      onClick={() => void handleDeleteFromLibrary(item)}
                       className="rounded p-1 text-slate-400 hover:bg-rose-950 hover:text-rose-300"
                       title="Delete"
                     >
@@ -769,36 +1256,57 @@ export function NoctisArtifactWorkspace({
       {/* Version History & Line Diff Viewer Drawer */}
       {showVersions && (
         <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 max-h-64 overflow-y-auto space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Revision History &amp; Diff</span>
-            {versions.length >= 2 && (
-              <button
-                type="button"
-                onClick={() => handleLoadDiff(versions[1]!.version, versions[0]!.version)}
-                className="inline-flex items-center gap-1 rounded bg-blue-600/30 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-600/50"
-              >
-                <GitCompare className="h-3 w-3" /> Diff v{versions[1]!.version} → v{versions[0]!.version}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+              {"Revision History & Diff"}
+            </span>
+            <div className="flex items-center gap-2">
+              {versions.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => void handleLoadDiff(versions[1]!.version, versions[0]!.version)}
+                  className="inline-flex items-center gap-1 rounded bg-blue-600/30 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-600/50"
+                >
+                  <GitCompare className="h-3 w-3" /> Diff v{versions[1]!.version} → v{versions[0]!.version}
+                </button>
+              )}
+              <button type="button" onClick={() => setActiveDrawer(null)} className="text-slate-400 hover:text-white text-xs">
+                ✕
               </button>
-            )}
+            </div>
           </div>
-          {versions.length === 0 ? (
+          {loadingVersions ? (
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading revisions…
+            </div>
+          ) : versions.length === 0 ? (
             <p className="text-xs text-slate-500">v{active.version} — Verified initial release</p>
           ) : (
             versions.map((v) => (
-              <div key={v.version} className="flex items-center justify-between gap-2 text-xs text-slate-300 border-b border-slate-800/60 pb-1">
+              <div key={`${v.version}-${v.createdAt}`} className="flex items-center justify-between gap-2 text-xs text-slate-300 border-b border-slate-800/60 pb-1">
                 <span className="truncate">
                   <strong className="text-blue-300">v{v.version}</strong> · {v.changeNote}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-[10px] text-slate-500 font-mono">{v.sha256.slice(0, 8)}</span>
                   {v.version !== active.version && (
-                    <button
-                      type="button"
-                      onClick={() => handleRestoreVersion(v.version)}
-                      className="inline-flex items-center gap-0.5 rounded bg-emerald-600/25 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-600/40"
-                    >
-                      <RotateCcw className="h-2.5 w-2.5" /> Restore
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleLoadDiff(v.version, active.version)}
+                        className="inline-flex items-center gap-0.5 rounded bg-blue-600/20 px-1.5 py-0.5 text-[10px] text-blue-300 hover:bg-blue-600/40"
+                        title={`Compare v${v.version} to v${active.version}`}
+                      >
+                        <GitCompare className="h-2.5 w-2.5" /> Diff
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRestoreVersion(v.version)}
+                        className="inline-flex items-center gap-0.5 rounded bg-emerald-600/25 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-600/40"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" /> Restore
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -855,17 +1363,23 @@ export function NoctisArtifactWorkspace({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setIsEditing(false)}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditDraft(sourceContent);
+                  setRenameDraft(active.title);
+                  setIsEditing(false);
+                }}
+                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={handleSaveEdit}
-                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                disabled={savingEdit}
+                onClick={() => void handleSaveEdit()}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
               >
-                Save New Version &amp; Rebuild Binary
+                {savingEdit ? "Saving & Rebuilding…" : "Save New Version & Rebuild Binary"}
               </button>
             </div>
           </div>

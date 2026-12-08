@@ -11093,7 +11093,7 @@ export function NoctisDesk() {
             </div>
           ) : null}
           {activeArtifactId && workspaceArtifacts.length > 0 ? (
-            <div className="hidden md:flex h-full min-h-0 shrink-0 pl-2">
+            <div className="flex fixed inset-2 z-50 md:static md:inset-auto md:z-auto h-full min-h-0 shrink-0 md:pl-2">
               <NoctisArtifactWorkspace
                 artifacts={workspaceArtifacts}
                 activeArtifactId={activeArtifactId}
@@ -11106,8 +11106,24 @@ export function NoctisDesk() {
                     return Array.from(next.values());
                   });
                 }}
+                onArtifactDeleted={(deletedId) => {
+                  setWorkspaceArtifacts((prev) => {
+                    const remaining = prev.filter((x) => x.id !== deletedId);
+                    if (activeArtifactId === deletedId) {
+                      setActiveArtifactId(remaining[0]?.id ?? null);
+                    }
+                    return remaining;
+                  });
+                }}
                 onContinueInChat={(prefill) => {
-                  setInput(prefill);
+                  if (desk !== "chat") switchDesk("chat");
+                  setDraft(prefill);
+                  setTimeout(() => {
+                    if (box.current) {
+                      box.current.focus();
+                      box.current.setSelectionRange(prefill.length, prefill.length);
+                    }
+                  }, 40);
                 }}
               />
             </div>

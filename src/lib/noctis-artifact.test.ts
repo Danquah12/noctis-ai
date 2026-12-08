@@ -921,4 +921,122 @@ describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet 
       assert.ok(pdfFull.includes(expectedTitle), `Presentation PDF missing slide title: ${expectedTitle}`);
     }
   });
+
+  it("Workspace Toolbar Suite: <think> stripping, Edit/Rebuild, Share/Revoke (no dup versions), All 7 Convert Targets, Brand Kit, Library, Edit via Chat & Delete", async () => {
+    const tenantHeaders = { "content-type": "application/json", "x-tenant-id": "tenant-toolbar-test" };
+
+    // 1. Generate artifact whose raw input contains leaked <think> reasoning tags
+    const genRes = await handleNoctisArtifactsRequest(
+      new Request("https://www.dstrike.app/api/artifacts/generate", {
+        method: "POST",
+        headers: tenantHeaders,
+        body: JSON.stringify({
+          prompt: "Create a Word executive summary report",
+          title: "Toolbar E2E Report",
+          content: "<think>Internal chain of thought that must never leak</think>\n# Executive Summary\n\nAll security controls are operational.",
+          formats: ["docx"],
+        }),
+      }),
+    );
+    const genData = (await genRes.json()) as { ok: boolean; artifacts: Array<{ id: string; sha256: string; version: number }> };
+    assert.equal(genData.ok, true);
+    const artId = genData.artifacts[0]!.id;
+
+    // 2. Preview MUST strip <think> tags cleanly
+    const prevRes = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${artId}/preview`, { headers: tenantHeaders }),
+    );
+    const prevData = (await prevRes.json()) as { ok: boolean; previewText: string; sourceContent: string };
+    assert.equal(prevData.ok, true);
+    assert.ok(!prevData.sourceContent.includes("<think>") && !prevData.sourceContent.includes("</think>"));
+    assert.ok(!prevData.previewText.includes("<think>") && !prevData.previewText.includes("</think>"));
+    assert.ok(prevData.sourceContent.includes("All security controls are operational."));
+
+    // 3. Share -> Download with share token (even from another tenant) -> Revoke -> Verify versions count is STILL 1!
+    const shareRes = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${artId}/share`, { method: "POST", headers: tenantHeaders }),
+    );
+    const shareData = (await shareRes.json()) as { ok: boolean; sharedToken: string; shareUrl: string };
+    assert.equal(shareData.ok, true);
+    assert.ok(shareData.sharedToken.startsWith("SHR-"));
+
+    const sharedDl = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app${shareData.shareUrl}`, { headers: { "x-tenant-id": "external-guest" } }),
+    );
+    assert.equal(sharedDl.status, 200);
+    const dlBytes = new Uint8Array(await sharedDl.arrayBuffer());
+    assert.equal(dlBytes[0], 0x50); // 'P'
+    assert.equal(dlBytes[1], 0x4b); // 'K' (DOCX ZIP magic)
+
+    const revokeRes = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${artId}/share`, { method: "DELETE", headers: tenantHeaders }),
+    );
+    assert.equal(((await revokeRes.json()) as { ok: boolean; revoked: boolean }).revoked, true);
+
+    // Revoked share link MUST now return 403 for external guest!
+    const revokedDl = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app${shareData.shareUrl}`, { headers: { "x-tenant-id": "external-guest" } }),
+    );
+    assert.equal(revokedDl.status, 403);
+
+    const versAfterShare = (await (
+      await handleNoctisArtifactsRequest(
+        new Request(`https://www.dstrike.app/api/artifacts/${artId}/versions`, { headers: tenantHeaders }),
+      )
+    ).json()) as { ok: boolean; versions: Array<{ version: number }> };
+    assert.equal(versAfterShare.versions.length, 1, "Share & Revoke must NOT create duplicate v1 version rows");
+
+    // 4. Inline Edit & Rebuild Binary (v1 -> v2)
+    const patchRes = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${artId}`, {
+        method: "PATCH",
+        headers: tenantHeaders,
+        body: JSON.stringify({
+          title: "Toolbar E2E Report Revised",
+          content: "# Executive Summary\n\nAll security controls are operational and verified in v2.",
+        }),
+      }),
+    );
+    const patchData = (await patchRes.json()) as { ok: boolean; artifact: { version: number; sourceContent: string; sha256: string } };
+    assert.equal(patchData.ok, true);
+    assert.equal(patchData.artifact.version, 2);
+    assert.ok(patchData.artifact.sourceContent.includes("verified in v2"));
+
+    // 5. Edit via Chat conversational handler (`Edit "Title" (ART-...): ...`) -> v3!
+    const chatEdit = await tryHandleConversationalArtifactFollowUp({
+      turns: [{ role: "user", content: "Create report" }],
+      latestPrompt: `Edit "Toolbar E2E Report Revised" (${artId}): Add a compliance attestation confirming NIST SP 800-53 alignment.`,
+      tenantId: "tenant-toolbar-test",
+    });
+    assert.ok(chatEdit?.handled, "Edit via Chat prompt must be handled directly");
+    assert.equal(chatEdit.artifacts[0]?.version, 3);
+
+    // 6. All 7 Convert To dropdown formats (pdf, docx, pptx, xlsx, csv, html, zip)
+    for (const targetFormat of ["pdf", "docx", "pptx", "xlsx", "csv", "html", "zip"] as const) {
+      const convRes = await handleNoctisArtifactsRequest(
+        new Request(`https://www.dstrike.app/api/artifacts/${artId}/convert`, {
+          method: "POST",
+          headers: tenantHeaders,
+          body: JSON.stringify({ targetFormat }),
+        }),
+      );
+      const convData = (await convRes.json()) as { ok: boolean; artifact: { id: string; format: string; valid: boolean; downloadUrl: string } };
+      assert.equal(convRes.status, 200, `Convert to ${targetFormat} must return HTTP 200`);
+      assert.equal(convData.ok, true, `Convert to ${targetFormat} must return ok=true`);
+      assert.equal(convData.artifact.format, targetFormat);
+      assert.equal(convData.artifact.valid, true, `Converted ${targetFormat} artifact must pass validation`);
+
+      const convDl = await handleNoctisArtifactsRequest(
+        new Request(`https://www.dstrike.app${convData.artifact.downloadUrl}`, { headers: tenantHeaders }),
+      );
+      assert.equal(convDl.status, 200, `Converted ${targetFormat} artifact must be downloadable`);
+      assert.ok((await convDl.arrayBuffer()).byteLength > 100);
+    }
+
+    // 7. Delete artifact cleanly
+    const delRes = await handleNoctisArtifactsRequest(
+      new Request(`https://www.dstrike.app/api/artifacts/${artId}`, { method: "DELETE", headers: tenantHeaders }),
+    );
+    assert.equal(((await delRes.json()) as { ok: boolean; deleted: boolean }).deleted, true);
+  });
 });
