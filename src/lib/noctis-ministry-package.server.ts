@@ -256,7 +256,7 @@ export async function generateAndStoreMinistryPackageZip(params: {
   if (parsedRef?.valid && parsedRef.book && parsedRef.chapter !== null) {
     try {
       const dbVerses = await getVersesFromDb(
-        parsedRef.book.code,
+        parsedRef.book.bookNumber,
         parsedRef.chapter,
         parsedRef.startVerse,
         parsedRef.endVerse,
