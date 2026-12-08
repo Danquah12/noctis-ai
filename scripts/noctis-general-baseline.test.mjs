@@ -110,3 +110,15 @@ test('score-file excludes unattributed and unexpected-tool deterministic answers
   assert.equal(summary.unexpected_tool_proposal,1);
   assert.equal(summary.deterministic_scored,0);
 });
+
+test('score-file rejects unsupported, non-prefix and mislabelled response coverage before scoring', async () => {
+  const artifact = await runLive({cases,datasetHash:digest,endpoint:'http://localhost:8000/v1/chat/completions',
+    provider:'test',model:'test',inferenceKind:'local_service',maxRequests:3,
+    fetchImpl:async()=>({ok:true,json:async()=>({model:'test',choices:[{message:{content:'391'}}]})})});
+  assert.throws(()=>auditRun(cases,digest,{...artifact,results:[artifact.results[2]]}),/coverage/);
+  assert.throws(()=>auditRun(cases,digest,{...artifact,results:[{...artifact.results[0],domain:'coding'}]}),/Domain mismatch/);
+  assert.throws(()=>auditRun(cases,digest,{...artifact,temperature:1}),/protocol/);
+  assert.throws(()=>auditRun(cases,digest,{...artifact,results:null}),/coverage/);
+  assert.throws(()=>auditRun(cases,digest,{...artifact,results:[{...artifact.results[0],id:cases.find(c=>c.run_mode).id}]}),/coverage/);
+  assert.equal(auditRun(cases,digest,artifact).not_evaluated,6);
+});

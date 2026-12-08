@@ -11,3 +11,26 @@ export function classifyBaselineRow(testCase, row, gradeCase) {
   if (testCase.grading.type === 'manual' || testCase.grading.type === 'tool_trace_manual') return 'requires_independent_review';
   return gradeCase(testCase, row.text).status;
 }
+
+/** Validate the recorded v1 text-run protocol before any answer receives credit.
+ * A partial run is a prefix of the runnable cohort, not an arbitrary sample.
+ * This checks consistency of claims, not authenticity of the remote execution.
+ */
+export function validateBaselineEnvelope(cases, artifact) {
+  if (artifact.fallback_enabled !== false || artifact.temperature !== 0 ||
+      artifact.max_tokens !== 256 || artifact.input_classification !== 'public_synthetic_smoke_only' ||
+      !['external_api', 'local_service', 'unverified'].includes(artifact.inference_kind)) {
+    throw new Error('Unsupported or mismatched v1 run protocol');
+  }
+  const runnable = cases.filter(c => !c.run_mode);
+  if (!Array.isArray(artifact.results) || artifact.results.length > Math.min(25, runnable.length)) {
+    throw new Error('Invalid response coverage or duplicate rows');
+  }
+  for (let i = 0; i < artifact.results.length; i++) {
+    const row = artifact.results[i];
+    if (!row || row.id !== runnable[i].id) {
+      throw new Error('Invalid response coverage: unexpected, duplicate, reordered or unsupported case');
+    }
+    if (row.domain !== runnable[i].domain) throw new Error('Domain mismatch');
+  }
+}

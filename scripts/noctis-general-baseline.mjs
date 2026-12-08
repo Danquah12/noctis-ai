@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { classifyBaselineRow } from './noctis-baseline-row-outcome.mjs';
+import { classifyBaselineRow, validateBaselineEnvelope } from './noctis-baseline-row-outcome.mjs';
 
 export const DOMAINS = new Set([
   'conversation', 'instruction_following', 'reasoning_math', 'coding',
@@ -85,6 +85,7 @@ export function auditRun(cases, datasetHash, artifact) {
   if (!validString(artifact.provider) || !validString(artifact.requested_model) || !validString(artifact.inference_kind)) {
     fail('Provider/model provenance required');
   }
+  validateBaselineEnvelope(cases, artifact);
   const caseById = new Map(cases.map((c) => [c.id, c]));
   const seen = new Set();
   const stats = {pass: 0, fail: 0, requires_independent_review: 0, missing_response: 0, missing_model_identity: 0, unexpected_tool_proposal: 0, not_evaluated: 0};
