@@ -4160,7 +4160,7 @@ async function composeVibeReply(
       ...(natural200dGrounding.groundingSystemBlock
         ? [{ role: "system" as const, content: natural200dGrounding.groundingSystemBlock }]
         : []),
-      ...(shouldThink && !wantsRawJson ? [{ role: "system" as const, content: THINKING_DIRECTIVE }] : []),
+      ...(shouldThink && !wantsRawJson && !isSimpleConversationalPrompt ? [{ role: "system" as const, content: THINKING_DIRECTIVE }] : []),
       ...(followUp.systemContinuityDirective ? [{ role: "system" as const, content: followUp.systemContinuityDirective }] : []),
       ...(followUp.relation === "document_followup" && effectiveAttached
         ? [{ role: "system" as const, content: `Carried uploaded document (${followUp.carriedAttachment?.filename || "attachment"}):\n\n${effectiveAttached.slice(0, 12000)}` }]

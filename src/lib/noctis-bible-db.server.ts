@@ -101,9 +101,11 @@ function getBiblePool(): pg.Pool | null {
   if (!url) return null;
   cachedPool = new pg.Pool({
     connectionString: url,
-    max: 10,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 12_000,
+    max: 2,
+    idleTimeoutMillis: 4_000,
+    connectionTimeoutMillis: 2_500,
+    query_timeout: 4_000,
+    allowExitOnIdle: true,
     ssl: { rejectUnauthorized: false },
   });
   return cachedPool;

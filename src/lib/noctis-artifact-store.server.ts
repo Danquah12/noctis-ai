@@ -149,10 +149,11 @@ function getPool(): pg.Pool | null {
   try {
     artifactPool = new pg.Pool({
       connectionString: conn,
-      max: 6,
-      idleTimeoutMillis: 15_000,
-      connectionTimeoutMillis: 3_000,
-      statement_timeout: 4_000,
+      max: 2,
+      idleTimeoutMillis: 4_000,
+      connectionTimeoutMillis: 2_500,
+      query_timeout: 3_500,
+      allowExitOnIdle: true,
       ssl: /localhost|127\.0\.0\.1/.test(conn) ? undefined : { rejectUnauthorized: false },
     });
     return artifactPool;

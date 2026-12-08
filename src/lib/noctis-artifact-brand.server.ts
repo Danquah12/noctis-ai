@@ -77,9 +77,11 @@ function getPool(): pg.Pool | null {
   if (!pgPool) {
     pgPool = new pg.Pool({
       connectionString: url,
-      max: 4,
-      idleTimeoutMillis: 25_000,
-      connectionTimeoutMillis: 10_000,
+      max: 2,
+      idleTimeoutMillis: 4_000,
+      connectionTimeoutMillis: 2_500,
+      query_timeout: 3_500,
+      allowExitOnIdle: true,
       ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false },
     });
   }
