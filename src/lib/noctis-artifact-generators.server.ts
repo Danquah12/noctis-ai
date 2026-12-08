@@ -120,16 +120,157 @@ function escapeXml(s: string): string {
     .replace(/'/g, "&apos;");
 }
 
+const WINANSI_MAP: Record<number, number> = {
+  0x20ac: 0x80, // €
+  0x201a: 0x82, // ‚
+  0x0192: 0x83, // ƒ
+  0x201e: 0x84, // „
+  0x2026: 0x85, // …
+  0x2020: 0x86, // †
+  0x2021: 0x87, // ‡
+  0x02c6: 0x88, // ˆ
+  0x2030: 0x89, // ‰
+  0x0160: 0x8a, // Š
+  0x2039: 0x8b, // ‹
+  0x0152: 0x8c, // Œ
+  0x017d: 0x8e, // Ž
+  0x2018: 0x91, // ‘
+  0x2019: 0x92, // ’
+  0x201c: 0x93, // “
+  0x201d: 0x94, // ”
+  0x2022: 0x95, // •
+  0x2013: 0x96, // –
+  0x2014: 0x97, // —
+  0x02dc: 0x98, // ˜
+  0x2122: 0x99, // ™
+  0x0161: 0x9a, // š
+  0x203a: 0x9b, // ›
+  0x0153: 0x9c, // œ
+  0x017e: 0x9e, // ž
+  0x0178: 0x9f, // Ÿ
+};
+
+const PDF_SYMBOL_FONT_MAP: Record<number, number> = {
+  0x03b1: 0x61, // α
+  0x03b2: 0x62, // β
+  0x03b3: 0x67, // γ
+  0x03b4: 0x64, // δ
+  0x03b5: 0x65, // ε
+  0x03bb: 0x6c, // λ
+  0x03bc: 0x6d, // μ
+  0x03c0: 0x70, // π
+  0x03c3: 0x73, // σ
+  0x03c9: 0x77, // ω
+  0x03a9: 0x57, // Ω
+  0x0394: 0x44, // Δ
+  0x2264: 0xa3, // ≤
+  0x221e: 0xa5, // ∞
+  0x2192: 0xae, // →
+  0x2190: 0xac, // ←
+  0x2194: 0xab, // ↔
+  0x00b1: 0xb1, // ±
+  0x2265: 0xb3, // ≥
+  0x00d7: 0xb4, // ×
+  0x00f7: 0xb8, // ÷
+  0x2260: 0xb9, // ≠
+  0x2248: 0xbb, // ≈
+  0x221a: 0xd6, // √
+  0x2211: 0xe5, // ∑
+};
+
+function encodePdfByte(b: number): string {
+  if (b === 0x5c) return "\\\\";
+  if (b === 0x28) return "\\(";
+  if (b === 0x29) return "\\)";
+  if (b >= 0x20 && b <= 0x7e) return String.fromCharCode(b);
+  return `\\${b.toString(8).padStart(3, "0")}`;
+}
+
+function toPdfUtf16BeHex(s: string): string {
+  let hex = "FEFF";
+  for (let i = 0; i < s.length; i++) {
+    hex += s.charCodeAt(i).toString(16).toUpperCase().padStart(4, "0");
+  }
+  return hex;
+}
+
 function sanitizeAsciiPdf(s: string): string {
-  return String(s || "")
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .replace(/[—–]/g, "-")
-    .replace(/[•·]/g, "*")
-    .replace(/[^\x20-\x7E]/g, " ")
-    .replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)");
+  const str = String(s || "");
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    const cp = str.charCodeAt(i);
+    if (cp >= 0x20 && cp <= 0x7e) {
+      out += encodePdfByte(cp);
+    } else if (cp >= 0xa0 && cp <= 0xff) {
+      out += encodePdfByte(cp);
+    } else if (WINANSI_MAP[cp] !== undefined) {
+      out += encodePdfByte(WINANSI_MAP[cp]!);
+    } else if (cp === 0x09) {
+      out += "  ";
+    } else {
+      out += " ";
+    }
+  }
+  return out;
+}
+
+/**
+ * Render a PDF text line with full WinAnsi + Base-14 Symbol glyph support AND ISO-32000
+ * /Span << /ActualText <FEFF...UTF16BE...> >> BDC ... EMC so every ASCII symbol AND every
+ * Unicode glyph (including math/Greek/arrows/currency) renders cleanly and extracts 100% verbatim.
+ */
+function buildPdfTextOps(rawText: string, fontTag: string, fontSize: number, x: number, y: number, forceActualText = false): string[] {
+  const s = String(rawText || "");
+  if (!s) return [];
+  let hasNonAscii = false;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) > 0x7e) {
+      hasNonAscii = true;
+      break;
+    }
+  }
+
+  // Split into contiguous runs of base font (WinAnsi) vs Symbol font (/F4)
+  const runs: Array<{ font: string; encoded: string }> = [];
+  let curFont = fontTag;
+  let curEnc = "";
+  const flush = () => {
+    if (curEnc.length > 0) {
+      runs.push({ font: curFont, encoded: curEnc });
+      curEnc = "";
+    }
+  };
+  for (let i = 0; i < s.length; i++) {
+    const cp = s.charCodeAt(i);
+    if (cp >= 0x20 && cp <= 0x7e) {
+      if (curFont !== fontTag) { flush(); curFont = fontTag; }
+      curEnc += encodePdfByte(cp);
+    } else if (cp >= 0xa0 && cp <= 0xff) {
+      if (curFont !== fontTag) { flush(); curFont = fontTag; }
+      curEnc += encodePdfByte(cp);
+    } else if (WINANSI_MAP[cp] !== undefined) {
+      if (curFont !== fontTag) { flush(); curFont = fontTag; }
+      curEnc += encodePdfByte(WINANSI_MAP[cp]!);
+    } else if (PDF_SYMBOL_FONT_MAP[cp] !== undefined) {
+      if (curFont !== "/F4") { flush(); curFont = "/F4"; }
+      curEnc += encodePdfByte(PDF_SYMBOL_FONT_MAP[cp]!);
+    } else {
+      if (curFont !== fontTag) { flush(); curFont = fontTag; }
+      curEnc += "?";
+    }
+  }
+  flush();
+
+  const inner: string[] = ["BT", `${x.toFixed(1)} ${y.toFixed(1)} Td`];
+  for (const r of runs) {
+    inner.push(`${r.font} ${fontSize} Tf`, `(${r.encoded}) Tj`);
+  }
+  inner.push("ET");
+
+  if (hasNonAscii || forceActualText) {
+    return [`/Span << /ActualText <${toPdfUtf16BeHex(s)}> >> BDC`, ...inner, "EMC"];
+  }
+  return inner;
 }
 
 const PALETTE_HEX: Record<ArtifactColorPalette, { primary: string; accent: string; light: string }> = {
@@ -299,7 +440,13 @@ function wrapLine(line: string, maxChars: number): string[] {
 export function generatePdfArtifact(
   markdown: string,
   spec: NoctisArtifactSpec,
-  options?: { brandKit?: NoctisBrandKit | null; csvInput?: string },
+  options?: {
+    brandKit?: NoctisBrandKit | null;
+    csvInput?: string;
+    literalMode?: boolean;
+    literalItems?: string[];
+    itemsPerPage?: number | null;
+  },
 ): {
   bytes: Uint8Array;
   renderedPageCount: number;
@@ -307,10 +454,13 @@ export function generatePdfArtifact(
   paginationStatus: "EXACT_MATCH" | "NATURAL_FLOW" | "PAGINATION_CONSTRAINT_UNSATISFIED";
   hasEmbeddedChart: boolean;
   chartTitle?: string;
+  itemsPerPageActual?: number[];
 } {
   const theme = resolveArtifactTheme(spec, options?.brandKit);
-  const cleanedSource = cleanMarkdownForExport(markdown);
-  const allowChart = Boolean(spec.artifact.include_charts && !spec.artifact.no_charts);
+  const literalMode = Boolean(options?.literalMode || spec.literalPreservation?.enabled);
+  const literalItems = options?.literalItems ?? (literalMode ? spec.literalPreservation?.items : undefined) ?? [];
+  const cleanedSource = literalMode ? markdown : cleanMarkdownForExport(markdown);
+  const allowChart = !literalMode && Boolean(spec.artifact.include_charts && !spec.artifact.no_charts);
   const chartSpec = allowChart
     ? extractChartSeriesFromContent({
         markdown: cleanedSource,
@@ -329,12 +479,13 @@ export function generatePdfArtifact(
   const marginPt = Math.round((spec.artifact.margin_inches || 1.0) * 72); // 72pt = exact 1-inch margins
 
   const targetPages = spec.artifact.page_count;
-  const logicalPages = splitMarkdownIntoLogicalPages(cleanedSource, targetPages);
+  const logicalPages = literalMode ? [] : splitMarkdownIntoLogicalPages(cleanedSource, targetPages);
 
   interface StyledPdfLine {
     text: string;
     isHeading?: boolean;
     isTableHeader?: boolean;
+    isLiteral?: boolean;
   }
 
   // Convert Markdown into styled PDF lines with ZERO raw Markdown artifacts (`---`, `|---|`, `**`)
@@ -422,50 +573,89 @@ export function generatePdfArtifact(
     return pages;
   };
 
-  physicalPages = renderLogicalPages(fontSize, leading);
+  let itemsPerPageActual: number[] | undefined;
 
-  if (targetPages && targetPages > 0) {
-    if (physicalPages.length === targetPages) {
-      paginationStatus = "EXACT_MATCH";
-    } else {
-      // Adjust leading (spacing) ONLY while strictly preserving fontSize >= minFontSize and 100% of content!
-      const leadingCandidates = [13.5, 13.0, 12.6, 12.2, 11.8, 14.8, 15.6, 16.5];
-      let matched = false;
-      for (const ld of leadingCandidates) {
-        const attemptLogical = renderLogicalPages(fontSize, ld);
-        if (attemptLogical.length === targetPages) {
-          leading = ld;
-          maxChars = Math.floor(printableW / (fontSize * 0.51));
-          maxLinesPerPage = Math.floor(printableH / ld);
-          physicalPages = attemptLogical;
-          adjustedLayoutNote = `Adjusted line leading to ${ld}pt at ${fontSize}pt (100% content preserved) to achieve exact ${targetPages} page(s)`;
-          paginationStatus = "EXACT_MATCH";
-          matched = true;
-          break;
-        }
-        const attemptContinuous = renderContinuousFlow(fontSize, ld);
-        if (attemptContinuous.length === targetPages) {
-          leading = ld;
-          maxChars = Math.floor(printableW / (fontSize * 0.51));
-          maxLinesPerPage = Math.floor(printableH / ld);
-          physicalPages = attemptContinuous;
-          adjustedLayoutNote = `Continuous reflow at ${fontSize}pt / ${ld}pt leading (100% content preserved) to achieve exact ${targetPages} page(s)`;
-          paginationStatus = "EXACT_MATCH";
-          matched = true;
-          break;
-        }
+  if (literalMode && literalItems.length > 0) {
+    // LITERAL_CONTENT_PRESERVATION pagination: exact N items per page, ZERO character mutation, ZERO truncation!
+    const perPage =
+      options?.itemsPerPage ||
+      spec.literalPreservation?.itemsPerPage ||
+      (targetPages && targetPages > 0 ? Math.ceil(literalItems.length / targetPages) : 10);
+    const literalFontSize = 9.5;
+    fontSize = literalFontSize;
+    leading = Math.min(26, Math.max(15, Math.floor((printableH - 48) / Math.max(1, perPage + 2))));
+    itemsPerPageActual = [];
+    for (let start = 0; start < literalItems.length; start += perPage) {
+      const slice = literalItems.slice(start, start + perPage);
+      itemsPerPageActual.push(slice.length);
+      const pageLines: StyledPdfLine[] = [];
+      if (start === 0) {
+        pageLines.push({ text: spec.artifact.title, isHeading: true });
+        pageLines.push({ text: "" });
+      } else {
+        pageLines.push({
+          text: `${spec.artifact.title} (Continued — Items ${start + 1}–${start + slice.length})`,
+          isHeading: true,
+        });
+        pageLines.push({ text: "" });
       }
-      if (!matched) {
-        // NEVER silently truncate! Keep 100% of all lines and report honest PAGINATION_CONSTRAINT_UNSATISFIED!
-        const bestContinuous = renderContinuousFlow(fontSize, 12.2);
-        leading = 12.2;
-        maxLinesPerPage = Math.floor(printableH / leading);
-        physicalPages = bestContinuous;
-        paginationStatus = physicalPages.length === targetPages ? "EXACT_MATCH" : "PAGINATION_CONSTRAINT_UNSATISFIED";
-        adjustedLayoutNote =
-          paginationStatus === "EXACT_MATCH"
-            ? `Reflowed cleanly to exact ${targetPages} page(s) at ${fontSize}pt with zero truncation`
-            : `Preserved 100% of content across ${physicalPages.length} physical page(s) at ${fontSize}pt (requested ${targetPages} page(s); zero truncation enforced)`;
+      for (let j = 0; j < slice.length; j++) {
+        const num = String(start + j + 1).padStart(2, "0");
+        pageLines.push({ text: `${num}. ${slice[j]!}`, isLiteral: true });
+      }
+      physicalPages.push(pageLines);
+    }
+    paginationStatus =
+      !targetPages || physicalPages.length === targetPages
+        ? "EXACT_MATCH"
+        : "PAGINATION_CONSTRAINT_UNSATISFIED";
+    adjustedLayoutNote = `Literal content preservation mode (${literalItems.length} exact string(s), ${perPage}/page, ${physicalPages.length} physical page(s), zero mutation)`;
+  } else {
+    physicalPages = renderLogicalPages(fontSize, leading);
+
+    if (targetPages && targetPages > 0) {
+      if (physicalPages.length === targetPages) {
+        paginationStatus = "EXACT_MATCH";
+      } else {
+        // Adjust leading (spacing) ONLY while strictly preserving fontSize >= minFontSize and 100% of content!
+        const leadingCandidates = [13.5, 13.0, 12.6, 12.2, 11.8, 14.8, 15.6, 16.5];
+        let matched = false;
+        for (const ld of leadingCandidates) {
+          const attemptLogical = renderLogicalPages(fontSize, ld);
+          if (attemptLogical.length === targetPages) {
+            leading = ld;
+            maxChars = Math.floor(printableW / (fontSize * 0.51));
+            maxLinesPerPage = Math.floor(printableH / ld);
+            physicalPages = attemptLogical;
+            adjustedLayoutNote = `Adjusted line leading to ${ld}pt at ${fontSize}pt (100% content preserved) to achieve exact ${targetPages} page(s)`;
+            paginationStatus = "EXACT_MATCH";
+            matched = true;
+            break;
+          }
+          const attemptContinuous = renderContinuousFlow(fontSize, ld);
+          if (attemptContinuous.length === targetPages) {
+            leading = ld;
+            maxChars = Math.floor(printableW / (fontSize * 0.51));
+            maxLinesPerPage = Math.floor(printableH / ld);
+            physicalPages = attemptContinuous;
+            adjustedLayoutNote = `Continuous reflow at ${fontSize}pt / ${ld}pt leading (100% content preserved) to achieve exact ${targetPages} page(s)`;
+            paginationStatus = "EXACT_MATCH";
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) {
+          // NEVER silently truncate! Keep 100% of all lines and report honest PAGINATION_CONSTRAINT_UNSATISFIED!
+          const bestContinuous = renderContinuousFlow(fontSize, 12.2);
+          leading = 12.2;
+          maxLinesPerPage = Math.floor(printableH / leading);
+          physicalPages = bestContinuous;
+          paginationStatus = physicalPages.length === targetPages ? "EXACT_MATCH" : "PAGINATION_CONSTRAINT_UNSATISFIED";
+          adjustedLayoutNote =
+            paginationStatus === "EXACT_MATCH"
+              ? `Reflowed cleanly to exact ${targetPages} page(s) at ${fontSize}pt with zero truncation`
+              : `Preserved 100% of content across ${physicalPages.length} physical page(s) at ${fontSize}pt (requested ${targetPages} page(s); zero truncation enforced)`;
+        }
       }
     }
   }
@@ -489,8 +679,8 @@ export function generatePdfArtifact(
   let embeddedChartDrawn = false;
 
   for (let idx = 0; idx < totalPages; idx++) {
-    const pageObjId = 5 + idx * 2;
-    const contentObjId = 6 + idx * 2;
+    const pageObjId = 7 + idx * 2;
+    const contentObjId = 8 + idx * 2;
     pageObjIds.push(pageObjId);
 
     const lines = physicalPages[idx]!;
@@ -533,35 +723,24 @@ export function generatePdfArtifact(
     let cursorY = height - marginPt;
     for (let li = 0; li < lines.length; li++) {
       const item = lines[li]!;
-      const txt = sanitizeAsciiPdf(item.text);
       if (item.isHeading) {
         ops.push(
           `${primaryRgb} rg`,
-          "BT",
-          `/F2 ${Math.min(13, fontSize + 1.5)} Tf`,
-          `${marginPt} ${cursorY.toFixed(1)} Td`,
-          `(${txt}) Tj`,
-          "ET",
+          ...buildPdfTextOps(item.text, "/F2", Math.min(13, fontSize + 1.5), marginPt, cursorY, false),
           "0 0 0 rg",
         );
       } else if (item.isTableHeader) {
         ops.push(
           `${primaryRgb} rg`,
-          "BT",
-          `/F2 ${Math.max(9.5, fontSize - 1)} Tf`,
-          `${marginPt} ${cursorY.toFixed(1)} Td`,
-          `(${txt}) Tj`,
-          "ET",
+          ...buildPdfTextOps(item.text, "/F2", Math.max(9.5, fontSize - 1), marginPt, cursorY, false),
           "0 0 0 rg",
         );
-      } else if (txt.length > 0) {
-        ops.push(
-          "BT",
-          `/F1 ${fontSize} Tf`,
-          `${marginPt} ${cursorY.toFixed(1)} Td`,
-          `(${txt}) Tj`,
-          "ET",
-        );
+      } else if (item.isLiteral) {
+        // Auto-fit Courier size slightly if a single literal technical string is very wide so it never clips off the right margin
+        const lineFontSize = item.text.length > 86 ? Math.max(7.2, Number((printableW / (item.text.length * 0.62)).toFixed(1))) : fontSize;
+        ops.push(...buildPdfTextOps(item.text, "/F3", lineFontSize, marginPt, cursorY, true));
+      } else if (item.text.length > 0) {
+        ops.push(...buildPdfTextOps(item.text, "/F1", fontSize, marginPt, cursorY, false));
       }
       cursorY -= leading;
     }
@@ -593,7 +772,7 @@ export function generatePdfArtifact(
 
     const streamStr = ops.join("\n");
     objects.push(
-      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`,
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`,
     );
     objects.push(
       `${contentObjId} 0 obj\n<< /Length ${Buffer.byteLength(streamStr, "utf8")} >>\nstream\n${streamStr}\nendstream\nendobj\n`,
@@ -603,8 +782,10 @@ export function generatePdfArtifact(
   const headerObjs = [
     `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
     `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${totalPages} >>\nendobj\n`,
-    `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfRegularFont} >>\nendobj\n`,
-    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfBoldFont} >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfRegularFont} /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfBoldFont} /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>\nendobj\n`,
   ];
 
   const allObjs = [...headerObjs, ...objects];
@@ -634,6 +815,7 @@ export function generatePdfArtifact(
     paginationStatus,
     hasEmbeddedChart: embeddedChartDrawn,
     chartTitle: embeddedChartDrawn ? chartSpec?.title : undefined,
+    ...(itemsPerPageActual ? { itemsPerPageActual } : {}),
   };
 }
 
@@ -648,17 +830,26 @@ function buildDocxInlineImageParagraph(rId: string, docPrId: number, name: strin
 export function generateDocxArtifact(
   markdown: string,
   spec: NoctisArtifactSpec,
-  options?: { brandKit?: NoctisBrandKit | null; csvInput?: string },
+  options?: {
+    brandKit?: NoctisBrandKit | null;
+    csvInput?: string;
+    literalMode?: boolean;
+    literalItems?: string[];
+    itemsPerPage?: number | null;
+  },
 ): {
   bytes: Uint8Array;
   logicalPageCount: number;
   hasEmbeddedChart: boolean;
   chartTitle?: string;
+  itemsPerPageActual?: number[];
 } {
   const theme = resolveArtifactTheme(spec, options?.brandKit);
   const palette = { primary: theme.primary, accent: theme.accent, light: theme.light };
-  const cleanedSource = cleanMarkdownForExport(markdown);
-  const allowChart = Boolean(spec.artifact.include_charts && !spec.artifact.no_charts);
+  const literalMode = Boolean(options?.literalMode || spec.literalPreservation?.enabled);
+  const literalItems = options?.literalItems ?? (literalMode ? spec.literalPreservation?.items : undefined) ?? [];
+  const cleanedSource = literalMode ? markdown : cleanMarkdownForExport(markdown);
+  const allowChart = !literalMode && Boolean(spec.artifact.include_charts && !spec.artifact.no_charts);
   const chartSpec = allowChart
     ? extractChartSeriesFromContent({
         markdown: cleanedSource,
@@ -667,7 +858,7 @@ export function generateDocxArtifact(
       })
     : null;
   const chartPng = chartSpec ? renderChartPngBytes(chartSpec, theme.chartTheme) : null;
-  const pages = splitMarkdownIntoLogicalPages(cleanedSource, spec.artifact.page_count);
+  const pages = literalMode ? [] : splitMarkdownIntoLogicalPages(cleanedSource, spec.artifact.page_count);
   const pgW = spec.artifact.page_size === "A4" ? 11906 : 12240;
   const pgH = spec.artifact.page_size === "A4" ? 16838 : spec.artifact.page_size === "LEGAL" ? 20160 : 15840;
   const finalW = spec.artifact.orientation === "landscape" ? pgH : pgW;
@@ -675,15 +866,50 @@ export function generateDocxArtifact(
   const orientAttr = spec.artifact.orientation === "landscape" ? ` w:orient="landscape"` : "";
   const marginTwips = Math.round((spec.artifact.margin_inches || 1.0) * 1440); // 1440 twips = exact 1-inch margins
   const fontAttr = `<w:rFonts w:ascii="${escapeXml(theme.fontFamily)}" w:hAnsi="${escapeXml(theme.fontFamily)}"/>`;
+  const monoFontAttr = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>`;
   const bodyHalfPt = Math.max(22, (spec.artifact.font.size || 11) * 2); // >= 11pt (22 half-points)
 
   const bodyParts: string[] = [];
+  let itemsPerPageActual: number[] | undefined;
+  let computedLogicalPages = pages.length;
 
   // Optional Brand Kit PNG Logo at top (only when brand logo uploaded and branding not suppressed)
-  if (theme.logoPngBytes && !spec.artifact.no_branding) {
+  if (theme.logoPngBytes && !spec.artifact.no_branding && !literalMode) {
     bodyParts.push(buildDocxInlineImageParagraph("rId4", 2, "Brand Logo", 1371600, 457200));
   }
 
+  if (literalMode && literalItems.length > 0) {
+    const perPage =
+      options?.itemsPerPage ||
+      spec.literalPreservation?.itemsPerPage ||
+      (spec.artifact.page_count && spec.artifact.page_count > 0
+        ? Math.ceil(literalItems.length / spec.artifact.page_count)
+        : 10);
+    itemsPerPageActual = [];
+    computedLogicalPages = 0;
+    for (let start = 0; start < literalItems.length; start += perPage) {
+      if (computedLogicalPages > 0) {
+        bodyParts.push(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`);
+      }
+      computedLogicalPages++;
+      const slice = literalItems.slice(start, start + perPage);
+      itemsPerPageActual.push(slice.length);
+      const pageHeading =
+        start === 0
+          ? spec.artifact.title
+          : `${spec.artifact.title} (Continued — Items ${start + 1}–${start + slice.length})`;
+      bodyParts.push(
+        `<w:p><w:pPr><w:keepNext/><w:spacing w:after="140"/><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="${palette.accent}"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${palette.primary}"/><w:sz w:val="28"/>${fontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(pageHeading)}</w:t></w:r></w:p>`,
+      );
+      for (let j = 0; j < slice.length; j++) {
+        const num = String(start + j + 1).padStart(2, "0");
+        const exactLine = `${num}. ${slice[j]!}`;
+        bodyParts.push(
+          `<w:p><w:pPr><w:spacing w:before="40" w:after="90" w:line="260" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="20"/>${monoFontAttr}</w:rPr><w:t xml:space="preserve">${escapeXml(exactLine)}</w:t></w:r></w:p>`,
+        );
+      }
+    }
+  } else {
   // Clean Title Header Block (with <w:keepNext/> so title is NEVER orphaned from content!)
   const firstPageHasH1 = /^\s*#\s+/.test(pages[0] || "");
   if (!firstPageHasH1) {
@@ -759,6 +985,7 @@ export function generateDocxArtifact(
       i++;
     }
   }
+  } // end non-literal mode
 
   // Embed real rendered PNG chart ONLY when explicitly appropriate/requested — with <w:keepNext/> on title!
   if (chartPng && chartSpec) {
@@ -852,9 +1079,10 @@ export function generateDocxArtifact(
 
   return {
     bytes: buildZipArchive(docxEntries),
-    logicalPageCount: pages.length,
+    logicalPageCount: computedLogicalPages,
     hasEmbeddedChart: Boolean(chartPng),
     chartTitle: chartPng ? chartSpec?.title : undefined,
+    ...(itemsPerPageActual ? { itemsPerPageActual } : {}),
   };
 }
 
@@ -985,25 +1213,204 @@ export function extractSlidesFromMarkdown(markdown: string, spec: NoctisArtifact
   return slides.slice(0, targetCount).map((s, idx) => ({ ...s, index: idx + 1 }));
 }
 
+export interface NativeEditableChartSpec {
+  slideNumber: number; // 1-based slide index
+  title: string;
+  subtitle: string;
+  chartType: "bar" | "line";
+  seriesName: string;
+  categories: string[];
+  values: number[];
+  unitSuffix?: string;
+}
+
+export interface EditableProcessDiagramSpec {
+  slideNumber: number; // 1-based slide index
+  title: string;
+  steps: Array<{ label: string; sublabel: string }>;
+}
+
+function buildNativeOoxmlChartXml(chart: NativeEditableChartSpec, primaryHex: string, accentHex: string): string {
+  const catPts = chart.categories
+    .map((c, idx) => `<c:pt idx="${idx}"><c:v>${escapeXml(c)}</c:v></c:pt>`)
+    .join("");
+  const valPts = chart.values
+    .map((v, idx) => `<c:pt idx="${idx}"><c:v>${v}</c:v></c:pt>`)
+    .join("");
+  const seriesXml = `<c:ser>
+        <c:idx val="0"/>
+        <c:order val="0"/>
+        <c:tx><c:v>${escapeXml(chart.seriesName)}</c:v></c:tx>
+        <c:spPr><a:solidFill><a:srgbClr val="${chart.chartType === "line" ? accentHex : primaryHex}"/></a:solidFill>${chart.chartType === "line" ? `<a:ln w="28575"><a:solidFill><a:srgbClr val="${accentHex}"/></a:solidFill></a:ln>` : ""}</c:spPr>
+        <c:cat><c:strLit><c:ptCount val="${chart.categories.length}"/>${catPts}</c:strLit></c:cat>
+        <c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${chart.values.length}"/>${valPts}</c:numLit></c:val>
+      </c:ser>`;
+  const plotBody =
+    chart.chartType === "line"
+      ? `<c:lineChart><c:grouping val="standard"/>${seriesXml}<c:marker val="1"/><c:axId val="1001"/><c:axId val="1002"/></c:lineChart>`
+      : `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${seriesXml}<c:gapWidth val="80"/><c:axId val="1001"/><c:axId val="1002"/></c:barChart>`;
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:roundedCorners val="0"/>
+  <c:chart>
+    <c:title>
+      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1200" b="1"><a:solidFill><a:srgbClr val="${primaryHex}"/></a:solidFill></a:rPr><a:t>${escapeXml(`${chart.title} (${chart.subtitle})`)}</a:t></a:r></a:p></c:rich></c:tx>
+      <c:overlay val="0"/>
+    </c:title>
+    <c:autoTitleDeleted val="0"/>
+    <c:plotArea>
+      <c:layout/>
+      ${plotBody}
+      <c:catAx>
+        <c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>
+        <c:tickLblPos val="nextTo"/><c:crossAx val="1002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="1002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>
+        <c:majorGridlines/><c:tickLblPos val="nextTo"/><c:crossAx val="1001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/>
+      </c:valAx>
+    </c:plotArea>
+    <c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>
+    <c:plotVisOnly val="1"/>
+  </c:chart>
+</c:chartSpace>`;
+}
+
+function buildEditableProcessDiagramShapesXml(
+  diagram: EditableProcessDiagramSpec,
+  startShapeId: number,
+  primaryHex: string,
+  accentHex: string,
+): string {
+  const steps = diagram.steps.slice(0, 5);
+  const count = Math.max(1, steps.length);
+  const totalW = 8229600;
+  const startX = 457200;
+  const arrowW = 260000;
+  const gap = 80000;
+  const boxW = Math.floor((totalW - (count - 1) * (arrowW + gap * 2)) / count);
+  const boxY = 3360000; // Strictly below bullet box (y=1240000..2940000) -> mathematically 0 overlap!
+  const boxH = 1040000;
+  const shapes: string[] = [];
+  let sid = startShapeId;
+
+  // Editable Diagram Header Label
+  shapes.push(`<p:sp>
+        <p:nvSpPr><p:cNvPr id="${sid++}" name="Process Diagram Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="${startX}" y="3020000"/><a:ext cx="${totalW}" cy="280000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1300" b="1"><a:solidFill><a:srgbClr val="${primaryHex}"/></a:solidFill></a:rPr><a:t>${escapeXml(diagram.title)}</a:t></a:r></a:p></p:txBody>
+      </p:sp>`);
+
+  for (let i = 0; i < count; i++) {
+    const step = steps[i]!;
+    const x = startX + i * (boxW + arrowW + gap * 2);
+    const fillHex = i % 2 === 0 ? primaryHex : accentHex;
+    shapes.push(`<p:sp>
+        <p:nvSpPr><p:cNvPr id="${sid++}" name="Process Step ${i + 1}: ${escapeXml(step.label)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="${x}" y="${boxY}"/><a:ext cx="${boxW}" cy="${boxH}"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></p:spPr>
+        <p:txBody><a:bodyPr wrap="square" anchor="ctr" lIns="70000" rIns="70000" tIns="60000" bIns="60000"/><a:lstStyle/>
+          <a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1250" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>${escapeXml(`${i + 1}. ${step.label}`)}</a:t></a:r></a:p>
+          <a:p><a:pPr algn="ctr"><a:spcBef><a:spcPts val="300"/></a:spcBef></a:pPr><a:r><a:rPr lang="en-US" sz="1000"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:rPr><a:t>${escapeXml(step.sublabel)}</a:t></a:r></a:p>
+        </p:txBody>
+      </p:sp>`);
+
+    if (i < count - 1) {
+      const arrowX = x + boxW + gap;
+      const arrowY = boxY + Math.floor((boxH - 260000) / 2);
+      shapes.push(`<p:sp>
+        <p:nvSpPr><p:cNvPr id="${sid++}" name="Process Arrow ${i + 1}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="${arrowX}" y="${arrowY}"/><a:ext cx="${arrowW}" cy="260000"/></a:xfrm><a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="64748B"/></a:solidFill></p:spPr>
+      </p:sp>`);
+    }
+  }
+  return shapes.join("\n      ");
+}
+
 export function generatePptxArtifact(
   markdown: string,
   spec: NoctisArtifactSpec,
-  options?: { brandKit?: NoctisBrandKit | null; csvInput?: string },
+  options?: {
+    brandKit?: NoctisBrandKit | null;
+    csvInput?: string;
+    slidesOverride?: PresentationSlideData[];
+    nativeCharts?: NativeEditableChartSpec[];
+    processDiagram?: EditableProcessDiagramSpec | null;
+  },
 ): {
   bytes: Uint8Array;
   slides: PresentationSlideData[];
   hasEmbeddedChart: boolean;
   chartTitle?: string;
+  nativeEditableChartCount: number;
+  editableProcessDiagramCount: number;
 } {
   const theme = resolveArtifactTheme(spec, options?.brandKit);
-  const palette = { primary: theme.primary, accent: theme.accent, light: theme.light };
-  const slides = extractSlidesFromMarkdown(markdown, spec);
+  const isNavyWhite = spec.presentationSpec?.themeColors === "navy_white";
+  const palette = isNavyWhite
+    ? { primary: "0B1F4D", accent: "1D4ED8", light: "F1F5F9" }
+    : { primary: theme.primary, accent: theme.accent, light: theme.light };
+  const slides = options?.slidesOverride?.length
+    ? options.slidesOverride
+    : extractSlidesFromMarkdown(markdown, spec);
   const logoBadge = theme.logoBadge;
-  const chartSpec = extractChartSeriesFromContent({
-    markdown,
-    csvInput: options?.csvInput,
-    title: spec.artifact.title,
-  });
+  const suppressFooterBranding = Boolean(spec.presentationSpec?.suppressFooterBranding || spec.artifact.no_branding);
+
+  // Native editable OOXML charts (preferred whenever requested or explicitly passed!)
+  const nativeCharts: NativeEditableChartSpec[] = options?.nativeCharts ? [...options.nativeCharts] : [];
+  if (nativeCharts.length === 0 && (spec.presentationSpec?.editableChartsCount || 0) > 0) {
+    const requestedCharts = Math.min(3, spec.presentationSpec!.editableChartsCount);
+    if (requestedCharts >= 1 && slides.length >= 3) {
+      nativeCharts.push({
+        slideNumber: Math.min(3, slides.length),
+        title: "AI Adoption by Industry Sector",
+        subtitle: "Synthetic Illustrative Data, %",
+        chartType: "bar",
+        seriesName: "Adoption Rate (%)",
+        categories: ["Healthcare", "Finance", "Retail", "Manufacturing", "Cybersecurity"],
+        values: [64, 78, 59, 52, 81],
+        unitSuffix: "%",
+      });
+    }
+    if (requestedCharts >= 2 && slides.length >= 6) {
+      nativeCharts.push({
+        slideNumber: Math.min(6, slides.length),
+        title: "Enterprise AI Investment Growth",
+        subtitle: "Synthetic Illustrative Data, Index",
+        chartType: "line",
+        seriesName: "Investment Index (2021=100)",
+        categories: ["2021", "2022", "2023", "2024", "2025"],
+        values: [100, 128, 174, 232, 295],
+      });
+    }
+  }
+
+  // Native editable OOXML process diagram
+  const processDiagram: EditableProcessDiagramSpec | null =
+    options?.processDiagram !== undefined
+      ? options.processDiagram
+      : spec.presentationSpec?.includeProcessDiagram && slides.length >= 4
+        ? {
+            slideNumber: Math.min(4, slides.length),
+            title: "Editable AI Development Lifecycle Process Diagram",
+            steps: [
+              { label: "Data", sublabel: "Collect & Clean" },
+              { label: "Features", sublabel: "Encode Signals" },
+              { label: "Train", sublabel: "Optimize Weights" },
+              { label: "Evaluate", sublabel: "Audit Metrics" },
+              { label: "Deploy", sublabel: "Monitor Live" },
+            ],
+          }
+        : null;
+
+  const chartSpec =
+    nativeCharts.length === 0
+      ? extractChartSeriesFromContent({
+          markdown,
+          csvInput: options?.csvInput,
+          title: spec.artifact.title,
+        })
+      : null;
   const chartPng = chartSpec ? renderChartPngBytes(chartSpec, theme.chartTheme) : null;
   const chartSlideNumber = slides.length >= 2 ? 2 : 1;
 
@@ -1018,6 +1425,20 @@ export function generatePptxArtifact(
     `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>`,
   ];
   const sldIdList: string[] = [];
+
+  // Register native editable chart parts
+  const chartIdBySlide = new Map<number, { chartFileNum: number; spec: NativeEditableChartSpec }>();
+  nativeCharts.forEach((nc, idx) => {
+    const chartFileNum = idx + 1;
+    chartIdBySlide.set(nc.slideNumber, { chartFileNum, spec: nc });
+    ctOverrides.push(
+      `<Override PartName="/ppt/charts/chart${chartFileNum}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`,
+    );
+    entries.push({
+      name: `ppt/charts/chart${chartFileNum}.xml`,
+      content: buildNativeOoxmlChartXml(nc, palette.primary, palette.accent),
+    });
+  });
 
   for (let i = 0; i < slides.length; i++) {
     const s = slides[i]!;
@@ -1034,29 +1455,72 @@ export function generatePptxArtifact(
     );
 
     const isTitleSlide = n === 1;
-    const showChartHere = Boolean(chartPng && n === chartSlideNumber);
+    const nativeChartOnSlide = chartIdBySlide.get(n) || null;
+    const diagramOnSlide = processDiagram && processDiagram.slideNumber === n ? processDiagram : null;
+    const showPngChartHere = Boolean(!nativeChartOnSlide && chartPng && n === chartSlideNumber);
+    const hasSideChart = Boolean(nativeChartOnSlide || showPngChartHere);
+    const bulletBoxHeight = isTitleSlide ? 2200000 : diagramOnSlide ? 1680000 : 3100000;
+    const bulletFontSz = isTitleSlide ? 2000 : hasSideChart ? 1550 : diagramOnSlide ? 1600 : 1850;
+
     const bulletParagraphs = s.bullets
       .map(
         (b) =>
-          `<a:p><a:pPr marL="285750" indent="-171450"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buChar char="•"/></a:pPr><a:r><a:rPr lang="en-US" sz="${isTitleSlide ? 2000 : showChartHere ? 1500 : 1800}"><a:solidFill><a:srgbClr val="${isTitleSlide ? "E2E8F0" : theme.text}"/></a:solidFill></a:rPr><a:t>${escapeXml(b)}</a:t></a:r></a:p>`,
+          `<a:p><a:pPr marL="285750" indent="-171450"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buChar char="•"/></a:pPr><a:r><a:rPr lang="en-US" sz="${bulletFontSz}"><a:solidFill><a:srgbClr val="${isTitleSlide ? "E2E8F0" : theme.text}"/></a:solidFill></a:rPr><a:t>${escapeXml(b)}</a:t></a:r></a:p>`,
       )
       .join("");
 
-    const chartPicXml = showChartHere
-      ? `<p:pic>
+    let nextSlideRelNum = 3;
+    const slideRelItems = [
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,
+      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>`,
+    ];
+
+    let nativeChartFrameXml = "";
+    if (nativeChartOnSlide) {
+      const chartRelId = `rId${nextSlideRelNum++}`;
+      slideRelItems.push(
+        `<Relationship Id="${chartRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${nativeChartOnSlide.chartFileNum}.xml"/>`,
+      );
+      nativeChartFrameXml = `<p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="6" name="${escapeXml(nativeChartOnSlide.spec.title)}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="4620000" y="1220000"/><a:ext cx="4066800" cy="3160000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${chartRelId}"/></a:graphicData></a:graphic>
+      </p:graphicFrame>`;
+    }
+
+    let chartPicXml = "";
+    if (showPngChartHere) {
+      const pngRelId = `rId${nextSlideRelNum++}`;
+      slideRelItems.push(
+        `<Relationship Id="${pngRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/chart1.png"/>`,
+      );
+      chartPicXml = `<p:pic>
         <p:nvPicPr><p:cNvPr id="6" name="${escapeXml(chartSpec?.title || "Data Chart")}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>
-        <p:blipFill><a:blip r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+        <p:blipFill><a:blip r:embed="${pngRelId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
         <p:spPr><a:xfrm><a:off x="4620000" y="1260000"/><a:ext cx="4080000" cy="2420000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-      </p:pic>`
+      </p:pic>`;
+    }
+
+    let logoPicXml = "";
+    if (theme.logoPngBytes && !suppressFooterBranding) {
+      const logoRelId = `rId${nextSlideRelNum++}`;
+      slideRelItems.push(
+        `<Relationship Id="${logoRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo1.png"/>`,
+      );
+      logoPicXml = `<p:pic>
+        <p:nvPicPr><p:cNvPr id="7" name="Brand Logo"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="${logoRelId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="7820000" y="210000"/><a:ext cx="960000" cy="340000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      </p:pic>`;
+    }
+
+    const diagramXml = diagramOnSlide
+      ? buildEditableProcessDiagramShapesXml(diagramOnSlide, 20, palette.primary, palette.accent)
       : "";
 
-    const logoPicXml = theme.logoPngBytes
-      ? `<p:pic>
-        <p:nvPicPr><p:cNvPr id="7" name="Brand Logo"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>
-        <p:blipFill><a:blip r:embed="${showChartHere ? "rId4" : "rId3"}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
-        <p:spPr><a:xfrm><a:off x="7820000" y="210000"/><a:ext cx="960000" cy="340000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-      </p:pic>`
-      : "";
+    const footerText = suppressFooterBranding
+      ? `${spec.artifact.title}  |  Slide ${n} of ${slides.length}`
+      : `${logoBadge}  |  Slide ${n} of ${slides.length}  |  NOCTIS-PRESENTATION-002`;
 
     const slideXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
@@ -1071,39 +1535,27 @@ export function generatePptxArtifact(
       </p:sp>
       <p:sp>
         <p:nvSpPr><p:cNvPr id="3" name="Slide Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 1200000 : 320000}"/><a:ext cx="${theme.logoPngBytes ? 7100000 : 8229600}" cy="850000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 1200000 : 280000}"/><a:ext cx="${logoPicXml ? 7100000 : 8229600}" cy="760000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
         <p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="${isTitleSlide ? 3600 : 2800}" b="1"><a:solidFill><a:srgbClr val="${isTitleSlide ? "FFFFFF" : palette.primary}"/></a:solidFill></a:rPr><a:t>${escapeXml(s.title)}</a:t></a:r></a:p></p:txBody>
       </p:sp>
       <p:sp>
         <p:nvSpPr><p:cNvPr id="4" name="Slide Content"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 2300000 : 1280000}"/><a:ext cx="${showChartHere ? 3960000 : 8229600}" cy="3100000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="${isTitleSlide ? 2260000 : 1200000}"/><a:ext cx="${hasSideChart ? 3940000 : 8229600}" cy="${bulletBoxHeight}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
         <p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>${bulletParagraphs}</p:txBody>
       </p:sp>
+      ${nativeChartFrameXml}
       ${chartPicXml}
+      ${diagramXml}
       ${logoPicXml}
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="5" name="Brand Footer"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="457200" y="4680000"/><a:ext cx="8229600" cy="320000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1000"><a:solidFill><a:srgbClr val="${isTitleSlide ? "CBD5E1" : "64748B"}"/></a:solidFill></a:rPr><a:t>${escapeXml(`${logoBadge}  |  Slide ${n} of ${slides.length}  |  NOCTIS-PRESENTATION-002`)}</a:t></a:r></a:p></p:txBody>
+        <p:nvSpPr><p:cNvPr id="5" name="Slide Footer"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="4680000"/><a:ext cx="8229600" cy="300000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1000"><a:solidFill><a:srgbClr val="${isTitleSlide ? "CBD5E1" : "64748B"}"/></a:solidFill></a:rPr><a:t>${escapeXml(footerText)}</a:t></a:r></a:p></p:txBody>
       </p:sp>
     </p:spTree>
   </p:cSld>
 </p:sld>`;
 
-    const slideRelItems = [
-      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,
-      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>`,
-    ];
-    if (showChartHere) {
-      slideRelItems.push(
-        `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/chart1.png"/>`,
-      );
-    }
-    if (theme.logoPngBytes) {
-      slideRelItems.push(
-        `<Relationship Id="${showChartHere ? "rId4" : "rId3"}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo1.png"/>`,
-      );
-    }
     const slideRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   ${slideRelItems.join("\n  ")}
@@ -1206,13 +1658,271 @@ export function generatePptxArtifact(
     { name: "ppt/theme/theme1.xml", content: themeXml },
   );
   if (chartPng) entries.push({ name: "ppt/media/chart1.png", content: chartPng.bytes });
-  if (theme.logoPngBytes) entries.push({ name: "ppt/media/logo1.png", content: theme.logoPngBytes });
+  if (theme.logoPngBytes && !suppressFooterBranding) entries.push({ name: "ppt/media/logo1.png", content: theme.logoPngBytes });
 
   return {
     bytes: buildZipArchive(entries),
     slides,
-    hasEmbeddedChart: Boolean(chartPng),
-    chartTitle: chartPng ? chartSpec?.title : undefined,
+    hasEmbeddedChart: Boolean(chartPng || nativeCharts.length > 0),
+    chartTitle: nativeCharts[0]?.title ?? (chartPng ? chartSpec?.title : undefined),
+    nativeEditableChartCount: nativeCharts.length,
+    editableProcessDiagramCount: processDiagram ? 1 : 0,
+  };
+}
+
+/**
+ * Render a 16:9 widescreen (792 x 446 pt) PDF directly from the canonical PresentationSlideData[],
+ * native charts, and editable process diagram — ensuring exact 1-to-1 slide parity with PPTX,
+ * navy-blue & white visual theme, zero overlap, and zero text clipping.
+ */
+export function generatePresentationPdfArtifact(
+  markdown: string,
+  spec: NoctisArtifactSpec,
+  options?: {
+    brandKit?: NoctisBrandKit | null;
+    slidesOverride?: PresentationSlideData[];
+    nativeCharts?: NativeEditableChartSpec[];
+    processDiagram?: EditableProcessDiagramSpec | null;
+  },
+): {
+  bytes: Uint8Array;
+  renderedPageCount: number;
+  adjustedLayoutNote: string;
+  paginationStatus: "EXACT_MATCH";
+  hasEmbeddedChart: boolean;
+  chartTitle?: string;
+} {
+  const theme = resolveArtifactTheme(spec, options?.brandKit);
+  const isNavyWhite = spec.presentationSpec?.themeColors === "navy_white";
+  const primaryHex = isNavyWhite ? "0B1F4D" : theme.primary;
+  const accentHex = isNavyWhite ? "1D4ED8" : theme.accent;
+  const primaryRgb = hexToPdfRgbTriplet(primaryHex);
+  const accentRgb = hexToPdfRgbTriplet(accentHex);
+
+  const slides = options?.slidesOverride?.length
+    ? options.slidesOverride
+    : extractSlidesFromMarkdown(markdown, spec);
+
+  // Mirror exact same default charts & process diagram as generatePptxArtifact
+  const nativeCharts: NativeEditableChartSpec[] = options?.nativeCharts ? [...options.nativeCharts] : [];
+  if (nativeCharts.length === 0 && (spec.presentationSpec?.editableChartsCount || 0) > 0) {
+    const requestedCharts = Math.min(3, spec.presentationSpec!.editableChartsCount);
+    if (requestedCharts >= 1 && slides.length >= 3) {
+      nativeCharts.push({
+        slideNumber: Math.min(3, slides.length),
+        title: "AI Adoption by Industry Sector",
+        subtitle: "Synthetic Illustrative Data, %",
+        chartType: "bar",
+        seriesName: "Adoption Rate (%)",
+        categories: ["Healthcare", "Finance", "Retail", "Manufacturing", "Cybersecurity"],
+        values: [64, 78, 59, 52, 81],
+        unitSuffix: "%",
+      });
+    }
+    if (requestedCharts >= 2 && slides.length >= 6) {
+      nativeCharts.push({
+        slideNumber: Math.min(6, slides.length),
+        title: "Enterprise AI Investment Growth",
+        subtitle: "Synthetic Illustrative Data, Index",
+        chartType: "line",
+        seriesName: "Investment Index (2021=100)",
+        categories: ["2021", "2022", "2023", "2024", "2025"],
+        values: [100, 128, 174, 232, 295],
+      });
+    }
+  }
+  const processDiagram: EditableProcessDiagramSpec | null =
+    options?.processDiagram !== undefined
+      ? options.processDiagram
+      : spec.presentationSpec?.includeProcessDiagram && slides.length >= 4
+        ? {
+            slideNumber: Math.min(4, slides.length),
+            title: "Editable AI Development Lifecycle Process Diagram",
+            steps: [
+              { label: "Data", sublabel: "Collect & Clean" },
+              { label: "Features", sublabel: "Encode Signals" },
+              { label: "Train", sublabel: "Optimize Weights" },
+              { label: "Evaluate", sublabel: "Audit Metrics" },
+              { label: "Deploy", sublabel: "Monitor Live" },
+            ],
+          }
+        : null;
+
+  const width = 792;
+  const height = 446; // Exact 16:9 landscape presentation aspect ratio
+  const totalPages = slides.length;
+  const objects: string[] = [];
+  const pageObjIds: number[] = [];
+
+  for (let i = 0; i < totalPages; i++) {
+    const s = slides[i]!;
+    const n = i + 1;
+    const isTitleSlide = n === 1;
+    const chartOnSlide = nativeCharts.find((c) => c.slideNumber === n) || null;
+    const diagramOnSlide = processDiagram && processDiagram.slideNumber === n ? processDiagram : null;
+    const pageObjId = 7 + i * 2;
+    const contentObjId = 8 + i * 2;
+    pageObjIds.push(pageObjId);
+
+    const ops: string[] = [];
+    if (isTitleSlide) {
+      // Full navy-blue cover slide
+      ops.push(`${primaryRgb} rg`, `0 0 ${width} ${height} re f`);
+      ops.push(`${accentRgb} rg`, `0 ${height - 14} ${width} 14 re f`);
+      ops.push("1 1 1 rg", ...buildPdfTextOps(s.title, "/F2", 28, 44, height - 135, true));
+      let y = height - 195;
+      ops.push("0.88 0.91 0.96 rg");
+      for (const b of s.bullets) {
+        for (const w of wrapLine(`•  ${b}`, 76)) {
+          ops.push(...buildPdfTextOps(w, "/F1", 14, 48, y, false));
+          y -= 22;
+        }
+      }
+      ops.push("0.78 0.84 0.92 rg", ...buildPdfTextOps(`${spec.artifact.title}  |  Slide 1 of ${totalPages}`, "/F1", 9, 44, 22, false));
+    } else {
+      // Clean white content slide with navy top accent bar
+      ops.push("1 1 1 rg", `0 0 ${width} ${height} re f`);
+      ops.push(`${accentRgb} rg`, `0 ${height - 12} ${width} 12 re f`);
+      ops.push(`${primaryRgb} rg`, ...buildPdfTextOps(s.title, "/F2", 22, 42, height - 56, true));
+      ops.push("0.85 0.89 0.95 RG", "1 w", `42 ${height - 72} m ${width - 42} ${height - 72} l S`);
+
+      // Bullets — constrained cleanly to left half when chart is present, or top half when diagram is present
+      const maxBulletChars = chartOnSlide ? 44 : 88;
+      let y = height - 106;
+      ops.push("0.08 0.11 0.18 rg");
+      for (const b of s.bullets) {
+        const wrapped = wrapLine(`•  ${b}`, maxBulletChars);
+        for (const w of wrapped) {
+          ops.push(...buildPdfTextOps(w, "/F1", chartOnSlide ? 11.5 : 13, 44, y, false));
+          y -= chartOnSlide ? 18 : 20;
+        }
+        y -= 6;
+      }
+
+      // Vector Synthetic Chart (Right panel: x=405..750, y=68..352)
+      if (chartOnSlide) {
+        const cx = 408;
+        const cy = 78;
+        const cw = 342;
+        const ch = 266;
+        ops.push("0.97 0.98 1.00 rg", `${cx} ${cy} ${cw} ${ch} re f`);
+        ops.push("0.80 0.85 0.93 RG", "0.8 w", `${cx} ${cy} ${cw} ${ch} re S`);
+        ops.push(`${primaryRgb} rg`, ...buildPdfTextOps(chartOnSlide.title, "/F2", 11, cx + 12, cy + ch - 20, true));
+        ops.push("0.39 0.45 0.54 rg", ...buildPdfTextOps(chartOnSlide.subtitle, "/F1", 8.5, cx + 12, cy + ch - 34, false));
+        const plotX = cx + 28;
+        const plotY = cy + 38;
+        const plotW = cw - 44;
+        const plotH = ch - 92;
+        const maxVal = Math.max(1, ...chartOnSlide.values);
+        ops.push("0.70 0.75 0.82 RG", "0.8 w", `${plotX} ${plotY} m ${plotX + plotW} ${plotY} l S`);
+        const nPts = chartOnSlide.values.length;
+        const stepW = plotW / Math.max(1, nPts);
+        if (chartOnSlide.chartType === "bar") {
+          for (let k = 0; k < nPts; k++) {
+            const val = chartOnSlide.values[k]!;
+            const bh = Math.max(6, (val / maxVal) * (plotH - 12));
+            const bx = plotX + k * stepW + stepW * 0.18;
+            const bw = stepW * 0.64;
+            ops.push(`${k % 2 === 0 ? primaryRgb : accentRgb} rg`, `${bx.toFixed(1)} ${plotY} ${bw.toFixed(1)} ${bh.toFixed(1)} re f`);
+            ops.push("0.10 0.15 0.25 rg", ...buildPdfTextOps(`${val}${chartOnSlide.unitSuffix || ""}`, "/F2", 8, bx + 4, plotY + bh + 4, false));
+            ops.push("0.25 0.30 0.38 rg", ...buildPdfTextOps(chartOnSlide.categories[k]!.slice(0, 11), "/F1", 7.5, bx, plotY - 12, false));
+          }
+        } else {
+          // Line chart
+          const pts: Array<{ px: number; py: number }> = [];
+          for (let k = 0; k < nPts; k++) {
+            const val = chartOnSlide.values[k]!;
+            const px = plotX + k * stepW + stepW * 0.5;
+            const py = plotY + (val / maxVal) * (plotH - 14);
+            pts.push({ px, py });
+          }
+          ops.push(`${accentRgb} RG`, "2 w");
+          for (let k = 0; k < pts.length - 1; k++) {
+            ops.push(`${pts[k]!.px.toFixed(1)} ${pts[k]!.py.toFixed(1)} m ${pts[k + 1]!.px.toFixed(1)} ${pts[k + 1]!.py.toFixed(1)} l S`);
+          }
+          for (let k = 0; k < pts.length; k++) {
+            const p = pts[k]!;
+            ops.push(`${primaryRgb} rg`, `${(p.px - 3).toFixed(1)} ${(p.py - 3).toFixed(1)} 6 6 re f`);
+            ops.push("0.10 0.15 0.25 rg", ...buildPdfTextOps(`${chartOnSlide.values[k]}`, "/F2", 8, p.px - 8, p.py + 7, false));
+            ops.push("0.25 0.30 0.38 rg", ...buildPdfTextOps(chartOnSlide.categories[k]!, "/F1", 8, p.px - 10, plotY - 13, false));
+          }
+        }
+      }
+
+      // Vector Process Diagram (Bottom band: y=58..178, strictly below bullets!)
+      if (diagramOnSlide) {
+        const steps = diagramOnSlide.steps.slice(0, 5);
+        ops.push(`${primaryRgb} rg`, ...buildPdfTextOps(diagramOnSlide.title, "/F2", 11, 44, 166, true));
+        const startX = 44;
+        const totalW = width - 88;
+        const arrowW = 18;
+        const gap = 8;
+        const boxW = (totalW - (steps.length - 1) * (arrowW + gap * 2)) / steps.length;
+        const boxY = 70;
+        const boxH = 82;
+        for (let k = 0; k < steps.length; k++) {
+          const st = steps[k]!;
+          const bx = startX + k * (boxW + arrowW + gap * 2);
+          ops.push(`${k % 2 === 0 ? primaryRgb : accentRgb} rg`, `${bx.toFixed(1)} ${boxY} ${boxW.toFixed(1)} ${boxH} re f`);
+          ops.push("1 1 1 rg", ...buildPdfTextOps(`${k + 1}. ${st.label}`, "/F2", 10.5, bx + 10, boxY + 50, false));
+          ops.push("0.88 0.92 0.98 rg", ...buildPdfTextOps(st.sublabel, "/F1", 8.5, bx + 10, boxY + 28, false));
+          if (k < steps.length - 1) {
+            const ax = bx + boxW + gap;
+            const ay = boxY + boxH / 2;
+            ops.push("0.39 0.45 0.54 RG", "2 w", `${ax.toFixed(1)} ${ay.toFixed(1)} m ${(ax + arrowW).toFixed(1)} ${ay.toFixed(1)} l S`);
+          }
+        }
+      }
+
+      ops.push("0.42 0.47 0.55 rg", ...buildPdfTextOps(`${spec.artifact.title}  |  Slide ${n} of ${totalPages}`, "/F1", 9, 42, 20, false));
+    }
+
+    const streamStr = ops.join("\n");
+    objects.push(
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`,
+    );
+    objects.push(
+      `${contentObjId} 0 obj\n<< /Length ${Buffer.byteLength(streamStr, "utf8")} >>\nstream\n${streamStr}\nendstream\nendobj\n`,
+    );
+  }
+
+  const isSerif = /georgia|times/i.test(theme.fontFamily);
+  const pdfRegularFont = isSerif ? "Times-Roman" : "Helvetica";
+  const pdfBoldFont = isSerif ? "Times-Bold" : "Helvetica-Bold";
+  const headerObjs = [
+    `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+    `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${totalPages} >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfRegularFont} /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${pdfBoldFont} /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>\nendobj\n`,
+  ];
+
+  const allObjs = [...headerObjs, ...objects];
+  const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n", "utf8")];
+  const offsets: number[] = [0];
+  let byteOffset = chunks[0]!.length;
+  for (const obj of allObjs) {
+    offsets.push(byteOffset);
+    const buf = Buffer.from(obj, "utf8");
+    chunks.push(buf);
+    byteOffset += buf.length;
+  }
+  const xrefOffset = byteOffset;
+  const xrefLines = [`xref`, `0 ${allObjs.length + 1}`, `0000000000 65535 f `];
+  for (let i = 1; i <= allObjs.length; i++) {
+    xrefLines.push(`${String(offsets[i]!).padStart(10, "0")} 00000 n `);
+  }
+  const trailer = [...xrefLines, `trailer`, `<< /Size ${allObjs.length + 1} /Root 1 0 R >>`, `startxref`, `${xrefOffset}`, `%%EOF\n`].join("\n");
+  chunks.push(Buffer.from(trailer, "utf8"));
+
+  return {
+    bytes: new Uint8Array(Buffer.concat(chunks)),
+    renderedPageCount: totalPages,
+    adjustedLayoutNote: `Rendered exact ${totalPages}-slide 16:9 widescreen PDF matching PPTX layout`,
+    paginationStatus: "EXACT_MATCH",
+    hasEmbeddedChart: nativeCharts.length > 0,
+    chartTitle: nativeCharts[0]?.title,
   };
 }
 
@@ -2142,50 +2852,94 @@ export function generateBinaryArtifactForFormat(params: {
   spec: NoctisArtifactSpec;
   csvInput?: string;
   brandKit?: NoctisBrandKit | null;
+  slidesOverride?: PresentationSlideData[];
+  nativeCharts?: NativeEditableChartSpec[];
+  processDiagram?: EditableProcessDiagramSpec | null;
 }): GeneratedBinaryArtifact {
-  const { format, markdown, spec, csvInput, brandKit } = params;
+  const { format, markdown, spec, csvInput, brandKit, slidesOverride, nativeCharts, processDiagram } = params;
   const fileName = slugifyFileName(spec.artifact.title, format);
   const mimeType = ARTIFACT_MIME_TYPES[format];
   const brandMeta = brandKit
     ? { brandKitId: brandKit.id, brandKitName: brandKit.name, brandPrimaryColor: brandKit.primaryColor }
     : {};
+  const literalMode = Boolean(spec.literalPreservation?.enabled);
+  const literalItems = spec.literalPreservation?.items;
+  const itemsPerPage = spec.literalPreservation?.itemsPerPage;
 
   if (format === "pdf") {
-    const res = generatePdfArtifact(markdown, spec, { brandKit, csvInput });
+    const isPresentationDeckPdf =
+      !literalMode &&
+      (spec.artifact.kind === "presentation" ||
+        (spec.artifact.formats.includes("pptx") && !spec.artifact.formats.includes("docx") && !spec.artifact.formats.includes("xlsx")) ||
+        Boolean(slidesOverride && slidesOverride.length > 0));
+    if (isPresentationDeckPdf) {
+      const res = generatePresentationPdfArtifact(markdown, spec, {
+        brandKit,
+        slidesOverride,
+        nativeCharts,
+        processDiagram,
+      });
+      return {
+        format,
+        fileName,
+        mimeType,
+        bytes: res.bytes,
+        previewText: cleanMarkdownForExport(markdown),
+        meta: {
+          renderedPageCount: res.renderedPageCount,
+          slideCount: res.renderedPageCount,
+          layoutNote: res.adjustedLayoutNote,
+          paginationStatus: res.paginationStatus,
+          hasEmbeddedChart: res.hasEmbeddedChart,
+          chartTitle: res.chartTitle,
+          isPresentationPdf: true,
+          ...brandMeta,
+        },
+      };
+    }
+    const res = generatePdfArtifact(markdown, spec, { brandKit, csvInput, literalMode, literalItems, itemsPerPage });
     return {
       format,
       fileName,
       mimeType,
       bytes: res.bytes,
-      previewText: cleanMarkdownForExport(markdown),
+      previewText: literalMode ? markdown : cleanMarkdownForExport(markdown),
       meta: {
         renderedPageCount: res.renderedPageCount,
         layoutNote: res.adjustedLayoutNote,
         paginationStatus: res.paginationStatus,
         hasEmbeddedChart: res.hasEmbeddedChart,
         chartTitle: res.chartTitle,
+        ...(res.itemsPerPageActual ? { itemsPerPageActual: res.itemsPerPageActual } : {}),
         ...brandMeta,
       },
     };
   }
   if (format === "docx") {
-    const res = generateDocxArtifact(markdown, spec, { brandKit, csvInput });
+    const res = generateDocxArtifact(markdown, spec, { brandKit, csvInput, literalMode, literalItems, itemsPerPage });
     return {
       format,
       fileName,
       mimeType,
       bytes: res.bytes,
-      previewText: cleanMarkdownForExport(markdown),
+      previewText: literalMode ? markdown : cleanMarkdownForExport(markdown),
       meta: {
         logicalPageCount: res.logicalPageCount,
         hasEmbeddedChart: res.hasEmbeddedChart,
         chartTitle: res.chartTitle,
+        ...(res.itemsPerPageActual ? { itemsPerPageActual: res.itemsPerPageActual } : {}),
         ...brandMeta,
       },
     };
   }
   if (format === "pptx") {
-    const res = generatePptxArtifact(markdown, spec, { brandKit, csvInput });
+    const res = generatePptxArtifact(markdown, spec, {
+      brandKit,
+      csvInput,
+      slidesOverride,
+      nativeCharts,
+      processDiagram,
+    });
     return {
       format,
       fileName,
@@ -2197,6 +2951,8 @@ export function generateBinaryArtifactForFormat(params: {
         slides: res.slides,
         hasEmbeddedChart: res.hasEmbeddedChart,
         chartTitle: res.chartTitle,
+        nativeEditableChartCount: res.nativeEditableChartCount,
+        editableProcessDiagramCount: res.editableProcessDiagramCount,
         ...brandMeta,
       },
     };

@@ -344,9 +344,8 @@ export function handleNaturalRmfGrcQuery(question: string): string | null {
 
     s.push("### 6. Regulatory Governance Invariant (`GRC-GATE-DOW-IL`)\n");
     s.push("> [!CAUTION]");
-    s.push("> **DEFENSE CLOUD GOVERNANCE DIRECTIVE:**");
-    s.push("> Under the Noctis GRC Invariants, **IL5 system authorization cannot be achieved through administrative or paper attestations**.");
-    s.push("> The system requires verifiable technical proof:");
+    s.push("> **DEFENSE CLOUD GOVERNANCE DIRECTIVE (DoD Cloud Computing SRG / Organizational Policy):**");
+    s.push("> While NIST SP 800-53A permits **Examine**, **Interview**, and **Test** assessment methods across control families, **DoD IL5 cloud technical boundary controls** require verifiable technical evidence in addition to policy/SSP documentation:");
     s.push("> 1. Architectural route table evidence proving zero direct internet access from the VDC.");
     s.push("> 2. Hardware-token MFA enforcement logs with zero bypass exemptions.");
     s.push("> 3. Live FIPS 140 cryptographic module validation certificates for all transit and at-rest encryption engines.");
@@ -371,9 +370,9 @@ export function handleNaturalRmfGrcQuery(question: string): string | null {
   s.push("6. **Authorize:** Authorizing Official (AO) risk determination and ATO / cATO issuance.");
   s.push("7. **Monitor:** Continuous telemetry, real-time posture reporting, and POA&M tracking.\n");
 
-  s.push("### 2. Regulatory Compliance Invariant (GRC-GATE-01)");
+  s.push("### 2. Evidence Assessment Standard (NIST SP 800-53A vs. Organizational Policy)");
   s.push("> [!IMPORTANT]");
-  s.push("> **Non-Paper Attestation Standard:** Control effectiveness and POA&M closure require verifiable technical evidence (merged infrastructure code, CI/CD automated test verification, and live IAM/policy enforcement)—never policy-only or paper attestations.");
+  s.push("> **NIST SP 800-53A Assessment Methods:** Control assessment and POA&M closure use three recognized methods—**Examine** (policies, plans, procedures, configurations, logs, and records), **Interview** (personnel discussions), and **Test** (exercising technical mechanisms). Documentary and interview evidence are appropriate for governance/administrative controls (e.g., PL, PS, AT), whereas technical controls (e.g., AC, AU, SC, SI) typically combine configuration examination with technical testing. Organizations may layer stricter internal or DoD/FedRAMP policies requiring automated technical proof for high-risk technical closures.");
 
   return s.join("\n");
 }

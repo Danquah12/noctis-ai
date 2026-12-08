@@ -1202,8 +1202,21 @@ async function executeVibeReply(
   const attachmentSuffixMatch = rawLastContent.match(/(\n--- [^\n]+ ---\n[\s\S]*)$/);
   const latest = rawLastContent.replace(/\n--- [^\n]+ ---\n[\s\S]*$/g, "").replace(/\[Image:[^\]]*\]/g, "").trim();
 
-  const intent = classifyMultiTurnIntent(kept);
-  const effectiveLatest = intent.override ? intent.effectivePrompt : latest;
+  const rawIntent = classifyMultiTurnIntent(kept);
+  const effectiveLatest = rawIntent.override ? rawIntent.effectivePrompt : latest;
+  const { parseArtifactSpecification } = await import("@/lib/noctis-artifact-spec");
+  const operationSpec = parseArtifactSpecification(effectiveLatest);
+  // Operation-Aware Routing Guard (NOCTIS-ARTIFACT-001): NEVER allow RMF/Cyber/Legal/Health keyword
+  // matching to hijack literal content preservation or explicit artifact generation operations!
+  const intent =
+    !rawIntent.override && operationSpec.operationPriority === "ARTIFACT_FIRST"
+      ? {
+          ...rawIntent,
+          routeId: "general_chat" as NoctisRouteEngineId,
+          label: "Artifact · Document Intelligence",
+          inferredEngineId: undefined,
+        }
+      : rawIntent;
   const effectiveKept: VibeTurn[] =
     intent.override && lastUserIdx >= 0
       ? kept.map((t, idx) =>
@@ -2143,6 +2156,7 @@ async function executeVibeReply(
   const { detectEvidenceGuardSignals } = await import("@/lib/noctis-evidence-guard.server");
   const preEvidenceSignals = detectEvidenceGuardSignals(effectiveLatest);
   const bypassStaticCyberTemplate =
+    operationSpec.operationPriority === "ARTIFACT_FIRST" ||
     preEvidenceSignals.some(
       (s) => s.ruleId === "TELEMETRY_BLIND_SPOT" || s.ruleId === "MULTI_CASE_ISOLATION",
     ) ||

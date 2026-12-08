@@ -17,14 +17,25 @@ import {
   generateBinaryArtifactForFormat,
   sanitizeSpreadsheetText,
 } from "./noctis-artifact-generators.server.ts";
-import { validateCrossFormatContentParity, validateGeneratedArtifact } from "./noctis-artifact-validator.server.ts";
+import {
+  extractExactPdfPages,
+  validateCrossFormatContentParity,
+  validateGeneratedArtifact,
+  validateLiteralContentPreservation,
+} from "./noctis-artifact-validator.server.ts";
 import { handleNoctisArtifactsRequest } from "./noctis-artifact-api.server.ts";
-import { generateAndStoreArtifacts, toArtifactSummary, tryHandleConversationalArtifactFollowUp } from "./noctis-artifact-store.server.ts";
+import {
+  generateAndStoreArtifacts,
+  getStoredArtifactById,
+  toArtifactSummary,
+  tryHandleConversationalArtifactFollowUp,
+} from "./noctis-artifact-store.server.ts";
 import { extractChartSeriesFromContent, renderChartPngBytes, renderChartSvg } from "./noctis-artifact-charts.server.ts";
 import { extractZipEntries, parseUploadedArtifactFile } from "./noctis-artifact-ingest.server.ts";
 import { deleteBrandKit } from "./noctis-artifact-brand.server.ts";
 import { verifyScriptureResponse, formatScriptureVerificationFooter } from "./noctis-bible-verifier.server.ts";
 import { decomposeBibleRequest, validateBibleTaskCompletion } from "./noctis-bible-operations.ts";
+import { handleNaturalRmfGrcQuery } from "./noctis-rmf-engine.ts";
 
 describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet & Interactive Artifact Suite", () => {
   it("parses natural-language output instructions accurately across all 20 benchmark scenarios", () => {
@@ -734,5 +745,180 @@ describe("NOCTIS-ARTIFACT-001 — Universal Document, Presentation, Spreadsheet 
     const t14Val = validateBibleTaskCompletion({ decomposition: decomp, responseMarkdown: mockT14, requiredCanonicalRefs: ["Matthew 28:1"] });
     const taskSermonEval = t14Val.taskEvaluations.find((e) => e.id === "Task 4");
     assert.equal(taskSermonEval?.status, "COMPLETED", "Bold-wrapped **## N.** sermon heading must deterministically score COMPLETED");
+  });
+
+  it("P0 Operation-Aware Routing & 20-String Technical Character Preservation (DOCX + PDF 2pg, 10/page, 0 RMF hijack, SP 800-53A fix)", async () => {
+    const techStrings = [
+      "arn:aws:iam::123456789012:role/Admin_Prod*Role-01",
+      "arn:aws:s3:::prod-audit-logs-us-east-1/2026/*/*.json.gz",
+      "2001:0db8:85a3:0000:0000:8a2e:0370:7334/64",
+      "192.168.100.0/24 -> 10.240.16.0/20 [NAT_GW=nat-0a1b2c3d]",
+      "NIST SP 800-53 Rev. 5: AC-2(12) & AU-6(3) & SC-13",
+      "C:\\Program Files\\Noctis\\bin\\agent_v2.4\\config_prod.yaml",
+      "/etc/systemd/system/noctis-worker@.service (chmod 0640)",
+      "^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)(?=.*[@$!%*?&])[A-Za-z\\d@$!%*?&]{16,}$",
+      "SELECT * FROM audit_events WHERE severity != 'LOW' AND score >= 95;",
+      '{"org":"FCRA","flags":["a*b","c_d"],"nested":{"ok":true,"min":<=10}}',
+      "curl -H 'Authorization: Bearer tok_live_99*88' https://api.example.gov/v2?a=1&b=2",
+      "SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "Math: f(x) = a*x^2 + b*x + c; delta = b^2 - 4*a*c; x <= 100 && x >= -100",
+      "Unicode Math: α + β → γ · ±0.05 · 3 × 4 ÷ 2 ≠ 7 · x ≤ ∞ · √(144) = 12",
+      "Currency & Legal: €250.00 / £195.50 / ¥12,000 · §14(b) © 2026 Noctis® ™",
+      "Cron: */15 0-23/2 * * 1-5 /usr/local/bin/backup.sh >> /var/log/bk.log 2>&1",
+      "XPath: //item[@status='ACTIVE' and count(child::*) > 0]/value[1]",
+      "Markdown Escapes: **not_bold** *not_italic* `inline_code` ~tilde~ |pipe|",
+      "Quoted Args: --filter=\"env=='prod' && region!='dev'\" --out='[result]{ok}'",
+      "End Marker: END_TECH_PRESERVATION_20_OF_20 [a-z_0-9] {100%} \\done\\",
+    ];
+
+    const prompt = [
+      'Create a Technical Character Preservation Test document in Word (.docx) and PDF (.pdf) containing exactly these 20 technical strings across 2 physical pages (10 strings per page).',
+      "Preserve every character verbatim (asterisks, underscores, backslashes, quotes, braces, brackets, math operators, Unicode) and verify character-by-character.",
+      "",
+      ...techStrings.map((s, i) => `${i + 1}. ${s}`),
+    ].join("\n");
+
+    const spec = parseArtifactSpecification(prompt);
+    assert.equal(spec.operationPriority, "ARTIFACT_FIRST", "Literal technical string preservation MUST prioritize ARTIFACT_FIRST over RMF");
+    assert.equal(spec.domain, "DOCUMENT_GENERATION", "Presence of AWS ARN / IPv6 / NIST SP 800-53 MUST NOT route to CYBERSECURITY_RMF");
+    assert.equal(spec.primaryOperation, "LITERAL_CONTENT_PRESERVATION");
+    assert.equal(spec.literalPreservation.enabled, true);
+    assert.equal(spec.literalPreservation.items.length, 20);
+    assert.equal(spec.literalPreservation.itemsPerPage, 10);
+
+    const res = await tryHandleConversationalArtifactFollowUp({
+      turns: [{ role: "user", content: prompt }],
+      latestPrompt: prompt,
+      tenantId: "tenant-literal-test",
+    });
+    assert.ok(res?.handled, "LITERAL_CONTENT_PRESERVATION fast-path must handle directly without RMF hijacking");
+    assert.ok(!/7-step lifecycle|Noctis RMF \/ GRC Intelligence Assessment/i.test(res.replyText), "Zero unrelated RMF lifecycle text allowed");
+    assert.ok(res.replyText.includes("20/20"), "Validation report must explicitly display 20/20 preserved strings");
+    assert.equal(res.artifacts.length, 2);
+
+    const docxSum = res.artifacts.find((a) => a.format === "docx")!;
+    const pdfSum = res.artifacts.find((a) => a.format === "pdf")!;
+    assert.equal(docxSum.valid, true);
+    assert.equal(pdfSum.valid, true);
+    assert.equal(docxSum.validationAxes?.structural.status, "PASS");
+    assert.equal(docxSum.validationAxes?.content.status, "PASS");
+    assert.equal(docxSum.validationAxes?.pagination.status, "PASS");
+    assert.equal(pdfSum.validationAxes?.structural.status, "PASS");
+    assert.equal(pdfSum.validationAxes?.content.status, "PASS");
+    assert.equal(pdfSum.validationAxes?.pagination.status, "PASS");
+
+    const docxRec = (await getStoredArtifactById(docxSum.id))!;
+    const pdfRec = (await getStoredArtifactById(pdfSum.id))!;
+    const audit = validateLiteralContentPreservation({
+      requiredStrings: techStrings,
+      docxBytes: new Uint8Array(Buffer.from(docxRec.binaryBase64, "base64")),
+      pdfBytes: new Uint8Array(Buffer.from(pdfRec.binaryBase64, "base64")),
+      expectedPages: 2,
+      expectedItemsPerPage: 10,
+    });
+    assert.equal(audit.valid, true, `Literal audit mismatches: ${JSON.stringify(audit.mismatches)}`);
+    assert.equal(audit.docxPreserved, 20);
+    assert.equal(audit.pdfPreserved, 20);
+    assert.equal(audit.docxPages, 2);
+    assert.equal(audit.pdfPages, 2);
+    assert.deepEqual(audit.docxItemsPerPage, [10, 10]);
+    assert.deepEqual(audit.pdfItemsPerPage, [10, 10]);
+    assert.equal(audit.characterMismatches, 0);
+    assert.equal(audit.missingStrings, 0);
+    assert.equal(audit.crossFormatDiscrepancies, 0);
+
+    // Verify NIST SP 800-53A Evidence Accuracy Fix in noctis-rmf-engine.ts
+    const rmfAssessment = handleNaturalRmfGrcQuery("Explain the NIST RMF lifecycle and SP 800-53A assessment methods") || "";
+    assert.ok(rmfAssessment.includes("Examine") && rmfAssessment.includes("Interview") && rmfAssessment.includes("Test"));
+    assert.ok(!/never policy-only or paper attestations/i.test(rmfAssessment), "Must NOT misstate NIST SP 800-53A as forbidding documentary evidence");
+  });
+
+  it("Native PowerPoint Generation: 8-Slide Introduction to Artificial Intelligence (PPTX + 16:9 PDF, 2 Editable Charts, 1 Editable Process Diagram, 8 Speaker Notes)", async () => {
+    const pptPrompt = [
+      'Create an actual downloadable Microsoft PowerPoint presentation titled "Introduction to Artificial Intelligence."',
+      "Generate exactly eight slides:",
+      "1. Introduction to Artificial Intelligence",
+      "2. What Is Artificial Intelligence?",
+      "3. Machine Learning",
+      "4. Deep Learning",
+      "5. Generative AI",
+      "6. Real-World Applications",
+      "7. Benefits and Risks",
+      "8. Conclusion",
+      "Use a professional navy-blue and white theme with a 16:9 widescreen layout.",
+      "Include exactly three bullet points on slides 2 through 7, two editable charts using clearly labeled synthetic data, one editable process diagram and speaker notes on every slide.",
+      "Generate actual PPTX and PDF files.",
+      "Do not provide an essay, presentation outline, unrelated domain assessment or technical execution report inside the presentation.",
+    ].join("\n");
+
+    const spec = parseArtifactSpecification(pptPrompt);
+    assert.equal(spec.operationPriority, "ARTIFACT_FIRST");
+    assert.equal(spec.artifact.slide_count, 8);
+    assert.equal(spec.presentationSpec?.explicitSlideTitles.length, 8);
+    assert.equal(spec.presentationSpec?.bulletsPerContentSlide, 3);
+    assert.equal(spec.presentationSpec?.editableChartsCount, 2);
+    assert.equal(spec.presentationSpec?.includeProcessDiagram, true);
+    assert.equal(spec.presentationSpec?.themeColors, "navy_white");
+
+    const res = await tryHandleConversationalArtifactFollowUp({
+      turns: [{ role: "user", content: pptPrompt }],
+      latestPrompt: pptPrompt,
+      tenantId: "tenant-ppt-test",
+    });
+    assert.ok(res?.handled, "Direct native presentation fast-path must handle PPTX + PDF cleanly");
+    assert.equal(res.artifacts.length, 2);
+
+    const pptxSum = res.artifacts.find((a) => a.format === "pptx")!;
+    const pdfSum = res.artifacts.find((a) => a.format === "pdf")!;
+    assert.equal(pptxSum.valid, true);
+    assert.equal(pdfSum.valid, true);
+    assert.equal(pptxSum.slideCount, 8);
+    assert.equal(pptxSum.nativeEditableChartCount, 2);
+    assert.equal(pptxSum.editableProcessDiagramCount, 1);
+    assert.equal(pdfSum.pageCount, 8);
+
+    // Independently inspect real PPTX ZIP XML!
+    const pptxRec = (await getStoredArtifactById(pptxSum.id))!;
+    const pptxZip = extractZipEntries(Buffer.from(pptxRec.binaryBase64, "base64"));
+    const slideXmls = Array.from({ length: 8 }, (_, i) => pptxZip.get(`ppt/slides/slide${i + 1}.xml`)!.toString("utf8"));
+    const notesXmls = Array.from({ length: 8 }, (_, i) => pptxZip.get(`ppt/notesSlides/notesSlide${i + 1}.xml`)!.toString("utf8"));
+    assert.equal(slideXmls.length, 8);
+    assert.equal(notesXmls.length, 8);
+    assert.ok(pptxZip.has("ppt/charts/chart1.xml"), "Native editable OOXML chart1.xml must exist");
+    assert.ok(pptxZip.has("ppt/charts/chart2.xml"), "Native editable OOXML chart2.xml must exist");
+    const chart1Xml = pptxZip.get("ppt/charts/chart1.xml")!.toString("utf8");
+    const chart2Xml = pptxZip.get("ppt/charts/chart2.xml")!.toString("utf8");
+    assert.ok(chart1Xml.includes("<c:barChart>") && chart1Xml.includes("Synthetic"), "chart1.xml must be native editable barChart with Synthetic label");
+    assert.ok(chart2Xml.includes("<c:lineChart>") && chart2Xml.includes("Synthetic"), "chart2.xml must be native editable lineChart with Synthetic label");
+    assert.ok(slideXmls[0]!.includes("0B1F4D"), "Title slide must use navy-blue theme");
+    assert.ok(slideXmls[3]!.includes('prst="roundRect"') && slideXmls[3]!.includes('prst="rightArrow"'), "Slide 4 must contain native editable process diagram shapes");
+
+    // Verify exact 3 bullets on Slides 2 through 7!
+    for (let sIdx = 1; sIdx <= 6; sIdx++) {
+      const bulletCount = (slideXmls[sIdx]!.match(/<a:buChar char="•"\/>/g) || []).length;
+      assert.equal(bulletCount, 3, `Slide ${sIdx + 1} must have exactly 3 bullet points, got ${bulletCount}`);
+      assert.ok(!/NOCTIS-PRESENTATION-002|Execution Evidence Ledger/i.test(slideXmls[sIdx]!), "No internal technical report or branding noise inside slides");
+    }
+
+    // Independently inspect matching 16:9 PDF!
+    const pdfRec = (await getStoredArtifactById(pdfSum.id))!;
+    const pdfBytes = new Uint8Array(Buffer.from(pdfRec.binaryBase64, "base64"));
+    const pdfRaw = Buffer.from(pdfBytes).toString("latin1");
+    assert.ok(pdfRaw.includes("/MediaBox [0 0 792 446]"), "Presentation PDF must use 16:9 widescreen dimensions");
+    const pdfPages = extractExactPdfPages(pdfBytes);
+    assert.equal(pdfPages.length, 8, "Presentation PDF must have exactly 8 pages");
+    const pdfFull = pdfPages.flat().join("\n");
+    for (const expectedTitle of [
+      "Introduction to Artificial Intelligence",
+      "What Is Artificial Intelligence?",
+      "Machine Learning",
+      "Deep Learning",
+      "Generative AI",
+      "Real-World Applications",
+      "Benefits and Risks",
+      "Conclusion",
+    ]) {
+      assert.ok(pdfFull.includes(expectedTitle), `Presentation PDF missing slide title: ${expectedTitle}`);
+    }
   });
 });

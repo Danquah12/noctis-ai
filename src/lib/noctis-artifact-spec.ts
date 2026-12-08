@@ -47,7 +47,8 @@ export type ArtifactOperation =
   | "GENERATE_ZIP_BUNDLE"
   | "SAVE_ARTIFACT"
   | "REUSE_ARTIFACT_STYLE"
-  | "CONVERT_ARTIFACT";
+  | "CONVERT_ARTIFACT"
+  | "LITERAL_CONTENT_PRESERVATION";
 
 export type ArtifactPageSize = "LETTER" | "A4" | "LEGAL";
 export type ArtifactOrientation = "portrait" | "landscape";
@@ -55,12 +56,31 @@ export type ArtifactThemeStyle = "professional" | "executive" | "corporate" | "a
 export type ArtifactColorPalette = "blue" | "slate" | "emerald" | "burgundy" | "gold";
 export type CitationStyle = "APA" | "MLA" | "Chicago" | "IEEE" | "NONE";
 
+export interface LiteralPreservationSpec {
+  enabled: boolean;
+  items: string[];
+  itemsPerPage: number | null;
+  requireCharVerification: boolean;
+}
+
+export interface DirectPresentationSpec {
+  explicitSlideTitles: string[];
+  bulletsPerContentSlide: number | null;
+  editableChartsCount: number;
+  includeProcessDiagram: boolean;
+  themeColors: "navy_white" | "default";
+  suppressFooterBranding: boolean;
+}
+
 export interface NoctisArtifactSpec {
   engine: "NOCTIS-ARTIFACT-001";
   shouldGenerateArtifact: boolean;
+  operationPriority: "ARTIFACT_FIRST" | "DOMAIN_ANALYSIS";
   domain: string;
   primaryOperation: ArtifactOperation | "STANDARD_RESPONSE";
   operations: ArtifactOperation[];
+  literalPreservation: LiteralPreservationSpec;
+  presentationSpec?: DirectPresentationSpec;
   artifact: {
     title: string;
     kind:
@@ -216,18 +236,127 @@ function extractCleanTitle(prompt: string, domain: string, kind: NoctisArtifactS
 }
 
 /**
+ * Extract literal user-provided strings when the user asks to preserve exact technical strings,
+ * special characters, code snippets, or numbered literal test lines without LLM rewriting.
+ */
+export function extractLiteralPreservationSpec(prompt: string): LiteralPreservationSpec {
+  const q = String(prompt || "");
+  const hasExplicitPreservationIntent =
+    /\b(?:technical\s+character\s+preservation|character\s+preservation|character[- ]by[- ]character|preserve\s+(?:all\s+|every\s+|these\s+|the\s+)?(?:\d+\s+)?(?:exact\s+|technical\s+|literal\s+)?(?:strings?|characters?|lines?)|verbatim\s+(?:strings?|lines?|text)|literal\s+content\s+preservation|do\s+not\s+(?:modify|alter|rewrite|strip|omit)\s+(?:any\s+)?(?:characters?|strings?|symbols?))\b/i.test(
+      q,
+    );
+
+  // Extract numbered lines (e.g. "1. arn:aws:..." or "01) C:\Windows\..." or "1: SELECT * FROM ...")
+  const lines = q.split(/\r?\n/);
+  const extracted: string[] = [];
+  let inCodeBlock = false;
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (/^```/.test(trimmed)) {
+      inCodeBlock = !inCodeBlock;
+      continue;
+    }
+    if (!trimmed) continue;
+    const numMatch = rawLine.match(/^\s*(\d{1,3})\s*[.):\-]\s+(.+)$/);
+    if (numMatch?.[2]) {
+      const idx = Number(numMatch[1]);
+      if (idx >= 1 && idx <= 200) {
+        const val = numMatch[2].trim();
+        // Exclude meta-instruction numbered lines when they clearly are prompt instructions rather than literal data
+        if (!/^(?:verify|render|generate|provide|do\s+not|ensure|report|return)\b/i.test(val) || hasExplicitPreservationIntent) {
+          extracted.push(val);
+        }
+      }
+      continue;
+    }
+    if (inCodeBlock && trimmed.length >= 4) {
+      extracted.push(trimmed);
+    }
+  }
+
+  // Filter out trailing instruction lines if accidentally captured when user numbered instructions after strings
+  const items = extracted.filter((item) => item.length > 0);
+  const perPageMatch = q.match(
+    /\b(\d+|five|eight|ten|twelve|fifteen|twenty)\s+(?:strings?|items?|lines?|paragraphs?)\s+per\s+page\b/i,
+  );
+  const itemsPerPage = parseCountToken(perPageMatch?.[1]);
+
+  // Activate LITERAL_CONTENT_PRESERVATION if explicitly requested AND (has extracted items OR explicit technical character preservation test)
+  const enabled =
+    hasExplicitPreservationIntent &&
+    (items.length >= 2 || /\b(?:word|docx|pdf|document)\b/i.test(q));
+
+  return {
+    enabled,
+    items: enabled ? items : [],
+    itemsPerPage,
+    requireCharVerification:
+      enabled &&
+      /\b(?:character[- ]by[- ]character|verif|compar|validation\s+report|character\s+preservation|mismatches?)\b/i.test(q),
+  };
+}
+
+/**
+ * Extract explicit direct-presentation specification (exact slide titles, bullets per slide,
+ * native editable charts, editable process diagram, navy-blue & white theme).
+ */
+export function extractDirectPresentationSpec(prompt: string, wantsPptx: boolean): DirectPresentationSpec | undefined {
+  if (!wantsPptx) return undefined;
+  const q = String(prompt || "");
+  const explicitSlideTitles: string[] = [];
+  const lines = q.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const m = rawLine.match(/^\s*(?:slide\s+)?(\d{1,2})\s*[.):]\s+([^\n]{2,110})$/i);
+    if (m?.[2]) {
+      const n = Number(m[1]);
+      const title = m[2].trim().replace(/[.]+$/, "");
+      // Avoid capturing meta-instructions as slide titles
+      if (n >= 1 && n <= 30 && !/^(?:verify|render|generate|provide|do\s+not|use\s+a|include\s+)/i.test(title)) {
+        explicitSlideTitles.push(title);
+      }
+    }
+  }
+
+  const bulletsMatch = q.match(/\b(?:exactly\s+)?(\d+|two|three|four|five|six)\s+bullet\s+points?\b/i);
+  const bulletsPerContentSlide = parseCountToken(bulletsMatch?.[1]);
+
+  const chartsMatch = q.match(/\b(\d+|one|two|three|four)\s+(?:native\s+)?(?:editable\s+)?charts?\b/i);
+  const editableChartsCount = parseCountToken(chartsMatch?.[1]) ?? (/\beditable\s+charts?\b/i.test(q) ? 2 : 0);
+
+  const includeProcessDiagram = /\b(?:editable\s+)?process\s+diagram\b|\bworkflow\s+diagram\b|\bflow\s+diagram\b/i.test(q);
+  const themeColors: "navy_white" | "default" = /\bnavy(?:[- ]?blue)?\s+and\s+white\b/i.test(q) ? "navy_white" : "default";
+  const suppressFooterBranding =
+    /\bdo\s+not\s+provide\s+(?:an?\s+)?(?:essay|presentation\s+outline|unrelated\s+domain|technical\s+execution\s+report)\b/i.test(
+      q,
+    ) || /\bno\s+(?:unnecessary\s+)?branding\b/i.test(q);
+
+  return {
+    explicitSlideTitles,
+    bulletsPerContentSlide,
+    editableChartsCount,
+    includeProcessDiagram,
+    themeColors,
+    suppressFooterBranding,
+  };
+}
+
+/**
  * Parse natural-language instructions into a full deterministic NoctisArtifactSpec.
  */
 export function parseArtifactSpecification(prompt: string, defaultDomain?: string): NoctisArtifactSpec {
   const q = prompt.trim();
-  const domain = defaultDomain || inferDomainFromPrompt(q);
+  const literalPreservation = extractLiteralPreservationSpec(q);
   const ops = new Set<ArtifactOperation>();
   const formats = new Set<ArtifactFileFormat>();
 
+  if (literalPreservation.enabled) {
+    ops.add("LITERAL_CONTENT_PRESERVATION");
+  }
+
   // Detect explicit file formats
   const wantsDocx = /\b(\.?docx|word\s+document|microsoft\s+word|in\s+word|word\s+and\s+pdf)\b/i.test(q);
-  const wantsPdf = /\b(\.?pdf|export\s+(?:to\s+|as\s+)?pdf|printable\s+pdf|in\s+pdf)\b/i.test(q);
-  const wantsPptx = /\b(\.?pptx|powerpoint|slide\s+deck|slides?\b[\s\S]{0,25}(?:presentation|powerpoint|deck)|presentation\s+(?:on|about|for|with)|executive\s+presentation)\b/i.test(q);
+  const wantsPdf = /\b(\.?pdf|export\s+(?:to\s+|as\s+)?pdf|printable\s+pdf|in\s+pdf|pptx\s+and\s+pdf)\b/i.test(q);
+  const wantsPptx = /\b(\.?pptx|powerpoint|slide\s+deck|slides?\b[\s\S]{0,25}(?:presentation|powerpoint|deck)|presentation\s+(?:on|about|for|with|titled)|executive\s+presentation)\b/i.test(q);
   const wantsXlsx = /\b(\.?xlsx|excel\s+(?:spreadsheet|workbook|dashboard|risk\s+register|plan|file|sheet)?|spreadsheet\s+(?:with|containing|for)|in\s+excel|risk\s+register|to\s+(?:an?\s+)?excel)\b/i.test(q);
   const wantsCsv = /\b(\.?csv\s+(?:file|export|download)|export\s+(?:to\s+|as\s+)?csv)\b/i.test(q);
   const wantsSvg = /\b(\.?svg|export\s+(?:it\s+)?as\s+svg)\b/i.test(q);
@@ -237,8 +366,14 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   const wantsXml = /\b(export\s+(?:to\s+|as\s+)?xml|downloadable\s+xml)\b/i.test(q);
   const wantsMd = /\b(export\s+(?:to\s+|as\s+)?markdown|downloadable\s+markdown|\.md\s+file)\b/i.test(q);
   const wantsRtf = /\b(\.?rtf\s+file|rich\s+text\s+format)\b/i.test(q);
-  const wantsDownload = /\b(downloadable|make\s+it\s+downloadable|export|generate\s+(?:a|an|the)?\s*(?:file|document|report|workbook|presentation|package)|create\s+a\s+(?:downloadable|word|pdf|powerpoint|excel|zip))\b/i.test(q);
-  const wantsDiagram = /\b(architecture\s+diagram|network\s+architecture\s+diagram|flowchart|draw\s+a\s+(?:diagram|flowchart))\b/i.test(q);
+  const wantsDownload = /\b(downloadable|make\s+it\s+downloadable|export|generate\s+(?:a|an|the|actual)?\s*(?:downloadable\s+)?(?:file|document|report|workbook|presentation|package|pptx|docx|pdf)|create\s+(?:a|an)\s+(?:actual\s+)?(?:downloadable|word|pdf|powerpoint|excel|zip))\b/i.test(q);
+  const wantsDiagram = !wantsPptx && /\b(architecture\s+diagram|network\s+architecture\s+diagram|flowchart|draw\s+a\s+(?:diagram|flowchart))\b/i.test(q);
+
+  const presentationSpec = extractDirectPresentationSpec(q, wantsPptx);
+  // Operation-aware domain selection: NEVER misclassify literal preservation or direct presentation tasks into RMF/Cyber!
+  const domain = literalPreservation.enabled
+    ? "DOCUMENT_GENERATION"
+    : defaultDomain || inferDomainFromPrompt(q);
 
   if (wantsDocx) { formats.add("docx"); ops.add("GENERATE_DOCX"); }
   if (wantsPdf) { formats.add("pdf"); ops.add("EXPORT_PDF"); }
@@ -273,8 +408,16 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   const pageCountMode: "exact" | "approximate" = /\bexactly\b|\breduce[\s\S]{0,30}to\b/i.test(q) ? "exact" : "exact";
   if (pageCount) ops.add("SET_PAGE_COUNT");
 
-  const slideMatch = q.match(/\b(\d+|five|ten|twelve|fifteen|twenty|twenty-five|thirty|fifty)[-\s]+slides?\b/i);
-  const slideCount = parseCountToken(slideMatch?.[1]) ?? (wantsPptx ? 10 : null);
+  const slideMatch = q.match(
+    /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|twenty-five|thirty|fifty)[-\s]+slides?\b/i,
+  );
+  const slideCount =
+    parseCountToken(slideMatch?.[1]) ??
+    (presentationSpec && presentationSpec.explicitSlideTitles.length >= 2
+      ? presentationSpec.explicitSlideTitles.length
+      : wantsPptx
+        ? 10
+        : null);
   if (slideMatch || wantsPptx) ops.add("SET_SLIDE_COUNT");
 
   const exactWordMatch = q.match(/\bexactly\s+(\d{2,4})\s+words?\b/i);
@@ -394,15 +537,42 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   const shouldGenerateArtifact = formats.size > 0;
   const operationsList = Array.from(ops);
   const primaryOperation: NoctisArtifactSpec["primaryOperation"] =
-    operationsList[0] || "STANDARD_RESPONSE";
+    literalPreservation.enabled
+      ? "LITERAL_CONTENT_PRESERVATION"
+      : operationsList[0] || "STANDARD_RESPONSE";
 
-  const title = extractCleanTitle(q, domain, kind);
+  const isDirectPresentationRequest = Boolean(
+    wantsPptx &&
+      presentationSpec &&
+      (presentationSpec.explicitSlideTitles.length >= 3 ||
+        /\bcreate\s+(?:a|an)\s+(?:actual\s+)?downloadable\s+(?:microsoft\s+)?powerpoint\b/i.test(q)),
+  );
+  const operationPriority: "ARTIFACT_FIRST" | "DOMAIN_ANALYSIS" =
+    literalPreservation.enabled ||
+    isDirectPresentationRequest ||
+    /\bdocument\s+content\s+integrity\s+test\b/i.test(q) ||
+    /\btechnical\s+character\s+preservation\b/i.test(q)
+      ? "ARTIFACT_FIRST"
+      : "DOMAIN_ANALYSIS";
 
-  const noCharts = /\bno\s+(?:unnecessary\s+)?charts?\b|\bwithout\s+charts?\b/i.test(q);
-  const noAppendix = /\bno\s+(?:additional\s+|technical\s+)?(?:appendix|execution\s+report|verification\s+report|commentary)\b/i.test(q);
-  const noCoverPage = /\bno\s+cover\s+page\b|\bwithout\s+(?:a\s+)?cover\s+page\b/i.test(q);
+  const title = literalPreservation.enabled && !/(?:titled|called|named)\s+["'“]/i.test(q)
+    ? "Technical Character Preservation Test"
+    : extractCleanTitle(q, domain, kind);
+
+  const noCharts =
+    literalPreservation.enabled ||
+    /\bno\s+(?:unnecessary\s+)?charts?\b|\bwithout\s+charts?\b/i.test(q);
+  const noAppendix =
+    literalPreservation.enabled ||
+    Boolean(presentationSpec?.suppressFooterBranding) ||
+    /\bno\s+(?:additional\s+|technical\s+)?(?:appendix|execution\s+report|verification\s+report|commentary)\b/i.test(q);
+  const noCoverPage =
+    literalPreservation.enabled ||
+    /\bno\s+cover\s+page\b|\bwithout\s+(?:a\s+)?cover\s+page\b/i.test(q);
   const template: NonNullable<NoctisArtifactSpec["artifact"]["template"]> =
-    /\bsermon|preach|pulpit\b/i.test(q)
+    literalPreservation.enabled
+      ? "standard"
+      : /\bsermon|preach|pulpit\b/i.test(q)
       ? "sermon"
       : /\br[ée]sum[ée]|curriculum\s+vitae|\bcv\b/i.test(q)
         ? "resume"
@@ -420,6 +590,8 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
                     ? "executive_report"
                     : "standard";
   const noBranding =
+    literalPreservation.enabled ||
+    Boolean(presentationSpec?.suppressFooterBranding) ||
     /\bno\s+(?:unnecessary\s+)?branding\b/i.test(q) ||
     template === "sermon" ||
     template === "resume" ||
@@ -431,9 +603,12 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   return {
     engine: "NOCTIS-ARTIFACT-001",
     shouldGenerateArtifact,
+    operationPriority,
     domain,
     primaryOperation,
     operations: operationsList,
+    literalPreservation,
+    ...(presentationSpec ? { presentationSpec } : {}),
     artifact: {
       title,
       kind,

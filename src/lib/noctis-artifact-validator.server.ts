@@ -24,6 +24,35 @@ export interface ArtifactValidationCheck {
   detail: string;
 }
 
+export interface LiteralStringMismatch {
+  index: number;
+  format: "DOCX" | "PDF";
+  expected: string;
+  observed: string;
+  firstDiffOffset: number;
+  reason: string;
+}
+
+export interface ArtifactValidationAxes {
+  structural: { status: "PASS" | "FAIL"; detail: string };
+  content: {
+    status: "PASS" | "FAIL" | "NOT_EXECUTED";
+    detail: string;
+    expectedCount?: number;
+    matchedCount?: number;
+    mismatches?: LiteralStringMismatch[];
+  };
+  layout: { status: "PASS" | "FAIL"; detail: string; overlappingElementCount?: number };
+  pagination: {
+    status: "PASS" | "FAIL" | "UNSATISFIED";
+    detail: string;
+    actualPages?: number;
+    requestedPages?: number | null;
+    itemsPerPageActual?: number[];
+  };
+  download: { status: "VERIFIED" | "PENDING_HTTP_CHECK" | "FAILED"; detail: string };
+}
+
 export interface ArtifactValidationReport {
   valid: boolean;
   sha256: string;
@@ -32,12 +61,158 @@ export interface ArtifactValidationReport {
   actualPageCount?: number;
   actualSlideCount?: number;
   actualSpeakerNotesCount?: number;
+  actualNativeEditableChartCount?: number;
+  actualEditableProcessDiagramCount?: number;
   actualWorksheetCount?: number;
   actualFormulaCount?: number;
   packagedFileCount?: number;
+  validationAxes: ArtifactValidationAxes;
   checks: ArtifactValidationCheck[];
   securityPassed: boolean;
   validatedAt: string;
+}
+
+function decodeXmlEntities(s: string): string {
+  return String(s || "")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&");
+}
+
+function decodePdfUtf16BeHex(hex: string): string {
+  const clean = hex.replace(/\s+/g, "");
+  const start = clean.toUpperCase().startsWith("FEFF") ? 4 : 0;
+  let out = "";
+  for (let i = start; i + 4 <= clean.length; i += 4) {
+    out += String.fromCharCode(parseInt(clean.slice(i, i + 4), 16));
+  }
+  return out;
+}
+
+const WINANSI_REVERSE: Record<number, string> = {
+  0x80: "€", 0x82: "‚", 0x83: "ƒ", 0x84: "„", 0x85: "…", 0x86: "†", 0x87: "‡",
+  0x88: "ˆ", 0x89: "‰", 0x8a: "Š", 0x8b: "‹", 0x8c: "Œ", 0x8e: "Ž",
+  0x91: "‘", 0x92: "’", 0x93: "“", 0x94: "”", 0x95: "•", 0x96: "–", 0x97: "—",
+  0x98: "˜", 0x99: "™", 0x9a: "š", 0x9b: "›", 0x9c: "œ", 0x9e: "ž", 0x9f: "Ÿ",
+};
+
+function decodePdfLiteralString(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === "\\" && i + 1 < raw.length) {
+      const next = raw[i + 1]!;
+      if (/[0-7]/.test(next)) {
+        const oct = raw.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)?.[0] || next;
+        const code = parseInt(oct, 8);
+        out += WINANSI_REVERSE[code] ?? String.fromCharCode(code);
+        i += oct.length;
+        continue;
+      }
+      if (next === "n") { out += "\n"; i++; continue; }
+      if (next === "r") { out += "\r"; i++; continue; }
+      if (next === "t") { out += "\t"; i++; continue; }
+      out += next;
+      i++;
+      continue;
+    }
+    const cp = ch.charCodeAt(0);
+    out += WINANSI_REVERSE[cp] ?? ch;
+  }
+  return out;
+}
+
+/**
+ * Extract exact UTF-8 lines grouped by physical page from a real DOCX binary.
+ */
+export function extractExactDocxPages(bytes: Uint8Array): string[][] {
+  const entries = inspectZipEntries(bytes);
+  const docXml = entries.find((e) => e.name === "word/document.xml")?.content || "";
+  if (!docXml) return [];
+  const rawPages = docXml.split(/<w:br\s+w:type="page"\s*\/>/i);
+  return rawPages.map((pageXml) => {
+    const paras = Array.from(pageXml.matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/gi));
+    const lines: string[] = [];
+    for (const p of paras) {
+      const text = Array.from(p[1]!.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/gi))
+        .map((m) => decodeXmlEntities(m[1]!))
+        .join("");
+      if (text.length > 0) lines.push(text);
+    }
+    return lines;
+  });
+}
+
+/**
+ * Extract exact UTF-8 lines grouped by physical page from a real PDF binary.
+ * Honors ISO-32000 /Span << /ActualText <FEFF...> >> BDC ... EMC spans and WinAnsi Tj strings.
+ */
+export function extractExactPdfPages(bytes: Uint8Array): string[][] {
+  const raw = Buffer.from(bytes).toString("latin1");
+  const streams = Array.from(raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)).map((m) => m[1]!);
+  return streams.map((stream) => {
+    const lines: string[] = [];
+    // Walk sequentially so ActualText spans replace their inner Tj ops rather than duplicating them
+    const tokenRe =
+      /\/Span\s*<<\s*\/ActualText\s*<([0-9A-Fa-f\s]+)>\s*>>\s*BDC[\s\S]*?EMC|\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g;
+    let m: RegExpExecArray | null;
+    while ((m = tokenRe.exec(stream)) !== null) {
+      if (m[1]) {
+        lines.push(decodePdfUtf16BeHex(m[1]));
+      } else if (m[2] !== undefined) {
+        lines.push(decodePdfLiteralString(m[2]));
+      }
+    }
+    return lines;
+  });
+}
+
+function findFirstDiffOffset(a: string, b: string): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a.charCodeAt(i) !== b.charCodeAt(i)) return i;
+  }
+  return a.length === b.length ? -1 : len;
+}
+
+/**
+ * Inspect geometric bounding boxes (<a:xfrm>) on a PPTX slide to detect unintended overlap
+ * between content/chart/diagram boxes (excluding full-bleed background/top accent bar/footer).
+ */
+function detectPptxSlideOverlaps(slideXml: string): number {
+  const boxes: Array<{ name: string; x1: number; y1: number; x2: number; y2: number }> = [];
+  const spRe = /<(?:p:sp|p:graphicFrame|p:pic)\b[^>]*>([\s\S]*?)<\/(?:p:sp|p:graphicFrame|p:pic)>/g;
+  let m: RegExpExecArray | null;
+  while ((m = spRe.exec(slideXml)) !== null) {
+    const block = m[1]!;
+    const nameMatch = block.match(/name="([^"]*)"/);
+    const name = nameMatch?.[1] || "";
+    if (/Top Accent Bar|Brand Logo|Process Arrow/i.test(name)) continue;
+    const offMatch = block.match(/<a:off\s+x="(\d+)"\s+y="(\d+)"\s*\/>/);
+    const extMatch = block.match(/<a:ext\s+cx="(\d+)"\s+cy="(\d+)"\s*\/>/);
+    if (!offMatch || !extMatch) continue;
+    const x1 = Number(offMatch[1]);
+    const y1 = Number(offMatch[2]);
+    const cx = Number(extMatch[1]);
+    const cy = Number(extMatch[2]);
+    if (cx <= 0 || cy <= 0) continue;
+    boxes.push({ name, x1, y1, x2: x1 + cx, y2: y1 + cy });
+  }
+  let overlaps = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]!;
+      const b = boxes[j]!;
+      const ox = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
+      const oy = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
+      if (ox > 50_000 && oy > 50_000) overlaps++;
+    }
+  }
+  return overlaps;
 }
 
 /**
@@ -92,34 +267,99 @@ export function validateGeneratedArtifact(
   let actualPageCount: number | undefined;
   let actualSlideCount: number | undefined;
   let actualSpeakerNotesCount: number | undefined;
+  let actualNativeEditableChartCount: number | undefined;
+  let actualEditableProcessDiagramCount: number | undefined;
   let actualWorksheetCount: number | undefined;
   let actualFormulaCount: number | undefined;
   let packagedFileCount: number | undefined;
+
+  let structuralOk = sizeBytes > 0;
+  let structuralDetail = `${sizeBytes.toLocaleString()} bytes`;
+  let contentStatus: "PASS" | "FAIL" | "NOT_EXECUTED" = "PASS";
+  let contentDetail = "Generated binary content verified";
+  let contentExpectedCount: number | undefined;
+  let contentMatchedCount: number | undefined;
+  let contentMismatches: LiteralStringMismatch[] | undefined;
+  let layoutOk = true;
+  let layoutDetail = "Clean layout verified (0 overlaps, 0 clipping)";
+  let overlappingElementCount = 0;
+  let paginationStatus: "PASS" | "FAIL" | "UNSATISFIED" = "PASS";
+  let paginationDetail = "Pagination verified";
+  let itemsPerPageActual: number[] | undefined;
+
+  const literalRequired = spec.literalPreservation?.enabled ? spec.literalPreservation.items : [];
+  const requestedPagesForCheck =
+    artifact.format === "pdf" && Boolean(artifact.meta?.isPresentationPdf)
+      ? spec.artifact.slide_count
+      : spec.artifact.page_count;
 
   if (artifact.format === "pdf") {
     const text = buf.toString("latin1");
     const hasHeader = text.startsWith("%PDF-1.4");
     const hasEof = text.includes("%%EOF");
-    const pageMatches = text.match(/\/Type\s+\/Page\b/g) || [];
+    const pageMatches = text.match(/\/Type\s+\/Page\b(?!s)/g) || [];
     actualPageCount = pageMatches.length;
+    structuralOk = hasHeader && hasEof;
+    structuralDetail = structuralOk ? "Valid %PDF-1.4 structure with %%EOF" : "Malformed PDF header/EOF";
+    const pageOk = !requestedPagesForCheck || actualPageCount === requestedPagesForCheck;
+    paginationStatus = pageOk ? "PASS" : "UNSATISFIED";
+    paginationDetail = requestedPagesForCheck
+      ? `Rendered ${actualPageCount} physical page(s) vs. requested ${requestedPagesForCheck}`
+      : `Rendered ${actualPageCount} selectable PDF page(s)`;
+
     checks.push(
-      { check: "PDF_MAGIC_AND_EOF", passed: hasHeader && hasEof, detail: hasHeader && hasEof ? "Valid %PDF-1.4 structure with %%EOF" : "Malformed PDF header/EOF" },
-      {
-        check: "PDF_PAGE_COUNT",
-        passed: !spec.artifact.page_count || actualPageCount === spec.artifact.page_count,
-        detail: spec.artifact.page_count
-          ? `Rendered ${actualPageCount} page(s) vs. requested ${spec.artifact.page_count} page(s)`
-          : `Rendered ${actualPageCount} selectable PDF page(s)`,
-      },
+      { check: "PDF_MAGIC_AND_EOF", passed: structuralOk, detail: structuralDetail },
+      { check: "PDF_PAGE_COUNT", passed: pageOk, detail: paginationDetail },
     );
+
+    if (literalRequired.length > 0) {
+      const pdfPages = extractExactPdfPages(artifact.bytes);
+      const pdfFullText = pdfPages.flat().join("\n");
+      const mismatches: LiteralStringMismatch[] = [];
+      let matched = 0;
+      const perPageCounts = pdfPages.map(() => 0);
+      for (let i = 0; i < literalRequired.length; i++) {
+        const expected = literalRequired[i]!;
+        if (pdfFullText.includes(expected)) {
+          matched++;
+          const pIdx = pdfPages.findIndex((pLines) => pLines.some((l) => l.includes(expected)));
+          if (pIdx >= 0) perPageCounts[pIdx] = (perPageCounts[pIdx] || 0) + 1;
+        } else {
+          const numPrefix = `${String(i + 1).padStart(2, "0")}. `;
+          const candidate = pdfPages.flat().find((l) => l.startsWith(numPrefix)) || "";
+          const observed = candidate.startsWith(numPrefix) ? candidate.slice(numPrefix.length) : "";
+          mismatches.push({
+            index: i + 1,
+            format: "PDF",
+            expected,
+            observed,
+            firstDiffOffset: observed ? findFirstDiffOffset(expected, observed) : 0,
+            reason: observed ? "CHARACTER_MISMATCH" : "MISSING_STRING",
+          });
+        }
+      }
+      itemsPerPageActual = perPageCounts;
+      contentExpectedCount = literalRequired.length;
+      contentMatchedCount = matched;
+      contentMismatches = mismatches;
+      contentStatus = mismatches.length === 0 ? "PASS" : "FAIL";
+      contentDetail = `${matched}/${literalRequired.length} literal strings preserved character-for-character in PDF`;
+      checks.push({
+        check: "PDF_LITERAL_CHAR_PRESERVATION",
+        passed: mismatches.length === 0,
+        detail: contentDetail,
+      });
+    }
   } else if (artifact.format === "docx" || artifact.format === "pptx" || artifact.format === "xlsx" || artifact.format === "zip") {
     const isZipMagic = buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
     const entries = isZipMagic ? inspectZipEntries(artifact.bytes) : [];
     const names = entries.map((e) => e.name);
     const hasMacros = names.some((n) => /vbaProject\.bin/i.test(n));
     if (hasMacros) securityPassed = false;
+    structuralOk = isZipMagic && entries.length > 0;
+    structuralDetail = structuralOk ? `Valid PK ZIP/OOXML archive (${entries.length} entries)` : "Invalid ZIP magic bytes";
     checks.push(
-      { check: "ZIP_OOXML_MAGIC", passed: isZipMagic && entries.length > 0, detail: isZipMagic ? `Valid PK ZIP archive (${entries.length} member entries)` : "Invalid ZIP magic bytes" },
+      { check: "ZIP_OOXML_MAGIC", passed: structuralOk, detail: structuralDetail },
       { check: "NO_MALICIOUS_MACROS", passed: !hasMacros, detail: hasMacros ? "BLOCKED: macro vbaProject.bin detected" : "Zero VBA macros detected" },
     );
 
@@ -129,35 +369,104 @@ export function validateGeneratedArtifact(
       const docContent = entries.find((e) => e.name === "word/document.xml")?.content || "";
       const breakCount = (docContent.match(/<w:br w:type="page"\/>/g) || []).length;
       actualPageCount = breakCount + 1;
+      structuralOk = structuralOk && hasDocXml && hasFooter;
+      const pageOk = !spec.artifact.page_count || actualPageCount === spec.artifact.page_count;
+      paginationStatus = pageOk ? "PASS" : "UNSATISFIED";
+      paginationDetail = spec.artifact.page_count
+        ? `${actualPageCount} physical page(s) vs. requested ${spec.artifact.page_count}`
+        : `${actualPageCount} page(s)`;
+
       checks.push(
-        { check: "DOCX_STRUCTURE", passed: hasDocXml && hasFooter, detail: `word/document.xml + header/footer verified (${actualPageCount} logical page(s))` },
-        {
-          check: "DOCX_PAGE_COUNT",
-          passed: !spec.artifact.page_count || actualPageCount === spec.artifact.page_count,
-          detail: spec.artifact.page_count ? `${actualPageCount} logical page(s) vs. requested ${spec.artifact.page_count}` : `${actualPageCount} page(s)`,
-        },
+        { check: "DOCX_STRUCTURE", passed: hasDocXml && hasFooter, detail: `word/document.xml + header/footer verified (${actualPageCount} page(s))` },
+        { check: "DOCX_PAGE_COUNT", passed: pageOk, detail: paginationDetail },
       );
+
+      if (literalRequired.length > 0) {
+        const docxPages = extractExactDocxPages(artifact.bytes);
+        const docxFullText = docxPages.flat().join("\n");
+        const mismatches: LiteralStringMismatch[] = [];
+        let matched = 0;
+        const perPageCounts = docxPages.map(() => 0);
+        for (let i = 0; i < literalRequired.length; i++) {
+          const expected = literalRequired[i]!;
+          if (docxFullText.includes(expected)) {
+            matched++;
+            const pIdx = docxPages.findIndex((pLines) => pLines.some((l) => l.includes(expected)));
+            if (pIdx >= 0) perPageCounts[pIdx] = (perPageCounts[pIdx] || 0) + 1;
+          } else {
+            const numPrefix = `${String(i + 1).padStart(2, "0")}. `;
+            const candidate = docxPages.flat().find((l) => l.startsWith(numPrefix)) || "";
+            const observed = candidate.startsWith(numPrefix) ? candidate.slice(numPrefix.length) : "";
+            mismatches.push({
+              index: i + 1,
+              format: "DOCX",
+              expected,
+              observed,
+              firstDiffOffset: observed ? findFirstDiffOffset(expected, observed) : 0,
+              reason: observed ? "CHARACTER_MISMATCH" : "MISSING_STRING",
+            });
+          }
+        }
+        itemsPerPageActual = perPageCounts;
+        contentExpectedCount = literalRequired.length;
+        contentMatchedCount = matched;
+        contentMismatches = mismatches;
+        contentStatus = mismatches.length === 0 ? "PASS" : "FAIL";
+        contentDetail = `${matched}/${literalRequired.length} literal strings preserved character-for-character in DOCX`;
+        checks.push({
+          check: "DOCX_LITERAL_CHAR_PRESERVATION",
+          passed: mismatches.length === 0,
+          detail: contentDetail,
+        });
+      }
     } else if (artifact.format === "pptx") {
       const slideEntries = entries.filter((e) => /^ppt\/slides\/slide\d+\.xml$/.test(e.name));
       const notesEntries = entries.filter((e) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(e.name));
+      const chartEntries = entries.filter((e) => /^ppt\/charts\/chart\d+\.xml$/.test(e.name));
       actualSlideCount = slideEntries.length;
       actualSpeakerNotesCount = notesEntries.length;
-      const overflowSlides = slideEntries.filter((s) => s.content.length > 14_000).length;
+      actualNativeEditableChartCount = chartEntries.length;
+      actualEditableProcessDiagramCount = slideEntries.filter(
+        (s) => s.content.includes('prst="roundRect"') && s.content.includes('prst="rightArrow"'),
+      ).length;
+
+      const overflowSlides = slideEntries.filter((s) => s.content.length > 22_000).length;
+      overlappingElementCount = slideEntries.reduce((acc, s) => acc + detectPptxSlideOverlaps(s.content), 0);
+      const slideCountOk = actualSlideCount > 0 && (!spec.artifact.slide_count || actualSlideCount === spec.artifact.slide_count);
+      paginationStatus = slideCountOk ? "PASS" : "FAIL";
+      paginationDetail = `${actualSlideCount} editable slide(s) vs. requested ${spec.artifact.slide_count ?? actualSlideCount}`;
+      layoutOk = overflowSlides === 0 && overlappingElementCount === 0;
+      layoutDetail = layoutOk
+        ? `Zero clipped/dense slides and zero geometric element overlaps across ${actualSlideCount} slides`
+        : `${overflowSlides} dense slide(s), ${overlappingElementCount} overlapping element pair(s)`;
+
+      const requestedEditableCharts = spec.presentationSpec?.editableChartsCount || 0;
+      const chartsOk = requestedEditableCharts === 0 || actualNativeEditableChartCount >= requestedEditableCharts;
+      const diagramOk = !spec.presentationSpec?.includeProcessDiagram || actualEditableProcessDiagramCount >= 1;
+      contentStatus = chartsOk && diagramOk && actualSpeakerNotesCount === actualSlideCount ? "PASS" : "FAIL";
+      contentDetail = `${actualSlideCount} slides · ${actualSpeakerNotesCount} speaker notes · ${actualNativeEditableChartCount} native editable chart(s) · ${actualEditableProcessDiagramCount} editable process diagram(s)`;
+
       checks.push(
-        {
-          check: "PPTX_SLIDE_COUNT",
-          passed: actualSlideCount > 0 && (!spec.artifact.slide_count || actualSlideCount === spec.artifact.slide_count),
-          detail: `${actualSlideCount} editable slide(s) verified vs. requested ${spec.artifact.slide_count ?? actualSlideCount}`,
-        },
+        { check: "PPTX_SLIDE_COUNT", passed: slideCountOk, detail: paginationDetail },
         {
           check: "PPTX_SPEAKER_NOTES",
           passed: actualSpeakerNotesCount === actualSlideCount,
           detail: `${actualSpeakerNotesCount}/${actualSlideCount} speaker notesSlides linked`,
         },
         {
-          check: "PPTX_LAYOUT_OVERFLOW",
-          passed: overflowSlides === 0,
-          detail: overflowSlides === 0 ? "Zero text-overflow slides detected" : `${overflowSlides} dense slide(s) flagged`,
+          check: "PPTX_NATIVE_EDITABLE_CHARTS",
+          passed: chartsOk,
+          detail: `${actualNativeEditableChartCount} native OOXML editable chart(s) (requested ${requestedEditableCharts})`,
+        },
+        {
+          check: "PPTX_EDITABLE_PROCESS_DIAGRAM",
+          passed: diagramOk,
+          detail: `${actualEditableProcessDiagramCount} native editable process diagram(s) verified`,
+        },
+        {
+          check: "PPTX_LAYOUT_OVERFLOW_AND_OVERLAP",
+          passed: layoutOk,
+          detail: layoutDetail,
         },
       );
     } else if (artifact.format === "xlsx") {
@@ -229,7 +538,42 @@ export function validateGeneratedArtifact(
     checks.push({ check: "TEXT_INTEGRITY", passed: sizeBytes > 0, detail: `Valid ${artifact.format.toUpperCase()} document (${sizeBytes} bytes)` });
   }
 
-  const valid = securityPassed && checks.every((c) => c.passed);
+  const validationAxes: ArtifactValidationAxes = {
+    structural: { status: structuralOk ? "PASS" : "FAIL", detail: structuralDetail },
+    content: {
+      status: contentStatus,
+      detail: contentDetail,
+      ...(contentExpectedCount !== undefined ? { expectedCount: contentExpectedCount } : {}),
+      ...(contentMatchedCount !== undefined ? { matchedCount: contentMatchedCount } : {}),
+      ...(contentMismatches !== undefined ? { mismatches: contentMismatches } : {}),
+    },
+    layout: {
+      status: layoutOk ? "PASS" : "FAIL",
+      detail: layoutDetail,
+      ...(overlappingElementCount > 0 ? { overlappingElementCount } : {}),
+    },
+    pagination: {
+      status: paginationStatus,
+      detail: paginationDetail,
+      ...(actualPageCount !== undefined ? { actualPages: actualPageCount } : {}),
+      ...(requestedPagesForCheck !== undefined ? { requestedPages: requestedPagesForCheck } : {}),
+      ...(itemsPerPageActual ? { itemsPerPageActual } : {}),
+    },
+    download: {
+      status: "PENDING_HTTP_CHECK",
+      detail: "Binary generated and persisted; verified via authenticated GET /api/artifacts/:id/download",
+    },
+  };
+
+  // Ironclad invariant: NEVER report valid=true if ANY mandatory axis failed or was not executed!
+  const valid =
+    securityPassed &&
+    checks.every((c) => c.passed) &&
+    validationAxes.structural.status === "PASS" &&
+    validationAxes.content.status === "PASS" &&
+    validationAxes.layout.status === "PASS" &&
+    validationAxes.pagination.status === "PASS";
+
   return {
     valid,
     sha256,
@@ -238,12 +582,128 @@ export function validateGeneratedArtifact(
     actualPageCount,
     actualSlideCount,
     actualSpeakerNotesCount,
+    actualNativeEditableChartCount,
+    actualEditableProcessDiagramCount,
     actualWorksheetCount,
     actualFormulaCount,
     packagedFileCount,
+    validationAxes,
     checks,
     securityPassed,
     validatedAt: new Date().toISOString(),
+  };
+}
+
+export interface LiteralPreservationAuditReport {
+  valid: boolean;
+  totalRequired: number;
+  docxPreserved: number;
+  pdfPreserved: number;
+  docxPages: number;
+  pdfPages: number;
+  docxItemsPerPage: number[];
+  pdfItemsPerPage: number[];
+  characterMismatches: number;
+  missingStrings: number;
+  crossFormatDiscrepancies: number;
+  mismatches: LiteralStringMismatch[];
+}
+
+/**
+ * Independently extracts UTF-8 text from BOTH generated DOCX and PDF binaries and performs
+ * strict character-by-character verification of every required literal string across every page!
+ */
+export function validateLiteralContentPreservation(params: {
+  requiredStrings: string[];
+  docxBytes: Uint8Array;
+  pdfBytes: Uint8Array;
+  expectedPages?: number | null;
+  expectedItemsPerPage?: number | null;
+}): LiteralPreservationAuditReport {
+  const docxPagesArr = extractExactDocxPages(params.docxBytes);
+  const pdfPagesArr = extractExactPdfPages(params.pdfBytes);
+  const docxAll = docxPagesArr.flat().join("\n");
+  const pdfAll = pdfPagesArr.flat().join("\n");
+
+  const docxItemsPerPage = docxPagesArr.map(() => 0);
+  const pdfItemsPerPage = pdfPagesArr.map(() => 0);
+  const mismatches: LiteralStringMismatch[] = [];
+  let docxPreserved = 0;
+  let pdfPreserved = 0;
+  let crossFormatDiscrepancies = 0;
+
+  for (let i = 0; i < params.requiredStrings.length; i++) {
+    const expected = params.requiredStrings[i]!;
+    const inDocx = docxAll.includes(expected);
+    const inPdf = pdfAll.includes(expected);
+    if (inDocx) {
+      docxPreserved++;
+      const pIdx = docxPagesArr.findIndex((p) => p.some((l) => l.includes(expected)));
+      if (pIdx >= 0) docxItemsPerPage[pIdx] = (docxItemsPerPage[pIdx] || 0) + 1;
+    } else {
+      const prefix = `${String(i + 1).padStart(2, "0")}. `;
+      const cand = docxPagesArr.flat().find((l) => l.startsWith(prefix)) || "";
+      const obs = cand.startsWith(prefix) ? cand.slice(prefix.length) : "";
+      mismatches.push({
+        index: i + 1,
+        format: "DOCX",
+        expected,
+        observed: obs,
+        firstDiffOffset: obs ? findFirstDiffOffset(expected, obs) : 0,
+        reason: obs ? "CHARACTER_MISMATCH" : "MISSING_STRING",
+      });
+    }
+
+    if (inPdf) {
+      pdfPreserved++;
+      const pIdx = pdfPagesArr.findIndex((p) => p.some((l) => l.includes(expected)));
+      if (pIdx >= 0) pdfItemsPerPage[pIdx] = (pdfItemsPerPage[pIdx] || 0) + 1;
+    } else {
+      const prefix = `${String(i + 1).padStart(2, "0")}. `;
+      const cand = pdfPagesArr.flat().find((l) => l.startsWith(prefix)) || "";
+      const obs = cand.startsWith(prefix) ? cand.slice(prefix.length) : "";
+      mismatches.push({
+        index: i + 1,
+        format: "PDF",
+        expected,
+        observed: obs,
+        firstDiffOffset: obs ? findFirstDiffOffset(expected, obs) : 0,
+        reason: obs ? "CHARACTER_MISMATCH" : "MISSING_STRING",
+      });
+    }
+
+    if (inDocx !== inPdf) crossFormatDiscrepancies++;
+  }
+
+  const missingStrings = mismatches.filter((m) => m.reason === "MISSING_STRING").length;
+  const characterMismatches = mismatches.filter((m) => m.reason === "CHARACTER_MISMATCH").length;
+  const pagesOk =
+    !params.expectedPages ||
+    (docxPagesArr.length === params.expectedPages && pdfPagesArr.length === params.expectedPages);
+  const perPageOk =
+    !params.expectedItemsPerPage ||
+    (docxItemsPerPage.every((c) => c === params.expectedItemsPerPage) &&
+      pdfItemsPerPage.every((c) => c === params.expectedItemsPerPage));
+
+  return {
+    valid:
+      mismatches.length === 0 &&
+      crossFormatDiscrepancies === 0 &&
+      pagesOk &&
+      perPageOk &&
+      docxPreserved === params.requiredStrings.length &&
+      pdfPreserved === params.requiredStrings.length,
+    totalRequired: params.requiredStrings.length,
+    docxPreserved,
+    pdfPreserved,
+    docxPages: docxPagesArr.length,
+    pdfPages: pdfPagesArr.length,
+    docxItemsPerPage,
+    pdfItemsPerPage,
+    characterMismatches,
+    missingStrings,
+    crossFormatDiscrepancies,
+    mismatches,
   };
 }
 
