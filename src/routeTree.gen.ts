@@ -81,6 +81,7 @@ import { Route as UUsernameRouteImport } from './routes/u.$username'
 import { Route as ApiArtifactsSplatRouteImport } from './routes/api/artifacts.$'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiI18nTranslateRouteImport } from './routes/api/i18n.translate'
+import { Route as ApiLegalSplatRouteImport } from './routes/api/legal.$'
 import { Route as ApiNoctisBenchmarkRouteImport } from './routes/api/noctis.benchmark'
 import { Route as ApiNoctisBibleRouteImport } from './routes/api/noctis.bible'
 import { Route as ApiNoctisConsensusRouteImport } from './routes/api/noctis.consensus'
@@ -476,6 +477,11 @@ const ApiI18nTranslateRoute = ApiI18nTranslateRouteImport.update({
   path: '/api/i18n/translate',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiLegalSplatRoute = ApiLegalSplatRouteImport.update({
+  id: '/api/legal/$',
+  path: '/api/legal/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiNoctisBenchmarkRoute = ApiNoctisBenchmarkRouteImport.update({
   id: '/benchmark',
   path: '/benchmark',
@@ -726,6 +732,7 @@ export interface FileRoutesByFullPath {
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
+  '/api/legal/$': typeof ApiLegalSplatRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
   '/api/noctis/bible': typeof ApiNoctisBibleRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
@@ -830,6 +837,7 @@ export interface FileRoutesByTo {
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
+  '/api/legal/$': typeof ApiLegalSplatRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
   '/api/noctis/bible': typeof ApiNoctisBibleRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
@@ -939,6 +947,7 @@ export interface FileRoutesById {
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
+  '/api/legal/$': typeof ApiLegalSplatRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
   '/api/noctis/bible': typeof ApiNoctisBibleRoute
   '/api/noctis/consensus': typeof ApiNoctisConsensusRoute
@@ -1049,6 +1058,7 @@ export interface FileRouteTypes {
     | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/i18n/translate'
+    | '/api/legal/$'
     | '/api/noctis/benchmark'
     | '/api/noctis/bible'
     | '/api/noctis/consensus'
@@ -1153,6 +1163,7 @@ export interface FileRouteTypes {
     | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/i18n/translate'
+    | '/api/legal/$'
     | '/api/noctis/benchmark'
     | '/api/noctis/bible'
     | '/api/noctis/consensus'
@@ -1261,6 +1272,7 @@ export interface FileRouteTypes {
     | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/i18n/translate'
+    | '/api/legal/$'
     | '/api/noctis/benchmark'
     | '/api/noctis/bible'
     | '/api/noctis/consensus'
@@ -1338,6 +1350,7 @@ export interface RootRouteChildren {
   ApiArtifactsSplatRoute: typeof ApiArtifactsSplatRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiI18nTranslateRoute: typeof ApiI18nTranslateRoute
+  ApiLegalSplatRoute: typeof ApiLegalSplatRoute
   ApiV1HealthRoute: typeof ApiV1HealthRoute
   ApiV2AssistantSplatRoute: typeof ApiV2AssistantSplatRoute
   ApiV2CatalogSplatRoute: typeof ApiV2CatalogSplatRoute
@@ -1855,6 +1868,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiI18nTranslateRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/legal/$': {
+      id: '/api/legal/$'
+      path: '/api/legal/$'
+      fullPath: '/api/legal/$'
+      preLoaderRoute: typeof ApiLegalSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/noctis/benchmark': {
       id: '/api/noctis/benchmark'
       path: '/benchmark'
@@ -2304,6 +2324,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiArtifactsSplatRoute: ApiArtifactsSplatRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiI18nTranslateRoute: ApiI18nTranslateRoute,
+  ApiLegalSplatRoute: ApiLegalSplatRoute,
   ApiV1HealthRoute: ApiV1HealthRoute,
   ApiV2AssistantSplatRoute: ApiV2AssistantSplatRoute,
   ApiV2CatalogSplatRoute: ApiV2CatalogSplatRoute,

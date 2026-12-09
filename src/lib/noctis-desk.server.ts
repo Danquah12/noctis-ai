@@ -1485,26 +1485,16 @@ async function executeVibeReply(
       }
 
       if (routeId === "legal") {
-        const {
-          handleNaturalLegalQuery,
-          buildGeneralLegalAssessment,
-          resolveJurisdiction,
-        } = await import("./noctis-legal-engine.ts");
-        const { handleNaturalLexQuery } = await import("./noctis-lex-synthesizer.ts");
+        const { executeVerifiedLegalQuery } = await import("./noctis-legal-verifier.server.ts");
         const asksLex =
           /^\s*\/lex\b/i.test(latest) ||
           /\b(?:noctis-lex-001|cross-border\s+conflict[-\s]of[-\s]laws|regulatory\s+harmonization|gdpr\s+(?:vs|versus|and)\s+hipaa|eu\s+ai\s+act\s+conflict)\b/i.test(
             promptText,
           );
-        const legalOut =
-          (asksLex ? handleNaturalLexQuery(promptText) : null) ||
-          handleNaturalLegalQuery(promptText) ||
-          handleNaturalLexQuery(promptText) ||
-          buildGeneralLegalAssessment(promptText, resolveJurisdiction(promptText));
-        const verifiedLegal = verifyAndEnrichSpecialistDomainOutput("legal", promptText, legalOut);
+        const { markdown } = await executeVerifiedLegalQuery(promptText, { asksLex, language });
         return {
-          text: verifiedLegal.verifiedMarkdown,
-          summary: `Explicit ${overrideCmd || "/legal"} override executed Noctis Legal & Cross-Border Lex Intelligence (NOCTIS-LEGAL-001).`,
+          text: markdown,
+          summary: `Explicit ${overrideCmd || "/legal"} override executed Noctis Legal & Regulatory Intelligence (NOCTIS-LEGAL-002).`,
         };
       }
 
@@ -2211,23 +2201,11 @@ async function executeVibeReply(
       effectiveLatest,
     )
   ) {
-    const { handleNaturalLegalQuery, buildGeneralLegalAssessment, resolveJurisdiction } = await import(
-      "./noctis-legal-engine.ts"
-    );
-    const { handleNaturalLexQuery } = await import("./noctis-lex-synthesizer.ts");
-    const legalOut =
-      (/\b(?:noctis-lex-001|cross-border\s+conflict|regulatory\s+harmonization|gdpr\s+(?:vs|versus|and)\s+hipaa|eu\s+ai\s+act)\b/i.test(
-        effectiveLatest,
-      )
-        ? handleNaturalLexQuery(effectiveLatest)
-        : null) ||
-      handleNaturalLegalQuery(effectiveLatest) ||
-      handleNaturalLexQuery(effectiveLatest) ||
-      buildGeneralLegalAssessment(effectiveLatest, resolveJurisdiction(effectiveLatest));
-    const verifiedLegal = verifyAndEnrichSpecialistDomainOutput("legal", effectiveLatest, legalOut);
+    const { executeVerifiedLegalQuery } = await import("./noctis-legal-verifier.server.ts");
+    const { markdown } = await executeVerifiedLegalQuery(effectiveLatest, { language });
     return {
       text: finishText(
-        withThink(verifiedLegal.verifiedMarkdown, "Executed Noctis Legal & Cross-Border Jurisprudence Engine (NOCTIS-LEGAL-001)."),
+        withThink(markdown, "Executed Noctis Legal & Regulatory Intelligence Verifier (NOCTIS-LEGAL-002)."),
         "legal",
       ),
     };

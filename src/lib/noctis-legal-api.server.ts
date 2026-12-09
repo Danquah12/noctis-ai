@@ -1,0 +1,439 @@
+/**
+ * Noctis Legal API Gateway (/api/legal/v1/*)
+ * Implements ALL 23 versioned legal endpoints + isolated PostgreSQL matter management:
+ *   GET    /api/legal/v1/health
+ *   GET    /api/legal/v1/coverage
+ *   POST   /api/legal/v1/research
+ *   POST   /api/legal/v1/analyze
+ *   POST   /api/legal/v1/irac
+ *   POST   /api/legal/v1/creac
+ *   POST   /api/legal/v1/jurisdiction/resolve
+ *   POST   /api/legal/v1/authority/verify
+ *   POST   /api/legal/v1/citations/verify
+ *   POST   /api/legal/v1/precedent/analyze
+ *   POST   /api/legal/v1/evidence/analyze
+ *   POST   /api/legal/v1/timeline/reconstruct
+ *   POST   /api/legal/v1/documents/analyze
+ *   POST   /api/legal/v1/draft
+ *   POST   /api/legal/v1/litigation/analyze
+ *   POST   /api/legal/v1/motions/analyze
+ *   POST   /api/legal/v1/deadlines/calculate
+ *   POST   /api/legal/v1/contracts/review
+ *   POST   /api/legal/v1/compliance/assess
+ *   POST   /api/legal/v1/damages/calculate
+ *   POST   /api/legal/v1/temporal/reconstruct
+ *   POST   /api/legal/v1/red-team
+ *   POST   /api/legal/v1/verify
+ *   POST   /api/legal/v1/matters
+ *   GET    /api/legal/v1/matters/:id
+ *   POST   /api/legal/v1/matters/:id/approve
+ *   DELETE /api/legal/v1/matters/:id
+ */
+
+import { randomUUID } from "node:crypto";
+import {
+  computeVerifiedProceduralDeadline,
+  resolveFullJurisdiction,
+  US_50_STATES_JURISDICTION_DB,
+} from "./noctis-legal-jurisdiction.ts";
+import {
+  GOVERNMENT_LEGAL_FORCE_HIERARCHY,
+  LEGAL_KNOWLEDGE_GRAPH_EDGES,
+  reconstructLawAtDate,
+  TEMPORAL_LEGAL_AUTHORITIES,
+  tracePrecedentOverruleImpact,
+  verifyCitationAndProposition,
+} from "./noctis-legal-knowledge-graph.server.ts";
+import {
+  approveLegalMatterWorkProduct,
+  computeEconomicDamages,
+  createLegalMatter,
+  deleteLegalMatterWithIsolation,
+  evaluateLegalIntakeGate,
+  getLegalMatterWithIsolation,
+  identifyConstitutionalStandards,
+  reconstructEvidenceAndTimeline,
+  recordLegalAuditEvent,
+  sanitizeUntrustedLegalDocument,
+  type LegalDocumentPageInput,
+} from "./noctis-legal-operations.server.ts";
+import {
+  analyzeContractClauses,
+  buildDeterministicContractReviewMarkdown,
+  classifyLegalJurisdiction,
+  executeVerifiedLegalQuery,
+  NOCTIS_LEGAL_12_DIVISIONS,
+  NOCTIS_LEGAL_40_PRACTICE_AREAS,
+  queryLivePrimaryLegalSources,
+  runIndependentLegalRedTeam,
+  runLegal15PointSelfAudit,
+  verifyLegalResponse,
+} from "./noctis-legal-verifier.server.ts";
+import {
+  buildGlobalLegalMarkdownSection,
+  buildMultilingualLegalProvenance,
+  compareGlobalLegalSystems,
+  GLOBAL_JURISDICTION_REGISTRY,
+  INITIAL_15_LEGAL_LANGUAGES,
+  INTERNATIONAL_INSTITUTIONS_REGISTRY,
+  NOCTIS_20_GLOBAL_LEGAL_DOMAINS,
+  NOCTIS_GLOBAL_CAPABILITIES_101_130,
+  resolveGlobalConflictOfLaws,
+  UNIVERSAL_LEGAL_KNOWLEDGE_GRAPH_EDGES,
+  WORLD_LEGAL_REGIONS,
+} from "./noctis-legal-global.server.ts";
+
+const CORS_HEADERS: Record<string, string> = {
+  "cache-control": "no-store",
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "access-control-allow-headers": "Content-Type, Authorization, X-Tenant-Id, X-Correlation-Id",
+};
+
+function legalJson(body: unknown, correlationId: string, status = 200): Response {
+  return Response.json(
+    { ...(typeof body === "object" && body !== null ? (body as Record<string, unknown>) : { data: body }), correlationId },
+    { status, headers: { ...CORS_HEADERS, "x-correlation-id": correlationId } },
+  );
+}
+
+function parseLegalSegs(pathname: string): string[] {
+  const idx = pathname.indexOf("/api/legal");
+  const rest = idx >= 0 ? pathname.slice(idx + "/api/legal".length) : pathname;
+  const parts = rest.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+  return parts[0] === "v1" ? parts.slice(1) : parts;
+}
+
+export async function handleNoctisLegalApiRequest(request: Request): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  const url = new URL(request.url);
+  const segs = parseLegalSegs(url.pathname);
+  const correlationId = request.headers.get("x-correlation-id") || `LEG-${randomUUID().slice(0, 10).toUpperCase()}`;
+  const tenantId =
+    (request.headers.get("x-tenant-id") || url.searchParams.get("tenant") || "default")
+      .replace(/[^a-zA-Z0-9_-]/g, "")
+      .slice(0, 48) || "default";
+
+  const actionPath = segs.join("/").toLowerCase();
+
+  // 1. GET /api/legal/v1/health
+  if (request.method === "GET" && (actionPath === "health" || actionPath === "")) {
+    return legalJson(
+      {
+        ok: true,
+        engine: "NOCTIS-LEGAL",
+        architectureTier: "GLOBAL_UNIVERSAL_LEGAL_INTELLIGENCE",
+        version: "2.0.0",
+        divisions: NOCTIS_LEGAL_12_DIVISIONS.length,
+        capabilitiesPlannedAndWired: 130,
+        usJurisdictionsCovered: US_50_STATES_JURISDICTION_DB.length,
+        globalJurisdictionsCovered: GLOBAL_JURISDICTION_REGISTRY.length,
+        worldLegalRegions: WORLD_LEGAL_REGIONS.length,
+        internationalInstitutions: INTERNATIONAL_INSTITUTIONS_REGISTRY.length,
+        globalLegalDomains: NOCTIS_20_GLOBAL_LEGAL_DOMAINS.length,
+        legalLanguagesSupported: INITIAL_15_LEGAL_LANGUAGES.length,
+        temporalAuthorities: TEMPORAL_LEGAL_AUTHORITIES.length,
+        knowledgeGraphEdges: LEGAL_KNOWLEDGE_GRAPH_EDGES.length + UNIVERSAL_LEGAL_KNOWLEDGE_GRAPH_EDGES.length,
+        universalBoundaryNotice:
+          "NOCTIS-LEGAL covers all human legal systems, treaties, and conflict-of-laws; physical/mathematical laws of nature belong to NOCTIS-SCIENCE.",
+        timestamp: new Date().toISOString(),
+      },
+      correlationId,
+    );
+  }
+
+  // 2. GET /api/legal/v1/coverage
+  if (request.method === "GET" && actionPath === "coverage") {
+    return legalJson(
+      {
+        ok: true,
+        engine: "NOCTIS-LEGAL",
+        capabilitiesTotal: 130,
+        divisions: NOCTIS_LEGAL_12_DIVISIONS,
+        globalCapabilities101To130: NOCTIS_GLOBAL_CAPABILITIES_101_130,
+        practiceAreasCount: NOCTIS_LEGAL_40_PRACTICE_AREAS.length,
+        practiceAreas: NOCTIS_LEGAL_40_PRACTICE_AREAS,
+        globalDomainsCount: NOCTIS_20_GLOBAL_LEGAL_DOMAINS.length,
+        globalDomains: NOCTIS_20_GLOBAL_LEGAL_DOMAINS,
+        usJurisdictionsCount: US_50_STATES_JURISDICTION_DB.length,
+        worldLegalRegions: WORLD_LEGAL_REGIONS,
+        globalJurisdictionsCount: GLOBAL_JURISDICTION_REGISTRY.length,
+        internationalInstitutionsCount: INTERNATIONAL_INSTITUTIONS_REGISTRY.length,
+        legalLanguages: INITIAL_15_LEGAL_LANGUAGES,
+        legalForceHierarchy: GOVERNMENT_LEGAL_FORCE_HIERARCHY,
+        liveConnectors: ["FEDERAL_REGISTER_API", "COURTLISTENER_API", "VERIFIED_LOCAL_AUTHORITY_VAULT"],
+        unavailablePaidConnectors: ["PACER (requires paid account credentials)", "Westlaw / LexisNexis live Shepardize/KeyCite"],
+        universalBoundaryNotice:
+          "NOCTIS UNIVERSAL CORE: NOCTIS-LEGAL governs human legal systems; NOCTIS-SCIENCE governs physical/natural laws.",
+      },
+      correlationId,
+    );
+  }
+
+  // 2b. GET /api/legal/v1/global/institutions & /api/legal/v1/global/jurisdictions
+  if (request.method === "GET" && actionPath === "global/institutions") {
+    return legalJson(
+      {
+        ok: true,
+        count: INTERNATIONAL_INSTITUTIONS_REGISTRY.length,
+        institutions: INTERNATIONAL_INSTITUTIONS_REGISTRY,
+      },
+      correlationId,
+    );
+  }
+
+  if (request.method === "GET" && actionPath === "global/jurisdictions") {
+    return legalJson(
+      {
+        ok: true,
+        regionsCount: WORLD_LEGAL_REGIONS.length,
+        jurisdictionsCount: GLOBAL_JURISDICTION_REGISTRY.length,
+        regions: WORLD_LEGAL_REGIONS,
+        jurisdictions: GLOBAL_JURISDICTION_REGISTRY,
+        universalKnowledgeGraphEdges: UNIVERSAL_LEGAL_KNOWLEDGE_GRAPH_EDGES,
+      },
+      correlationId,
+    );
+  }
+
+  // Matters CRUD with strict tenant isolation & human approval gate (LEG-017)
+  if (segs[0] === "matters") {
+    if (request.method === "POST" && !segs[1]) {
+      const body = (await request.json().catch(() => ({}))) as {
+        title?: string;
+        clientParty?: string;
+        adverseParties?: string[];
+        jurisdiction?: string;
+        privilegeLevel?: "ATTORNEY_CLIENT_PRIVILEGED" | "WORK_PRODUCT" | "CONFIDENTIAL" | "PUBLIC";
+        legalHoldActive?: boolean;
+        reliedAuthorities?: string[];
+      };
+      if (!body.title || !body.clientParty) {
+        return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE", required: ["title", "clientParty"] }, correlationId, 400);
+      }
+      const created = await createLegalMatter({
+        tenantId,
+        title: body.title,
+        clientParty: body.clientParty,
+        adverseParties: body.adverseParties,
+        jurisdiction: body.jurisdiction || "United States Federal",
+        privilegeLevel: body.privilegeLevel,
+        legalHoldActive: body.legalHoldActive,
+        reliedAuthorities: body.reliedAuthorities,
+      });
+      return legalJson({ ok: true, ...created }, correlationId, 201);
+    }
+    if (request.method === "GET" && segs[1]) {
+      const res = await getLegalMatterWithIsolation(segs[1], tenantId);
+      if (res.status === "NOT_FOUND") return legalJson({ ok: false, error: "MATTER_NOT_FOUND" }, correlationId, 404);
+      if (res.status === "ACCESS_DENIED") return legalJson({ ok: false, error: "LEGAL_MATTER_ACCESS_DENIED" }, correlationId, 403);
+      return legalJson({ ok: true, matter: res.matter }, correlationId);
+    }
+    if (request.method === "POST" && segs[1] && segs[2] === "approve") {
+      const body = (await request.json().catch(() => ({}))) as { approverName?: string; decision?: "APPROVED" | "REJECTED" };
+      if (!body.approverName) return legalJson({ ok: false, error: "APPROVER_NAME_REQUIRED" }, correlationId, 400);
+      const res = await approveLegalMatterWorkProduct(segs[1], tenantId, body.approverName, body.decision || "APPROVED");
+      if (res.status === "NOT_FOUND") return legalJson({ ok: false, error: "MATTER_NOT_FOUND" }, correlationId, 404);
+      if (res.status === "ACCESS_DENIED") return legalJson({ ok: false, error: "LEGAL_MATTER_ACCESS_DENIED" }, correlationId, 403);
+      return legalJson({ ok: true, matter: res.matter }, correlationId);
+    }
+    if (request.method === "DELETE" && segs[1]) {
+      const res = await deleteLegalMatterWithIsolation(segs[1], tenantId);
+      if (res.status === "NOT_FOUND") return legalJson({ ok: false, error: "MATTER_NOT_FOUND" }, correlationId, 404);
+      if (res.status === "ACCESS_DENIED") return legalJson({ ok: false, error: "LEGAL_MATTER_ACCESS_DENIED" }, correlationId, 403);
+      if (res.status === "LEGAL_HOLD_BLOCKED") return legalJson({ ok: false, error: "DELETE_BLOCKED_ACTIVE_LEGAL_HOLD" }, correlationId, 423);
+      return legalJson({ ok: true, deleted: true, matterId: segs[1] }, correlationId);
+    }
+  }
+
+  if (request.method !== "POST") {
+    return legalJson({ ok: false, error: "METHOD_OR_ROUTE_NOT_FOUND" }, correlationId, 404);
+  }
+
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const prompt = String(body.prompt || body.question || body.query || body.text || "").trim();
+
+  // 3. POST /api/legal/v1/jurisdiction/resolve
+  if (actionPath === "jurisdiction/resolve") {
+    if (!prompt) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const resolution = resolveFullJurisdiction(prompt);
+    await recordLegalAuditEvent(tenantId, "JURISDICTION", "JURISDICTION_RESOLVED", `${resolution.status}: ${resolution.primaryJurisdiction}`);
+    return legalJson({ ok: true, resolution }, correlationId);
+  }
+
+  // 3b. POST /api/legal/v1/global/resolve
+  if (actionPath === "global/resolve") {
+    if (!prompt && !Array.isArray(body.jurisdictions)) {
+      return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    }
+    const explicitIds = Array.isArray(body.jurisdictions) ? body.jurisdictions.map(String) : undefined;
+    const globalResolution = resolveGlobalConflictOfLaws(prompt, explicitIds);
+    const markdown = buildGlobalLegalMarkdownSection(globalResolution);
+    return legalJson({ ok: true, globalResolution, markdown }, correlationId);
+  }
+
+  // 3c. POST /api/legal/v1/global/compare
+  if (actionPath === "global/compare") {
+    const jurisdictions = Array.isArray(body.jurisdictions) ? body.jurisdictions.map(String) : [];
+    if (jurisdictions.length < 2) {
+      return legalJson(
+        { ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE", detail: "Provide at least 2 jurisdiction IDs/names in jurisdictions[]" },
+        correlationId,
+        400,
+      );
+    }
+    const comparison = compareGlobalLegalSystems(jurisdictions, String(body.topic || prompt || "Comparative Legal System Analysis"));
+    return legalJson({ ok: true, comparison }, correlationId);
+  }
+
+  // 3d. POST /api/legal/v1/global/translate-provenance
+  if (actionPath === "global/translate-provenance") {
+    const provenance = buildMultilingualLegalProvenance({
+      originalLanguage: String(body.originalLanguage || "French"),
+      targetLanguage: String(body.targetLanguage || "English"),
+      isOfficialTranslation: Boolean(body.isOfficialTranslation),
+      isMultilateralTreaty: Boolean(body.isMultilateralTreaty),
+    });
+    return legalJson({ ok: true, provenance }, correlationId);
+  }
+
+  // 4. POST /api/legal/v1/research
+  if (actionPath === "research") {
+    if (!prompt) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const research = await queryLivePrimaryLegalSources(prompt);
+    const jurisdiction = resolveFullJurisdiction(prompt);
+    return legalJson({ ok: true, jurisdiction, research }, correlationId);
+  }
+
+  // 5. POST /api/legal/v1/authority/verify & /api/legal/v1/citations/verify
+  if (actionPath === "authority/verify" || actionPath === "citations/verify") {
+    const citationsInput = Array.isArray(body.citations)
+      ? (body.citations as Array<string | { citation: string; proposition?: string }>)
+      : [prompt];
+    const results = citationsInput
+      .filter(Boolean)
+      .map((item) =>
+        typeof item === "string"
+          ? verifyCitationAndProposition(item, typeof body.proposition === "string" ? body.proposition : undefined)
+          : verifyCitationAndProposition(item.citation, item.proposition),
+      );
+    return legalJson({ ok: true, count: results.length, results }, correlationId);
+  }
+
+  // 6. POST /api/legal/v1/precedent/analyze
+  if (actionPath === "precedent/analyze") {
+    const target = String(body.authority || prompt || "Chevron");
+    const activeMatters = Array.isArray(body.activeMatters)
+      ? (body.activeMatters as Array<{ matterId: string; title: string; reliedAuthorities: string[] }>)
+      : [];
+    const impact = tracePrecedentOverruleImpact(target, activeMatters);
+    return legalJson({ ok: true, impact }, correlationId);
+  }
+
+  // 7. POST /api/legal/v1/temporal/reconstruct
+  if (actionPath === "temporal/reconstruct") {
+    const targetDateIso = String(body.date || body.eventDate || "2024-03-15").trim();
+    const topic = String(body.topic || prompt || "").trim();
+    const reconstruction = reconstructLawAtDate(targetDateIso, topic);
+    return legalJson({ ok: true, reconstruction }, correlationId);
+  }
+
+  // 8. POST /api/legal/v1/deadlines/calculate
+  if (actionPath === "deadlines/calculate") {
+    const ruleType = String(body.ruleType || "UNKNOWN").toUpperCase() as Parameters<typeof computeVerifiedProceduralDeadline>[0]["ruleType"];
+    const triggerDateIso = typeof body.triggerDate === "string" ? body.triggerDate : null;
+    const jurisdictionConfirmed = body.jurisdictionConfirmed !== false;
+    const deadline = computeVerifiedProceduralDeadline({ ruleType, triggerDateIso, jurisdictionConfirmed });
+    return legalJson({ ok: true, deadline }, correlationId);
+  }
+
+  // 9. POST /api/legal/v1/contracts/review
+  if (actionPath === "contracts/review") {
+    if (!prompt) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const sanitization = sanitizeUntrustedLegalDocument(prompt);
+    const jur = classifyLegalJurisdiction(sanitization.sanitizedText);
+    const risks = analyzeContractClauses(sanitization.sanitizedText);
+    const markdown =
+      risks.length > 0
+        ? buildDeterministicContractReviewMarkdown(sanitization.sanitizedText, jur, risks)
+        : "No high-severity risk patterns detected in the supplied clause snippet. Perform full agreement review in governing jurisdiction.";
+    const verification = verifyLegalResponse({ prompt: sanitization.sanitizedText, responseMarkdown: markdown, contractRisks: risks });
+    return legalJson({ ok: true, sanitization, jurisdiction: jur, risks, markdown, verification }, correlationId);
+  }
+
+  // 10. POST /api/legal/v1/evidence/analyze | timeline/reconstruct | documents/analyze
+  if (actionPath === "evidence/analyze" || actionPath === "timeline/reconstruct" || actionPath === "documents/analyze") {
+    const pages: LegalDocumentPageInput[] = Array.isArray(body.pages)
+      ? (body.pages as LegalDocumentPageInput[])
+      : [{ docName: String(body.docName || "uploaded-document.txt"), pageNumber: Number(body.pageNumber || 1), text: prompt }];
+    const reconstruction = reconstructEvidenceAndTimeline(pages);
+    return legalJson({ ok: true, reconstruction }, correlationId);
+  }
+
+  // 11. POST /api/legal/v1/damages/calculate
+  if (actionPath === "damages/calculate") {
+    const principalAmount = Number(body.principalAmount || 0);
+    const annualInterestRatePct = Number(body.annualInterestRatePct || 6);
+    const yearsElapsed = Number(body.yearsElapsed || 1);
+    if (!Number.isFinite(principalAmount) || principalAmount <= 0) {
+      return legalJson({ ok: false, error: "NOCTIS_FACTS_INSUFFICIENT", detail: "Positive principalAmount required" }, correlationId, 400);
+    }
+    const damages = computeEconomicDamages({ principalAmount, annualInterestRatePct, yearsElapsed });
+    return legalJson({ ok: true, damages }, correlationId);
+  }
+
+  // 12. POST /api/legal/v1/red-team & /api/legal/v1/verify
+  if (actionPath === "red-team" || actionPath === "verify") {
+    const responseMarkdown = String(body.responseMarkdown || body.draft || prompt);
+    const detailedJurisdiction = resolveFullJurisdiction(`${prompt}\n${responseMarkdown}`);
+    const sixAxis = verifyLegalResponse({ prompt, responseMarkdown });
+    const redTeam = runIndependentLegalRedTeam({ prompt, responseMarkdown, detailedJurisdiction, sixAxisReport: sixAxis });
+    const selfAudit = runLegal15PointSelfAudit({ prompt, responseMarkdown, detailedJurisdiction, sixAxisReport: sixAxis });
+    return legalJson({ ok: true, sixAxis, redTeam, selfAudit }, correlationId);
+  }
+
+  // 13. POST /api/legal/v1/analyze | irac | creac | draft | litigation/analyze | motions/analyze | compliance/assess
+  if (
+    ["analyze", "irac", "creac", "draft", "litigation/analyze", "motions/analyze", "compliance/assess"].includes(actionPath)
+  ) {
+    if (!prompt) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const intake = evaluateLegalIntakeGate(prompt);
+    const constitutionalStandards = identifyConstitutionalStandards(prompt);
+    const formatHint =
+      actionPath === "irac"
+        ? "Format using strict IRAC (Issue, Rule, Application, Conclusion). "
+        : actionPath === "creac"
+          ? "Format using formal CREAC legal memorandum structure. "
+          : "";
+    const result = await executeVerifiedLegalQuery(`${formatHint}${prompt}`, {
+      asksLex: actionPath === "compliance/assess",
+      language: typeof body.language === "string" ? body.language : undefined,
+    });
+    const detailedJurisdiction = resolveFullJurisdiction(prompt);
+    const selfAudit = runLegal15PointSelfAudit({
+      prompt,
+      responseMarkdown: result.markdown,
+      detailedJurisdiction,
+      sixAxisReport: result.report,
+      explicitFailClosedStates: intake.failClosedStates,
+    });
+    return legalJson(
+      {
+        ok: true,
+        mode: actionPath,
+        failClosedStates: selfAudit.failClosedStates,
+        jurisdiction: detailedJurisdiction,
+        constitutionalStandards,
+        markdown: result.markdown,
+        verification: result.report,
+        selfAudit,
+      },
+      correlationId,
+    );
+  }
+
+  return legalJson({ ok: false, error: "LEGAL_ENDPOINT_NOT_FOUND", path: actionPath }, correlationId, 404);
+}
