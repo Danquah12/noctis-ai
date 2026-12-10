@@ -1491,10 +1491,11 @@ async function executeVibeReply(
           /\b(?:noctis-lex-001|cross-border\s+conflict[-\s]of[-\s]laws|regulatory\s+harmonization|gdpr\s+(?:vs|versus|and)\s+hipaa|eu\s+ai\s+act\s+conflict)\b/i.test(
             promptText,
           );
-        const { markdown } = await executeVerifiedLegalQuery(promptText, { asksLex, language });
+        const legalLang = languageNow(promptText, style.language || "");
+        const { markdown } = await executeVerifiedLegalQuery(promptText, { asksLex, language: legalLang });
         return {
           text: markdown,
-          summary: `Explicit ${overrideCmd || "/legal"} override executed Noctis Legal & Regulatory Intelligence (NOCTIS-LEGAL-002).`,
+          summary: `Explicit ${overrideCmd || "/legal"} override executed Noctis Legal & Regulatory Intelligence (NOCTIS-LEGAL).`,
         };
       }
 
@@ -2202,10 +2203,11 @@ async function executeVibeReply(
     )
   ) {
     const { executeVerifiedLegalQuery } = await import("./noctis-legal-verifier.server.ts");
-    const { markdown } = await executeVerifiedLegalQuery(effectiveLatest, { language });
+    const legalLang = languageNow(effectiveLatest, style.language || "");
+    const { markdown } = await executeVerifiedLegalQuery(effectiveLatest, { language: legalLang });
     return {
       text: finishText(
-        withThink(markdown, "Executed Noctis Legal & Regulatory Intelligence Verifier (NOCTIS-LEGAL-002)."),
+        withThink(markdown, "Executed Noctis Global Legal Intelligence & Verification Engine (NOCTIS-LEGAL)."),
         "legal",
       ),
     };

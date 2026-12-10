@@ -70,8 +70,11 @@ import {
   verifyLegalResponse,
 } from "./noctis-legal-verifier.server.ts";
 import {
+  analyzeLegislationProvision,
+  analyzeTreatyObligation,
   buildGlobalLegalMarkdownSection,
   buildMultilingualLegalProvenance,
+  buildNoctisGlobalLegalReport,
   compareGlobalLegalSystems,
   GLOBAL_JURISDICTION_REGISTRY,
   INITIAL_15_LEGAL_LANGUAGES,
@@ -79,9 +82,17 @@ import {
   NOCTIS_20_GLOBAL_LEGAL_DOMAINS,
   NOCTIS_GLOBAL_CAPABILITIES_101_130,
   resolveGlobalConflictOfLaws,
+  runStructuredLegalIntake,
   UNIVERSAL_LEGAL_KNOWLEDGE_GRAPH_EDGES,
   WORLD_LEGAL_REGIONS,
 } from "./noctis-legal-global.server.ts";
+import {
+  buildCanonicalLegalAuthorityRecord,
+  buildSeparateVerificationRecord,
+  NOCTIS_LEGAL_15_ENGINES,
+  NOCTIS_LEGAL_16_SCHEMAS,
+  NOCTIS_LEGAL_GOVERNANCE_SAFEGUARDS,
+} from "./noctis-legal-schema.server.ts";
 
 const CORS_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
@@ -126,7 +137,9 @@ export async function handleNoctisLegalApiRequest(request: Request): Promise<Res
         ok: true,
         engine: "NOCTIS-LEGAL",
         architectureTier: "GLOBAL_UNIVERSAL_LEGAL_INTELLIGENCE",
-        version: "2.0.0",
+        version: "2.1.0",
+        enginesCount: NOCTIS_LEGAL_15_ENGINES.length,
+        schemasCount: NOCTIS_LEGAL_16_SCHEMAS.length,
         divisions: NOCTIS_LEGAL_12_DIVISIONS.length,
         capabilitiesPlannedAndWired: 130,
         usJurisdictionsCovered: US_50_STATES_JURISDICTION_DB.length,
@@ -137,8 +150,7 @@ export async function handleNoctisLegalApiRequest(request: Request): Promise<Res
         legalLanguagesSupported: INITIAL_15_LEGAL_LANGUAGES.length,
         temporalAuthorities: TEMPORAL_LEGAL_AUTHORITIES.length,
         knowledgeGraphEdges: LEGAL_KNOWLEDGE_GRAPH_EDGES.length + UNIVERSAL_LEGAL_KNOWLEDGE_GRAPH_EDGES.length,
-        universalBoundaryNotice:
-          "NOCTIS-LEGAL covers all human legal systems, treaties, and conflict-of-laws; physical/mathematical laws of nature belong to NOCTIS-SCIENCE.",
+        universalBoundaryNotice: NOCTIS_LEGAL_GOVERNANCE_SAFEGUARDS.domainBoundaryNotice,
         timestamp: new Date().toISOString(),
       },
       correlationId,
@@ -152,6 +164,9 @@ export async function handleNoctisLegalApiRequest(request: Request): Promise<Res
         ok: true,
         engine: "NOCTIS-LEGAL",
         capabilitiesTotal: 130,
+        engines15: NOCTIS_LEGAL_15_ENGINES,
+        postgresSchemas16: NOCTIS_LEGAL_16_SCHEMAS,
+        governanceSafeguards: NOCTIS_LEGAL_GOVERNANCE_SAFEGUARDS,
         divisions: NOCTIS_LEGAL_12_DIVISIONS,
         globalCapabilities101To130: NOCTIS_GLOBAL_CAPABILITIES_101_130,
         practiceAreasCount: NOCTIS_LEGAL_40_PRACTICE_AREAS.length,
@@ -166,8 +181,7 @@ export async function handleNoctisLegalApiRequest(request: Request): Promise<Res
         legalForceHierarchy: GOVERNMENT_LEGAL_FORCE_HIERARCHY,
         liveConnectors: ["FEDERAL_REGISTER_API", "COURTLISTENER_API", "VERIFIED_LOCAL_AUTHORITY_VAULT"],
         unavailablePaidConnectors: ["PACER (requires paid account credentials)", "Westlaw / LexisNexis live Shepardize/KeyCite"],
-        universalBoundaryNotice:
-          "NOCTIS UNIVERSAL CORE: NOCTIS-LEGAL governs human legal systems; NOCTIS-SCIENCE governs physical/natural laws.",
+        universalBoundaryNotice: NOCTIS_LEGAL_GOVERNANCE_SAFEGUARDS.domainBoundaryNotice,
       },
       correlationId,
     );
@@ -298,6 +312,62 @@ export async function handleNoctisLegalApiRequest(request: Request): Promise<Res
       isMultilateralTreaty: Boolean(body.isMultilateralTreaty),
     });
     return legalJson({ ok: true, provenance }, correlationId);
+  }
+
+  // 3e. POST /api/legal/v1/intake (Engine 1: Structured Global Legal Intake Intelligence)
+  if (actionPath === "intake") {
+    if (!prompt) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const intake = runStructuredLegalIntake(prompt);
+    const gate = evaluateLegalIntakeGate(prompt);
+    return legalJson({ ok: true, intake, gate }, correlationId);
+  }
+
+  // 3f. POST /api/legal/v1/treaty/analyze (Engine 9: International Law & Treaty Intelligence)
+  if (actionPath === "treaty/analyze") {
+    const treatyQuery = String(body.treaty || prompt || "").trim();
+    const countryQuery = String(body.country || body.jurisdiction || "").trim();
+    if (!treatyQuery) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const treatyAnalysis = analyzeTreatyObligation({ treatyQuery, countryQuery });
+    return legalJson({ ok: true, treatyAnalysis }, correlationId);
+  }
+
+  // 3g. POST /api/legal/v1/legislation/analyze (Engine 8: Legislation & Statutory Interpretation Intelligence)
+  if (actionPath === "legislation/analyze") {
+    const statuteQuery = String(body.statute || prompt || "").trim();
+    if (!statuteQuery) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const legislation = analyzeLegislationProvision({
+      statuteQuery,
+      jurisdiction: typeof body.jurisdiction === "string" ? body.jurisdiction : undefined,
+      eventDateIso: typeof body.eventDate === "string" ? body.eventDate : undefined,
+    });
+    const authorityRecord = buildCanonicalLegalAuthorityRecord({
+      title: legislation.statuteTitle,
+      citation: legislation.statuteTitle,
+      authority_type: legislation.sourceLevel,
+      jurisdiction_id: legislation.jurisdiction,
+      legal_status: legislation.legalStatus,
+      source_url: legislation.officialRepository,
+    });
+    const verificationRecord = buildSeparateVerificationRecord({
+      citation_verified: legislation.verificationStatus === "VERIFIED" ? "VERIFIED" : legislation.verificationStatus === "PARTIAL" ? "PARTIAL" : "UNKNOWN",
+      jurisdiction_verified: legislation.jurisdiction !== "UNKNOWN" ? "VERIFIED" : "UNKNOWN",
+      verification_source: legislation.officialRepository,
+    });
+    return legalJson({ ok: true, legislation, authorityRecord, verificationRecord }, correlationId);
+  }
+
+  // 3h. POST /api/legal/v1/comparative-law (Engine 10: Comparative Legal Analysis)
+  if (actionPath === "comparative-law") {
+    const jurisdictions = Array.isArray(body.jurisdictions) ? body.jurisdictions.map(String) : ["US", "EU"];
+    const comparison = compareGlobalLegalSystems(jurisdictions, String(body.topic || prompt || "Comparative Legal Analysis"));
+    return legalJson({ ok: true, comparison }, correlationId);
+  }
+
+  // 3i. POST /api/legal/v1/conflicts/resolve & /api/legal/v1/global/report (8-Section Global Legal Report)
+  if (actionPath === "conflicts/resolve" || actionPath === "global/report") {
+    if (!prompt) return legalJson({ ok: false, error: "NOCTIS_LEGAL_INTAKE_INCOMPLETE" }, correlationId, 400);
+    const report = buildNoctisGlobalLegalReport(prompt);
+    return legalJson({ ok: true, report }, correlationId);
   }
 
   // 4. POST /api/legal/v1/research

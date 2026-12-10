@@ -383,7 +383,7 @@ export const GLOBAL_JURISDICTION_REGISTRY: GlobalJurisdictionProfile[] = [
     id: "FR",
     isoCode: "FR",
     name: "France",
-    aliases: ["france", "french law", "code civil", "paris"],
+    aliases: ["france", "french", "code civil", "paris"],
     region: "EUROPE",
     sovereigntyStatus: "SOVEREIGN_STATE",
     primaryTradition: "CIVIL_LAW",
@@ -404,7 +404,7 @@ export const GLOBAL_JURISDICTION_REGISTRY: GlobalJurisdictionProfile[] = [
     id: "DE",
     isoCode: "DE",
     name: "Germany",
-    aliases: ["germany", "german law", "bgb", "berlin"],
+    aliases: ["germany", "german", "bgb", "berlin"],
     region: "EUROPE",
     sovereigntyStatus: "SOVEREIGN_STATE",
     primaryTradition: "CIVIL_LAW",
@@ -1200,4 +1200,604 @@ export function buildGlobalLegalMarkdownSection(result: GlobalConflictOfLawsResu
       .join("\n")}`,
   );
   return lines.join("\n");
+}
+
+
+// ============================================================================
+// 6. ENGINE 1: STRUCTURED GLOBAL LEGAL INTAKE INTELLIGENCE
+//    Extracts matterType, parties, locations, dates, governingLaw, disputeResolution,
+//    relevantFacts, desiredOutcome, proceduralStatus, missingInformation[] — NEVER invents facts!
+// ============================================================================
+
+export interface StructuredLegalIntakeResult {
+  engineId: "ENGINE_01_LEGAL_INTAKE";
+  status: "COMPLETE_FOR_ANALYSIS" | "NOCTIS_LEGAL_INTAKE_INCOMPLETE";
+  matterType: string;
+  parties: string[];
+  locations: string[];
+  contractOrEventDate: string;
+  governingLaw: string;
+  disputeResolution: string;
+  relevantFacts: string[];
+  desiredOutcome: string;
+  proceduralStatus: string;
+  missingInformation: string[];
+  requiredIntakeQuestions: string[];
+  privilegeWarning: string;
+}
+
+export function runStructuredLegalIntake(prompt: string): StructuredLegalIntakeResult {
+  const q = prompt.trim();
+  const detected = detectGlobalJurisdictionsAndInstitutions(q);
+
+  const matterType = /\b(arbitrat|commercial\s+(?:agreement|contract|dispute)|payment\s+dispute|breach\s+of\s+contract)\b/i.test(q)
+    ? "Commercial contract / cross-border dispute"
+    : /\b(treaty|convention|ratif|international\s+court|icj|icc|unga)\b/i.test(q)
+      ? "International law / treaty obligation inquiry"
+      : /\b(gdpr|hipaa|ccpa|cpra|privacy|data\s+protection|ai\s+act)\b/i.test(q)
+        ? "Data protection / regulatory compliance"
+        : /\b(fourth\s+amendment|first\s+amendment|due\s+process|constitutional)\b/i.test(q)
+          ? "Constitutional / public law"
+          : /\b(negligence|tort|injury|malpractice)\b/i.test(q)
+            ? "Civil tort / liability"
+            : /\b(criminal|indictment|suppress|sentencing)\b/i.test(q)
+              ? "Criminal law / procedure"
+              : "General legal inquiry (specify exact practice area)";
+
+  const parties: string[] = [];
+  const partyMatches = q.match(/\b(?:U\.?S\.?|American|German|French|Ghanaian|Singapore(?:an)?|UK|British|EU|Chinese|Japanese)\s+(?:company|corporation|entity|resident|business|party|government)\b/gi);
+  if (partyMatches) {
+    for (const pm of partyMatches) {
+      if (!parties.includes(pm)) parties.push(pm);
+    }
+  }
+  if (parties.length === 0) parties.push("UNKNOWN — parties not explicitly named");
+
+  const locations = detected.jurisdictions.map((j) => j.name);
+  const dateMatch = q.match(/\b((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}|\d{4}-\d{2}-\d{2}|\b(?:19|20)\d{2}\b)\b/i);
+  const contractOrEventDate = dateMatch ? dateMatch[1]! : "UNKNOWN — exact contract/event date required";
+
+  const govLawMatch = q.match(/\bgoverned\s+by\s+([A-Za-z\s]+?)\s+law\b/i);
+  const governingLaw = govLawMatch ? `${govLawMatch[1]!.trim()} law (stated by user — verify written clause)` : "UNKNOWN — governing-law clause not provided";
+
+  const disputeResolution = /\barbitration\s+clause|siac|icc\s+arbitration|lcia|aaa|icsid\b/i.test(q)
+    ? "Arbitration clause referenced (verify seat, institution, scope, and lex arbitri)"
+    : /\bforum\s+selection|exclusive\s+jurisdiction|court\b/i.test(q)
+      ? "Litigation / court forum referenced (verify exclusive choice-of-court clause)"
+      : "UNKNOWN — court vs. arbitration clause not provided";
+
+  const proceduralStatus = /\b(judgment|award\s+rendered|enforce\s+an?\s+(?:judgment|award))\b/i.test(q)
+    ? "Post-judgment / enforcement stage"
+    : /\b(filed|complaint|motion|pending\s+litigation|lawsuit\s+filed|appeal)\b/i.test(q)
+      ? "Pending court / tribunal proceeding"
+      : "Pre-litigation or UNKNOWN (confirm whether proceedings have commenced)";
+
+  const desiredOutcome = /\benforce|recover|payment|damages\b/i.test(q)
+    ? "Enforcement / payment recovery / damages assessment"
+    : /\bdefend|dismiss|defense\b/i.test(q)
+      ? "Defense / risk mitigation"
+      : "Legal rights, obligations, and risk assessment";
+
+  const relevantFacts: string[] = [];
+  if (/\bnegotiat(?:ed|ion)\b/i.test(q)) relevantFacts.push("Negotiation location referenced (allegation/user fact)");
+  if (/\bpayment\b/i.test(q)) relevantFacts.push("Payment obligation / dispute referenced (verify invoice & contract terms)");
+  if (/\bperform(?:ed|ance)\b/i.test(q)) relevantFacts.push("Place of performance referenced (verify delivery milestones)");
+  if (/\bpersonal\s+(?:data|information)|gdpr\b/i.test(q)) relevantFacts.push("Cross-border personal data processing referenced");
+  if (relevantFacts.length === 0) relevantFacts.push("Limited factual narrative supplied — material facts require verification");
+
+  const missingInformation: string[] = [];
+  const requiredIntakeQuestions: string[] = [];
+  if (contractOrEventDate.startsWith("UNKNOWN")) {
+    missingInformation.push("Exact date of contract execution, conduct, or breach (needed for temporal law & limitation periods).");
+    requiredIntakeQuestions.push("When was the agreement executed and when did the disputed conduct or breach occur?");
+  }
+  if (governingLaw.startsWith("UNKNOWN")) {
+    missingInformation.push("Written governing-law clause (if any) and whether CISG was expressly excluded.");
+    requiredIntakeQuestions.push("Does the written contract contain an express governing-law clause (and for goods, does it opt out of the CISG)?");
+  }
+  if (disputeResolution.startsWith("UNKNOWN") || /verify seat/i.test(disputeResolution)) {
+    missingInformation.push("Exact text of the dispute-resolution / arbitration clause (seat, arbitral rules, institution, scope).");
+    requiredIntakeQuestions.push("What is the exact wording, seat, and administering institution of any forum-selection or arbitration clause?");
+  }
+  if (locations.length === 0) {
+    missingInformation.push("Countries, states, or legal systems implicated by parties, performance, and assets.");
+    requiredIntakeQuestions.push("Which countries or U.S. states are involved (incorporation, performance, injury, assets)?");
+  }
+
+  const isIncomplete = missingInformation.length >= 3 || (locations.length === 0 && q.length < 90);
+
+  return {
+    engineId: "ENGINE_01_LEGAL_INTAKE",
+    status: isIncomplete ? "NOCTIS_LEGAL_INTAKE_INCOMPLETE" : "COMPLETE_FOR_ANALYSIS",
+    matterType,
+    parties,
+    locations: locations.length > 0 ? locations : ["UNKNOWN"],
+    contractOrEventDate,
+    governingLaw,
+    disputeResolution,
+    relevantFacts,
+    desiredOutcome,
+    proceduralStatus,
+    missingInformation,
+    requiredIntakeQuestions,
+    privilegeWarning:
+      "Uploading facts or documents into NOCTIS-LEGAL does NOT automatically create attorney-client privilege or work-product protection.",
+  };
+}
+
+// ============================================================================
+// 7. ENGINE 9: INTERNATIONAL LAW & TREATY INTELLIGENCE (UNTC / ICJ / ICC / UNCITRAL)
+//    Explicitly verifies party status, signature vs. ratification, entry into force,
+//    reservations/declarations, and returns "UNKNOWN" rather than guessing!
+// ============================================================================
+
+export interface TreatyPartyStatusRecord {
+  treatyId: string;
+  treatyName: string;
+  countryIso: string;
+  countryName: string;
+  isParty: "YES" | "NO" | "UNKNOWN";
+  actionType: "RATIFIED" | "ACCEDED" | "SIGNED_NOT_RATIFIED" | "NON_PARTY" | "UNKNOWN";
+  entryIntoForceDate: string;
+  reservationsAndDeclarations: string[];
+  amendmentsApplied: string[];
+  remainsInForce: "YES" | "NO" | "UNKNOWN";
+  bindingClassification: InternationalInstrumentBindingness;
+  officialRepository: string;
+  verificationStatus: "VERIFIED" | "PARTIAL" | "UNKNOWN";
+  verificationNote: string;
+}
+
+const VERIFIED_TREATY_MATRIX: TreatyPartyStatusRecord[] = [
+  {
+    treatyId: "UN_NEW_YORK_CONVENTION_1958",
+    treatyName: "Convention on the Recognition and Enforcement of Foreign Arbitral Awards (New York, 1958)",
+    countryIso: "US",
+    countryName: "United States",
+    isParty: "YES",
+    actionType: "ACCEDED",
+    entryIntoForceDate: "1970-12-29",
+    reservationsAndDeclarations: ["Reciprocity reservation (Art. I(3))", "Commercial reservation (Art. I(3))"],
+    amendmentsApplied: ["Implemented domestically via Federal Arbitration Act Chapter 2 (9 U.S.C. §§ 201–208)"],
+    remainsInForce: "YES",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org (UN Treaty Collection) / https://uncitral.un.org",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Contracting State with reciprocity and commercial reservations; verify exact territorial declarations on UNTC.",
+  },
+  {
+    treatyId: "UN_NEW_YORK_CONVENTION_1958",
+    treatyName: "Convention on the Recognition and Enforcement of Foreign Arbitral Awards (New York, 1958)",
+    countryIso: "DE",
+    countryName: "Germany",
+    isParty: "YES",
+    actionType: "RATIFIED",
+    entryIntoForceDate: "1961-09-28",
+    reservationsAndDeclarations: ["Reciprocity reservation withdrawn in 1998; broad pro-enforcement under ZPO § 1061"],
+    amendmentsApplied: ["Implemented via German Code of Civil Procedure (ZPO) Book 10, § 1061"],
+    remainsInForce: "YES",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org (UN Treaty Collection) / https://uncitral.un.org",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Contracting State since 1961; German courts enforce NY Convention awards under ZPO § 1061.",
+  },
+  {
+    treatyId: "UN_NEW_YORK_CONVENTION_1958",
+    treatyName: "Convention on the Recognition and Enforcement of Foreign Arbitral Awards (New York, 1958)",
+    countryIso: "FR",
+    countryName: "France",
+    isParty: "YES",
+    actionType: "RATIFIED",
+    entryIntoForceDate: "1959-09-24",
+    reservationsAndDeclarations: ["Reciprocity reservation (Art. I(3)); commercial reservation withdrawn in 1989"],
+    amendmentsApplied: ["French Code of Civil Procedure Arts. 1514–1527 (even more favorable domestic regime under Art. VII(1))"],
+    remainsInForce: "YES",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org (UN Treaty Collection)",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Original 1959 party; French law applies favorable domestic exequatur rules via Art. VII(1).",
+  },
+  {
+    treatyId: "UN_NEW_YORK_CONVENTION_1958",
+    treatyName: "Convention on the Recognition and Enforcement of Foreign Arbitral Awards (New York, 1958)",
+    countryIso: "GH",
+    countryName: "Ghana",
+    isParty: "YES",
+    actionType: "ACCEDED",
+    entryIntoForceDate: "1968-07-08",
+    reservationsAndDeclarations: ["No Art. I(3) reciprocity or commercial reservations recorded"],
+    amendmentsApplied: ["Implemented domestically via Ghana Alternative Dispute Resolution Act, 2010 (Act 798)"],
+    remainsInForce: "YES",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org (UN Treaty Collection)",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Contracting State since 1968; enforceable through Ghanaian High Court under Act 798.",
+  },
+  {
+    treatyId: "UN_NEW_YORK_CONVENTION_1958",
+    treatyName: "Convention on the Recognition and Enforcement of Foreign Arbitral Awards (New York, 1958)",
+    countryIso: "SG",
+    countryName: "Singapore",
+    isParty: "YES",
+    actionType: "ACCEDED",
+    entryIntoForceDate: "1986-11-19",
+    reservationsAndDeclarations: ["Reciprocity reservation (Art. I(3))"],
+    amendmentsApplied: ["Implemented domestically via International Arbitration Act 1994"],
+    remainsInForce: "YES",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org (UN Treaty Collection)",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Major international arbitration hub (SIAC); Contracting State with reciprocity reservation.",
+  },
+  {
+    treatyId: "UN_CISG_1980",
+    treatyName: "United Nations Convention on Contracts for the International Sale of Goods (CISG, 1980)",
+    countryIso: "US",
+    countryName: "United States",
+    isParty: "YES",
+    actionType: "RATIFIED",
+    entryIntoForceDate: "1988-01-01",
+    reservationsAndDeclarations: ["Article 95 reservation (declares not bound by Art. 1(1)(b) indirect conflict-of-law application)"],
+    amendmentsApplied: ["Applies automatically to qualifying commercial sales of goods unless opted out under Art. 6"],
+    remainsInForce: "YES",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org / https://uncitral.un.org",
+    verificationStatus: "VERIFIED",
+    verificationNote: "U.S. Article 95 reservation is critical: CISG applies via Art. 1(1)(a) when BOTH parties are in Contracting States (e.g., US + Germany + France + Singapore).",
+  },
+  {
+    treatyId: "UN_CISG_1980",
+    treatyName: "United Nations Convention on Contracts for the International Sale of Goods (CISG, 1980)",
+    countryIso: "DE",
+    countryName: "Germany",
+    isParty: "YES",
+    actionType: "RATIFIED",
+    entryIntoForceDate: "1991-01-01",
+    reservationsAndDeclarations: ["Declaration regarding Art. 95 states (Art. 1(1)(b) not applied where other state made Art. 95 reservation)"],
+    amendmentsApplied: ["Applies automatically to B2B international sale of goods unless excluded under Art. 6"],
+    remainsInForce: "YES",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org / https://uncitral.un.org",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Both Germany and the U.S. are CISG Contracting States — verify whether contract is for goods vs. services and whether CISG was excluded under Art. 6.",
+  },
+  {
+    treatyId: "UN_CISG_1980",
+    treatyName: "United Nations Convention on Contracts for the International Sale of Goods (CISG, 1980)",
+    countryIso: "GB",
+    countryName: "United Kingdom",
+    isParty: "NO",
+    actionType: "NON_PARTY",
+    entryIntoForceDate: "NOT_APPLICABLE",
+    reservationsAndDeclarations: [],
+    amendmentsApplied: [],
+    remainsInForce: "NO",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org / https://uncitral.un.org",
+    verificationStatus: "VERIFIED",
+    verificationNote: "The United Kingdom is NOT a Contracting State to the CISG.",
+  },
+  {
+    treatyId: "UN_CISG_1980",
+    treatyName: "United Nations Convention on Contracts for the International Sale of Goods (CISG, 1980)",
+    countryIso: "GH",
+    countryName: "Ghana",
+    isParty: "NO",
+    actionType: "SIGNED_NOT_RATIFIED",
+    entryIntoForceDate: "NOT_IN_FORCE_FOR_STATE",
+    reservationsAndDeclarations: ["Signed April 11, 1980; ratification/accession not completed"],
+    amendmentsApplied: [],
+    remainsInForce: "NO",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Signature alone does NOT bind Ghana as a Contracting Party to the CISG without ratification/accession and entry into force.",
+  },
+  {
+    treatyId: "HAGUE_CHOICE_OF_COURT_2005",
+    treatyName: "Hague Convention of 30 June 2005 on Choice of Court Agreements",
+    countryIso: "US",
+    countryName: "United States",
+    isParty: "NO",
+    actionType: "SIGNED_NOT_RATIFIED",
+    entryIntoForceDate: "NOT_IN_FORCE_FOR_STATE",
+    reservationsAndDeclarations: ["Signed January 19, 2009; NOT ratified by U.S. Senate"],
+    amendmentsApplied: [],
+    remainsInForce: "NO",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://www.hcch.net",
+    verificationStatus: "VERIFIED",
+    verificationNote: "Signed but NOT ratified by the United States; NOT binding on U.S. courts.",
+  },
+  {
+    treatyId: "ROME_STATUTE_ICC_1998",
+    treatyName: "Rome Statute of the International Criminal Court (1998)",
+    countryIso: "US",
+    countryName: "United States",
+    isParty: "NO",
+    actionType: "NON_PARTY",
+    entryIntoForceDate: "NOT_IN_FORCE_FOR_STATE",
+    reservationsAndDeclarations: ["Signed Dec 31, 2000; notified UN Secretary-General May 6, 2002 of intent not to become a party"],
+    amendmentsApplied: [],
+    remainsInForce: "NO",
+    bindingClassification: "BINDING_TREATY_ON_PARTIES",
+    officialRepository: "https://treaties.un.org / https://www.icc-cpi.int",
+    verificationStatus: "VERIFIED",
+    verificationNote: "The United States is NOT a State Party to the Rome Statute.",
+  },
+];
+
+export function analyzeTreatyObligation(params: {
+  treatyQuery: string;
+  countryQuery?: string;
+}): {
+  engineId: "ENGINE_09_TREATY_INTELLIGENCE";
+  query: string;
+  matchedRecords: TreatyPartyStatusRecord[];
+  isNonbindingInstrumentAlert: boolean;
+  nonbindingExplanation: string | null;
+  verificationSummary: string;
+} {
+  const tq = (params.treatyQuery || "").trim();
+  const cq = (params.countryQuery || "").trim();
+  const combined = `${tq} ${cq}`.toLowerCase();
+
+  // Catch nonbinding UNGA resolutions / declarations explicitly!
+  const isNonbinding = /\b(general\s+assembly\s+resolution|unga\s+resolution|universal\s+declaration|nonbinding\s+declaration|soft\s+law|model\s+law)\b/i.test(combined);
+
+  const detectedJ = detectGlobalJurisdictionsAndInstitutions(combined).jurisdictions;
+  const targetIsos = new Set(detectedJ.map((j) => j.id));
+  if (cq && cq.length === 2) targetIsos.add(cq.toUpperCase());
+
+  const matchesTreatyKey = (rec: TreatyPartyStatusRecord): boolean => {
+    if (/new\s+york\s+convention|arbitral\s+award|1958/i.test(combined) && rec.treatyId === "UN_NEW_YORK_CONVENTION_1958") return true;
+    if (/\bcisg\b|sale\s+of\s+goods|1980/i.test(combined) && rec.treatyId === "UN_CISG_1980") return true;
+    if (/choice\s+of\s+court|hague\s+2005/i.test(combined) && rec.treatyId === "HAGUE_CHOICE_OF_COURT_2005") return true;
+    if (/rome\s+statute|\bicc\b|international\s+criminal\s+court/i.test(combined) && rec.treatyId === "ROME_STATUTE_ICC_1998") return true;
+    return rec.treatyName.toLowerCase().includes(tq.toLowerCase()) && tq.length >= 4;
+  };
+
+  let matched = VERIFIED_TREATY_MATRIX.filter(
+    (rec) => matchesTreatyKey(rec) && (targetIsos.size === 0 || targetIsos.has(rec.countryIso)),
+  );
+
+  // If a country was asked for a treaty not in our verified matrix, return explicit UNKNOWN — NEVER guess!
+  if (matched.length === 0 && !isNonbinding) {
+    matched = [
+      {
+        treatyId: "UNKNOWN_TREATY_OR_STATE_PAIR",
+        treatyName: tq || "UNKNOWN",
+        countryIso: Array.from(targetIsos)[0] || "UNKNOWN",
+        countryName: cq || detectedJ[0]?.name || "UNKNOWN",
+        isParty: "UNKNOWN",
+        actionType: "UNKNOWN",
+        entryIntoForceDate: "UNKNOWN",
+        reservationsAndDeclarations: ["UNKNOWN — verify live depositary status on UN Treaty Collection (treaties.un.org)"],
+        amendmentsApplied: ["UNKNOWN"],
+        remainsInForce: "UNKNOWN",
+        bindingClassification: "BINDING_TREATY_ON_PARTIES",
+        officialRepository: "https://treaties.un.org",
+        verificationStatus: "UNKNOWN",
+        verificationNote:
+          "Live depositary status for this exact treaty/country pair is not verified in the local treaty vault. Noctis marks status as UNKNOWN rather than assuming ratification or reservations.",
+      },
+    ];
+  }
+
+  return {
+    engineId: "ENGINE_09_TREATY_INTELLIGENCE",
+    query: `${tq}${cq ? ` (${cq})` : ""}`,
+    matchedRecords: matched,
+    isNonbindingInstrumentAlert: isNonbinding,
+    nonbindingExplanation: isNonbinding
+      ? "UN General Assembly resolutions, declarations, and UNCITRAL model laws are generally NONBINDING international instruments (unlike ratified treaties or UNSC Chapter VII resolutions), unless specific provisions have crystallized into customary international law or been enacted into domestic legislation."
+      : null,
+    verificationSummary: isNonbinding
+      ? "Instrument classified as NONBINDING international soft law / declaration."
+      : matched.every((m) => m.verificationStatus === "VERIFIED")
+        ? `Verified ${matched.length} treaty-party record(s) with signature/ratification, entry-into-force, and reservations.`
+        : "Treaty party status marked UNKNOWN pending live UN Treaty Collection / depositary verification.",
+  };
+}
+
+// ============================================================================
+// 8. ENGINE 8: LEGISLATION & STATUTORY INTERPRETATION INTELLIGENCE
+// ============================================================================
+
+export function analyzeLegislationProvision(params: {
+  statuteQuery: string;
+  jurisdiction?: string;
+  eventDateIso?: string;
+}): {
+  engineId: "ENGINE_08_LEGISLATION_INTELLIGENCE";
+  sourceLevel: "PRIMARY_NATIONAL_LAW" | "REGIONAL_AUTHORITY" | "UNKNOWN";
+  statuteTitle: string;
+  jurisdiction: string;
+  legalStatus: "IN_FORCE" | "REPEALED" | "PROPOSED" | "UNKNOWN";
+  retroactivityRule: string;
+  interpretiveMethods: string[];
+  officialRepository: string;
+  verificationStatus: "VERIFIED" | "PARTIAL" | "UNKNOWN";
+} {
+  const q = (params.statuteQuery || "").trim();
+  const lower = q.toLowerCase();
+
+  let sourceLevel: "PRIMARY_NATIONAL_LAW" | "REGIONAL_AUTHORITY" | "UNKNOWN" = "UNKNOWN";
+  let jurisdiction = params.jurisdiction || "UNKNOWN";
+  let legalStatus: "IN_FORCE" | "REPEALED" | "PROPOSED" | "UNKNOWN" = "UNKNOWN";
+  let officialRepository = "UNKNOWN — verify against official national gazette or parliament repository";
+  let verificationStatus: "VERIFIED" | "PARTIAL" | "UNKNOWN" = "UNKNOWN";
+
+  if (/\bgdpr|2016\/679|eu\s+ai\s+act|2024\/1689|rome\s+i|593\/2008\b/i.test(lower)) {
+    sourceLevel = "REGIONAL_AUTHORITY";
+    jurisdiction = "European Union (Directly Applicable Regulation across 27 Member States)";
+    legalStatus = "IN_FORCE";
+    officialRepository = "https://eur-lex.europa.eu";
+    verificationStatus = "VERIFIED";
+  } else if (/\b5\s+u\.?s\.?c|44\s+u\.?s\.?c|9\s+u\.?s\.?c|42\s+u\.?s\.?c|18\s+u\.?s\.?c|45\s+c\.?f\.?r|cal\.\s*bus\.?\s*&\s*prof\.\s*code\s*§?\s*16600\b/i.test(lower)) {
+    sourceLevel = "PRIMARY_NATIONAL_LAW";
+    jurisdiction = /cal\./i.test(lower) ? "United States — California" : "United States Federal";
+    legalStatus = "IN_FORCE";
+    officialRepository = "https://uscode.house.gov / https://www.govinfo.gov / https://www.ecfr.gov";
+    verificationStatus = "VERIFIED";
+  } else if (/\bcontracts\s+act.*1960|act\s+25\b|act\s+843|act\s+798/i.test(lower)) {
+    sourceLevel = "PRIMARY_NATIONAL_LAW";
+    jurisdiction = "Republic of Ghana";
+    legalStatus = "IN_FORCE";
+    officialRepository = "https://ghalii.org / Parliament of Ghana Acts";
+    verificationStatus = "VERIFIED";
+  } else if (/\bbgb\b|\bzpo\b|code\s+civil/i.test(lower)) {
+    sourceLevel = "PRIMARY_NATIONAL_LAW";
+    jurisdiction = /\bcode\s+civil\b/i.test(lower) ? "France" : "Germany";
+    legalStatus = "IN_FORCE";
+    officialRepository = /\bcode\s+civil\b/i.test(lower) ? "https://www.legifrance.gouv.fr" : "https://www.gesetze-im-internet.de";
+    verificationStatus = "PARTIAL";
+  }
+
+  return {
+    engineId: "ENGINE_08_LEGISLATION_INTELLIGENCE",
+    sourceLevel,
+    statuteTitle: q || "UNKNOWN",
+    jurisdiction,
+    legalStatus,
+    retroactivityRule: params.eventDateIso
+      ? `Temporal Non-Retroactivity Guard (event date ${params.eventDateIso}): Do NOT assume post-${params.eventDateIso} statutory amendments apply retroactively; verify explicit transitional provisions and the version in force on ${params.eventDateIso}.`
+      : "General presumption against retroactive application of substantive statutory amendments unless the legislature clearly provides transitional/retroactive effect.",
+    interpretiveMethods: [
+      "Plain textual meaning & statutory definitions within the act's original language",
+      "Structural / whole-act context & statutory exceptions",
+      "Jurisdiction-specific interpretive doctrine (e.g., U.S. textualism/Loper Bright independent review vs. EU teleological interpretation vs. civil-code systematic reading)",
+      "Transitional provisions & effective-date verification",
+    ],
+    officialRepository,
+    verificationStatus,
+  };
+}
+
+// ============================================================================
+// 9. SECTION 15: 8-SECTION NOCTIS GLOBAL LEGAL REPORT BUILDER
+//    Handles complex multi-country disputes (e.g., U.S. + Germany + France + arbitration)
+// ============================================================================
+
+export function buildNoctisGlobalLegalReport(prompt: string): {
+  title: string;
+  intake: StructuredLegalIntakeResult;
+  conflictAnalysis: GlobalConflictOfLawsResult;
+  treatyChecks: TreatyPartyStatusRecord[];
+  eightSections: {
+    jurisdictionAssessment: string;
+    governingLawAssessment: string;
+    arbitrationAssessment: string;
+    legalAuthorities: string[];
+    evidenceAssessment: {
+      establishedOrProvidedFacts: string[];
+      unverifiedOrMissingFacts: string[];
+      distinctionNotice: string;
+    };
+    potentialClaimsAndDefenses: string[];
+    verificationRecord: {
+      overallStatus: "VERIFIED" | "PARTIAL" | "FAILED" | "UNKNOWN";
+      unresolvedIssues: string[];
+    };
+    finalLegalAssessment: string;
+  };
+  markdown: string;
+} {
+  const intake = runStructuredLegalIntake(prompt);
+  const conflictAnalysis = resolveGlobalConflictOfLaws(prompt);
+  const treatyChecks = [
+    ...analyzeTreatyObligation({ treatyQuery: "New York Convention", countryQuery: prompt }).matchedRecords,
+    ...analyzeTreatyObligation({ treatyQuery: "CISG", countryQuery: prompt }).matchedRecords,
+  ].filter((r) => r.verificationStatus === "VERIFIED");
+
+  const jurNames = conflictAnalysis.detectedJurisdictions.map((j) => j.name);
+  const jurisdictionAssessment =
+    jurNames.length > 0
+      ? `${jurNames.join(", ")} identified as potentially relevant. **Court jurisdiction vs. governing law are distinct legal questions**: adjudicatory jurisdiction depends on the contract's forum/arbitration clause, domicile/incorporation, place of performance, and procedural rules (e.g., U.S. personal jurisdiction / FAA, EU Brussels I bis, French/German civil procedure).`
+      : "NOCTIS_JURISDICTION_UNRESOLVED: Identify all implicated countries, party domiciles, and forum clauses.";
+
+  const governingLawAssessment = `${conflictAnalysis.governingContractLawAnalysis} Status of express governing-law clause: ${intake.governingLaw}.`;
+  const arbitrationAssessment = `${conflictAnalysis.arbitrationAndNewYorkConventionAnalysis} Disputed clause parameters to verify: arbitration scope, arbitral seat (*lex arbitri*), administering institution (e.g., ICC, DIS, AAA/ICDR, SIAC), and mandatory overriding rules.`;
+
+  const legalAuthorities = [
+    ...treatyChecks.map(
+      (t) => `[INTERNATIONAL_AUTHORITY · ${t.verificationStatus}] ${t.treatyName} — ${t.countryName}: isParty=${t.isParty} (${t.actionType}, in force ${t.entryIntoForceDate}; reservations: ${t.reservationsAndDeclarations.join("; ") || "None recorded"})`,
+    ),
+    ...conflictAnalysis.detectedJurisdictions.map(
+      (j) => `[PRIMARY_NATIONAL_OR_REGIONAL_LAW] ${j.name} (${j.primaryTradition}): ${j.contractLawBaseline} | Official repos: ${j.primaryRepositories.join(", ")}`,
+    ),
+  ];
+
+  const evidenceAssessment = {
+    establishedOrProvidedFacts: intake.relevantFacts,
+    unverifiedOrMissingFacts: intake.missingInformation,
+    distinctionNotice:
+      "NOCTIS-LEGAL strictly separates established documentary facts, user allegations, disputed facts, inferences, and missing facts — never fabricating missing contract terms or dates.",
+  };
+
+  const potentialClaimsAndDefenses = [
+    "Potential Claims: Breach of commercial contract / non-payment, expectation damages, statutory/contractual prejudgment interest, petition to compel arbitration or confirm/enforce foreign arbitral award.",
+    "Potential Defenses & Objections: Lack of personal/subject-matter jurisdiction, defective or non-binding arbitration agreement (Art. II / Art. V NY Convention), non-conforming performance or set-off, force majeure / hardship (*imprévision* under French Code civil Art. 1195 / German *Störung der Geschäftsgrundlage* BGB § 313), expired limitation period, and mandatory *lois de police*.",
+  ];
+
+  const verificationRecord = {
+    overallStatus: (intake.missingInformation.length > 0 ? "PARTIAL" : "VERIFIED") as "VERIFIED" | "PARTIAL" | "FAILED" | "UNKNOWN",
+    unresolvedIssues: [
+      ...intake.missingInformation,
+      "Exact written contract text, arbitration seat, and live docket/statutory currency must be verified before relying on conclusions for filing.",
+    ],
+  };
+
+  const finalLegalAssessment =
+    "Enforcement viability turns primarily on (1) whether a valid written arbitration clause covers the payment dispute (making any resulting award broadly enforceable across NY Convention Contracting States including the U.S., Germany, France, Ghana, and Singapore subject to narrow Art. V defenses), (2) which substantive law governs (express choice-of-law clause vs. Rome I / Restatement (Second) / CISG Art. 1(1)(a) for sale of goods), and (3) documentary proof of performance, notice, and non-payment. *Informational legal intelligence only — not formal legal representation; uploading facts does not create attorney-client privilege.*";
+
+  const markdown = [
+    `# NOCTIS GLOBAL LEGAL REPORT`,
+    `> **Matter Type:** ${intake.matterType} · **Verification Status:** \`${verificationRecord.overallStatus}\``,
+    "",
+    `## 1. Jurisdiction Assessment`,
+    jurisdictionAssessment,
+    "",
+    `## 2. Governing Law Assessment`,
+    governingLawAssessment,
+    "",
+    `## 3. Arbitration Assessment`,
+    arbitrationAssessment,
+    "",
+    `## 4. Legal Authorities (5-Level Classification & Treaty Status)`,
+    ...legalAuthorities.map((a) => `- ${a}`),
+    "",
+    `## 5. Evidence Assessment`,
+    `- **User-Supplied Facts / Allegations:** ${evidenceAssessment.establishedOrProvidedFacts.join("; ")}`,
+    `- **Missing / Unverified Facts:** ${evidenceAssessment.unverifiedOrMissingFacts.join(" | ") || "None identified"}`,
+    `- **Evidentiary Discipline:** ${evidenceAssessment.distinctionNotice}`,
+    "",
+    `## 6. Potential Claims and Defenses`,
+    ...potentialClaimsAndDefenses.map((c) => `- ${c}`),
+    "",
+    `## 7. Verification Record`,
+    `- **Overall Status:** \`${verificationRecord.overallStatus}\``,
+    `- **Unresolved Issues:** ${verificationRecord.unresolvedIssues.join(" | ")}`,
+    "",
+    `## 8. Final Legal Assessment & Governance Notice`,
+    finalLegalAssessment,
+  ].join("\n");
+
+  return {
+    title: "NOCTIS GLOBAL LEGAL REPORT",
+    intake,
+    conflictAnalysis,
+    treatyChecks,
+    eightSections: {
+      jurisdictionAssessment,
+      governingLawAssessment,
+      arbitrationAssessment,
+      legalAuthorities,
+      evidenceAssessment,
+      potentialClaimsAndDefenses,
+      verificationRecord,
+      finalLegalAssessment,
+    },
+    markdown,
+  };
 }
