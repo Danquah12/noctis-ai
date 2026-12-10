@@ -97,7 +97,14 @@ function detectAlteredQuotations(
   // Extract candidate quotation spans: blockquotes (`> ...`) and double/curly quoted strings (>= 22 chars)
   const candidates: string[] = [];
   for (const m of responseMarkdown.matchAll(/(?:^|\n)>\s*([^\n]{18,})/g)) {
-    candidates.push(m[1]!.trim());
+    // Sermon formatting commonly prefixes a verbatim verse with a bold reference,
+    // e.g. a bold chapter:verse label. The reference is metadata, not quoted
+    // prose; retaining it makes an exact quotation look like a word substitution
+    // when this candidate is compared with every verse in the retrieved chapter.
+    const candidate = m[1]!
+      .replace(/^\s*(?:\*\*)?\d{1,3}:\d{1,3}(?:[-–]\d{1,3})?(?:\*\*)?\s*/, "")
+      .trim();
+    if (candidate.length >= 18) candidates.push(candidate);
   }
   for (const m of responseMarkdown.matchAll(/[“"]([^”"\n]{22,260})[”"]/g)) {
     candidates.push(m[1]!.trim());
