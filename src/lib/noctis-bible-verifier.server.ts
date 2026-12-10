@@ -111,6 +111,22 @@ function detectAlteredQuotations(
   }
   if (candidates.length === 0) return findings;
 
+  // A candidate that exactly matches any retrieved canonical verse must not be
+  // compared as a possible mutation of every *other* verse. This matters when
+  // adjacent verses share common wording: cross-comparing an exact quote against
+  // a near-identical neighbour otherwise produces a false positive.
+  const exactCanonicalCandidates = new Set(
+    candidates.filter((candidate) => {
+      const normalizedCandidate = normalizeForMatch(candidate);
+      return canonicalPool.some((verse) => {
+        const normalizedCanonical = normalizeForMatch(verse.text);
+        return normalizedCanonical.length >= 12 &&
+          (normalizedCandidate.includes(normalizedCanonical) ||
+            normalizedCanonical.includes(normalizedCandidate));
+      });
+    }),
+  );
+
   for (const v of canonicalPool) {
     const normCanon = normalizeForMatch(v.text);
     const canonWords = normCanon.split(" ").filter(Boolean);
@@ -118,6 +134,7 @@ function detectAlteredQuotations(
     const canonSet = new Set(canonWords);
 
     for (const cand of candidates) {
+      if (exactCanonicalCandidates.has(cand)) continue;
       const normCand = normalizeForMatch(cand);
       if (!normCand || normCand.includes(normCanon) || normCanon.includes(normCand)) continue;
       const candWords = normCand.split(" ").filter(Boolean);
