@@ -787,3 +787,103 @@ export function validateCrossFormatContentParity(params: {
     wordOverlapRatio,
   };
 }
+
+// ============================================================================
+// 5. FILLABLE ACROFORM PDF & DEEP XLSX FORMULA INTEGRITY AUDITORS
+// ============================================================================
+
+export interface FillablePdfValidationReport {
+  valid: boolean;
+  acroFormPresent: boolean;
+  textFieldCount: number;
+  checkboxCount: number;
+  fieldNames: string[];
+  pageCount: number;
+}
+
+export function validateFillablePdfAcroForm(pdfBytes: Uint8Array): FillablePdfValidationReport {
+  const raw = Buffer.from(pdfBytes).toString("latin1");
+  const acroFormPresent = /\/AcroForm\b/.test(raw);
+  const textMatches = [...raw.matchAll(/\/FT\s*\/Tx\b/g)].length;
+  const checkboxMatches = [...raw.matchAll(/\/FT\s*\/Btn\b/g)].length;
+  const names = [...raw.matchAll(/\/Subtype\s*\/Widget[\s\S]{0,180}\/T\s*\(([^)]+)\)/g)].map((m) => m[1]!);
+  const pageCount = (raw.match(/\/Type\s*\/Page\b/g) || []).length;
+  return {
+    valid: acroFormPresent && textMatches + checkboxMatches > 0 && pageCount >= 1,
+    acroFormPresent,
+    textFieldCount: textMatches,
+    checkboxCount: checkboxMatches,
+    fieldNames: names,
+    pageCount,
+  };
+}
+
+export interface XlsxDeepFormulaAuditReport {
+  valid: boolean;
+  worksheetCount: number;
+  sheetNames: string[];
+  totalFormulaCount: number;
+  sampleFormulas: string[];
+  frozenHeaderSheetCount: number;
+  autoFilterSheetCount: number;
+  formulaErrorsFound: string[];
+  brokenSheetRefs: string[];
+}
+
+export function auditXlsxWorkbookIntegrity(xlsxBytes: Uint8Array): XlsxDeepFormulaAuditReport {
+  const entries = inspectZipEntries(xlsxBytes);
+  const wbXml = entries.find((e) => e.name === "xl/workbook.xml")?.content || "";
+  const sheetNames = [...wbXml.matchAll(/<sheet\b[^>]*name="([^"]+)"/g)].map((m) => decodeXmlEntities(m[1]!));
+  const sheetNameSet = new Set(sheetNames);
+
+  const worksheetEntries = entries.filter((e) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name));
+  let totalFormulaCount = 0;
+  const sampleFormulas: string[] = [];
+  let frozenHeaderSheetCount = 0;
+  let autoFilterSheetCount = 0;
+  const formulaErrorsFound: string[] = [];
+  const brokenSheetRefs: string[] = [];
+
+  for (const ws of worksheetEntries) {
+    const xml = ws.content || "";
+    if (/state="frozen"/i.test(xml)) frozenHeaderSheetCount++;
+    if (/<autoFilter\b/i.test(xml)) autoFilterSheetCount++;
+
+    const formulas = [...xml.matchAll(/<f\b[^>]*>([\s\S]*?)<\/f>/g)].map((m) => decodeXmlEntities(m[1]!).trim());
+    totalFormulaCount += formulas.length;
+    for (const f of formulas) {
+      if (sampleFormulas.length < 15) sampleFormulas.push(f);
+      if (/#REF!|#DIV\/0!|#VALUE!|#NAME\?|#N\/A/i.test(f)) {
+        formulaErrorsFound.push(`${ws.name}: ${f}`);
+      }
+      // Verify any explicit SheetName!Cell reference points to a real worksheet in workbook.xml
+      const refMatches = [...f.matchAll(/(?:'([^']+)'|([A-Za-z0-9_]+))![A-Z]+\d+/g)];
+      for (const rm of refMatches) {
+        const refSheet = rm[1] || rm[2] || "";
+        if (refSheet && sheetNames.length > 0 && !sheetNameSet.has(refSheet)) {
+          brokenSheetRefs.push(`${ws.name} -> unknown sheet "${refSheet}" in formula "${f}"`);
+        }
+      }
+    }
+
+    if (/#REF!|#DIV\/0!|#NAME\?/i.test(xml)) {
+      formulaErrorsFound.push(`${ws.name}: cached XML error token`);
+    }
+  }
+
+  return {
+    valid:
+      worksheetEntries.length > 0 &&
+      totalFormulaCount > 0 &&
+      formulaErrorsFound.length === 0 &&
+      brokenSheetRefs.length === 0,
+    worksheetCount: worksheetEntries.length,
+    sheetNames,
+    totalFormulaCount,
+    sampleFormulas,
+    frozenHeaderSheetCount,
+    autoFilterSheetCount,
+    formulaErrorsFound,
+    brokenSheetRefs,
+  };
+}

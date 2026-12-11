@@ -80,6 +80,7 @@ import { Route as LearnIndexRouteImport } from './routes/learn.index'
 import { Route as UUsernameRouteImport } from './routes/u.$username'
 import { Route as ApiArtifactsSplatRouteImport } from './routes/api/artifacts.$'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiClinicalSplatRouteImport } from './routes/api/clinical.$'
 import { Route as ApiFinanceSplatRouteImport } from './routes/api/finance.$'
 import { Route as ApiI18nTranslateRouteImport } from './routes/api/i18n.translate'
 import { Route as ApiLegalSplatRouteImport } from './routes/api/legal.$'
@@ -89,6 +90,7 @@ import { Route as ApiNoctisConsensusRouteImport } from './routes/api/noctis.cons
 import { Route as ApiNoctisIngestRouteImport } from './routes/api/noctis.ingest'
 import { Route as ApiNoctisKnowledgeRouteImport } from './routes/api/noctis.knowledge'
 import { Route as ApiNoctisSmartFhirRouteImport } from './routes/api/noctis.smart-fhir'
+import { Route as ApiScienceSplatRouteImport } from './routes/api/science.$'
 import { Route as ApiV1HealthRouteImport } from './routes/api/v1.health'
 import { Route as HubCareerIdRouteImport } from './routes/hub.career.$id'
 import { Route as HubCertIdRouteImport } from './routes/hub.cert.$id'
@@ -473,6 +475,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiClinicalSplatRoute = ApiClinicalSplatRouteImport.update({
+  id: '/api/clinical/$',
+  path: '/api/clinical/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiFinanceSplatRoute = ApiFinanceSplatRouteImport.update({
   id: '/api/finance/$',
   path: '/api/finance/$',
@@ -517,6 +524,11 @@ const ApiNoctisSmartFhirRoute = ApiNoctisSmartFhirRouteImport.update({
   id: '/smart-fhir',
   path: '/smart-fhir',
   getParentRoute: () => ApiNoctisRoute,
+} as any)
+const ApiScienceSplatRoute = ApiScienceSplatRouteImport.update({
+  id: '/api/science/$',
+  path: '/api/science/$',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiV1HealthRoute = ApiV1HealthRouteImport.update({
   id: '/api/v1/health',
@@ -737,6 +749,7 @@ export interface FileRoutesByFullPath {
   '/learn/': typeof LearnIndexRoute
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/clinical/$': typeof ApiClinicalSplatRoute
   '/api/finance/$': typeof ApiFinanceSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/legal/$': typeof ApiLegalSplatRoute
@@ -746,6 +759,7 @@ export interface FileRoutesByFullPath {
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
   '/api/noctis/knowledge': typeof ApiNoctisKnowledgeRouteWithChildren
   '/api/noctis/smart-fhir': typeof ApiNoctisSmartFhirRoute
+  '/api/science/$': typeof ApiScienceSplatRoute
   '/api/v1/health': typeof ApiV1HealthRoute
   '/hub/career/$id': typeof HubCareerIdRoute
   '/hub/cert/$id': typeof HubCertIdRoute
@@ -843,6 +857,7 @@ export interface FileRoutesByTo {
   '/learn': typeof LearnIndexRoute
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/clinical/$': typeof ApiClinicalSplatRoute
   '/api/finance/$': typeof ApiFinanceSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/legal/$': typeof ApiLegalSplatRoute
@@ -852,6 +867,7 @@ export interface FileRoutesByTo {
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
   '/api/noctis/knowledge': typeof ApiNoctisKnowledgeRouteWithChildren
   '/api/noctis/smart-fhir': typeof ApiNoctisSmartFhirRoute
+  '/api/science/$': typeof ApiScienceSplatRoute
   '/api/v1/health': typeof ApiV1HealthRoute
   '/hub/career/$id': typeof HubCareerIdRoute
   '/hub/cert/$id': typeof HubCertIdRoute
@@ -954,6 +970,7 @@ export interface FileRoutesById {
   '/learn/': typeof LearnIndexRoute
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/clinical/$': typeof ApiClinicalSplatRoute
   '/api/finance/$': typeof ApiFinanceSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/legal/$': typeof ApiLegalSplatRoute
@@ -963,6 +980,7 @@ export interface FileRoutesById {
   '/api/noctis/ingest': typeof ApiNoctisIngestRoute
   '/api/noctis/knowledge': typeof ApiNoctisKnowledgeRouteWithChildren
   '/api/noctis/smart-fhir': typeof ApiNoctisSmartFhirRoute
+  '/api/science/$': typeof ApiScienceSplatRoute
   '/api/v1/health': typeof ApiV1HealthRoute
   '/hub/career/$id': typeof HubCareerIdRoute
   '/hub/cert/$id': typeof HubCertIdRoute
@@ -1066,6 +1084,7 @@ export interface FileRouteTypes {
     | '/learn/'
     | '/api/artifacts/$'
     | '/api/auth/$'
+    | '/api/clinical/$'
     | '/api/finance/$'
     | '/api/i18n/translate'
     | '/api/legal/$'
@@ -1075,6 +1094,7 @@ export interface FileRouteTypes {
     | '/api/noctis/ingest'
     | '/api/noctis/knowledge'
     | '/api/noctis/smart-fhir'
+    | '/api/science/$'
     | '/api/v1/health'
     | '/hub/career/$id'
     | '/hub/cert/$id'
@@ -1172,6 +1192,7 @@ export interface FileRouteTypes {
     | '/learn'
     | '/api/artifacts/$'
     | '/api/auth/$'
+    | '/api/clinical/$'
     | '/api/finance/$'
     | '/api/i18n/translate'
     | '/api/legal/$'
@@ -1181,6 +1202,7 @@ export interface FileRouteTypes {
     | '/api/noctis/ingest'
     | '/api/noctis/knowledge'
     | '/api/noctis/smart-fhir'
+    | '/api/science/$'
     | '/api/v1/health'
     | '/hub/career/$id'
     | '/hub/cert/$id'
@@ -1282,6 +1304,7 @@ export interface FileRouteTypes {
     | '/learn/'
     | '/api/artifacts/$'
     | '/api/auth/$'
+    | '/api/clinical/$'
     | '/api/finance/$'
     | '/api/i18n/translate'
     | '/api/legal/$'
@@ -1291,6 +1314,7 @@ export interface FileRouteTypes {
     | '/api/noctis/ingest'
     | '/api/noctis/knowledge'
     | '/api/noctis/smart-fhir'
+    | '/api/science/$'
     | '/api/v1/health'
     | '/hub/career/$id'
     | '/hub/cert/$id'
@@ -1361,9 +1385,11 @@ export interface RootRouteChildren {
   UUsernameRoute: typeof UUsernameRoute
   ApiArtifactsSplatRoute: typeof ApiArtifactsSplatRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiClinicalSplatRoute: typeof ApiClinicalSplatRoute
   ApiFinanceSplatRoute: typeof ApiFinanceSplatRoute
   ApiI18nTranslateRoute: typeof ApiI18nTranslateRoute
   ApiLegalSplatRoute: typeof ApiLegalSplatRoute
+  ApiScienceSplatRoute: typeof ApiScienceSplatRoute
   ApiV1HealthRoute: typeof ApiV1HealthRoute
   ApiV2AssistantSplatRoute: typeof ApiV2AssistantSplatRoute
   ApiV2CatalogSplatRoute: typeof ApiV2CatalogSplatRoute
@@ -1874,6 +1900,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/clinical/$': {
+      id: '/api/clinical/$'
+      path: '/api/clinical/$'
+      fullPath: '/api/clinical/$'
+      preLoaderRoute: typeof ApiClinicalSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/finance/$': {
       id: '/api/finance/$'
       path: '/api/finance/$'
@@ -1936,6 +1969,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/noctis/smart-fhir'
       preLoaderRoute: typeof ApiNoctisSmartFhirRouteImport
       parentRoute: typeof ApiNoctisRoute
+    }
+    '/api/science/$': {
+      id: '/api/science/$'
+      path: '/api/science/$'
+      fullPath: '/api/science/$'
+      preLoaderRoute: typeof ApiScienceSplatRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/v1/health': {
       id: '/api/v1/health'
@@ -2343,9 +2383,11 @@ const rootRouteChildren: RootRouteChildren = {
   UUsernameRoute: UUsernameRoute,
   ApiArtifactsSplatRoute: ApiArtifactsSplatRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiClinicalSplatRoute: ApiClinicalSplatRoute,
   ApiFinanceSplatRoute: ApiFinanceSplatRoute,
   ApiI18nTranslateRoute: ApiI18nTranslateRoute,
   ApiLegalSplatRoute: ApiLegalSplatRoute,
+  ApiScienceSplatRoute: ApiScienceSplatRoute,
   ApiV1HealthRoute: ApiV1HealthRoute,
   ApiV2AssistantSplatRoute: ApiV2AssistantSplatRoute,
   ApiV2CatalogSplatRoute: ApiV2CatalogSplatRoute,

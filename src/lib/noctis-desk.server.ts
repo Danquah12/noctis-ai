@@ -1335,11 +1335,20 @@ async function executeVibeReply(
       }
 
       if (routeId === "clinical") {
+        const { executeVerifiedClinicalQuery } = await import("./noctis-clinical-verifier.server.ts");
+        const safetyCheck = await executeVerifiedClinicalQuery(promptText, { skipLlm: true });
+        if (safetyCheck.failClosedState !== "OK") {
+          return {
+            text: safetyCheck.markdown,
+            summary: `Executed NOCTIS-CLINICAL Safety Gate (${safetyCheck.failClosedState}).`,
+          };
+        }
         const { executeUniversalClinicalReasoning } = await import("@/lib/noctis-universal-clinical.server");
         const clinOut = await executeUniversalClinicalReasoning(promptText, { brain: style.brain });
         if (clinOut) {
           return { text: clinOut, summary: "Executed Universal Clinical Reasoning Engine.", preWrapped: true };
         }
+        return { text: safetyCheck.markdown, summary: "Executed NOCTIS-CLINICAL Deterministic Decision Support." };
       }
 
       if (routeId === "rmf_grc") {
@@ -1432,11 +1441,14 @@ async function executeVibeReply(
       }
 
       if (routeId === "science") {
-        const { solveScienceQuestion, formatScienceResponse } = await import("@/lib/noctis-universal-science-engine");
-        const sol = solveScienceQuestion(promptText);
+        const { executeVerifiedScienceQuery } = await import("./noctis-science-verifier.server.ts");
+        const res = await executeVerifiedScienceQuery(promptText, {
+          skipLlm: true,
+          fetchLiveSources: /\b(arxiv|doi|pubchem)\b/i.test(promptText),
+        });
         return {
-          text: formatScienceResponse(sol),
-          summary: "Executed deterministic scientific formula verification.",
+          text: res.markdown,
+          summary: `Executed NOCTIS-SCIENCE Verification Engine (${res.selfAudit.maturityLevel}, state=${res.failClosedState}).`,
         };
       }
 
@@ -2084,10 +2096,16 @@ async function executeVibeReply(
       !/\b\d+(?:\.\d+)?\s*(?:solar\s+mass|m_sun|kg|m\/s|km\/s|eV|MeV|GeV|mol|K|J|Hz|nm|pm)\b/i.test(effectiveLatest));
 
   if (!intent.override && intent.routeId === "science" && !isSymbolicOrMultiPartPhysicsQuestion) {
-    const { solveScienceQuestion, formatScienceResponse } = await import("@/lib/noctis-universal-science-engine");
-    const sol = solveScienceQuestion(effectiveLatest);
+    const { executeVerifiedScienceQuery } = await import("./noctis-science-verifier.server.ts");
+    const res = await executeVerifiedScienceQuery(effectiveLatest, {
+      skipLlm: true,
+      fetchLiveSources: /\b(arxiv|doi|pubchem)\b/i.test(effectiveLatest),
+    });
     return {
-      text: finishText(withThink(formatScienceResponse(sol), "Executed deterministic scientific formula verification"), "science"),
+      text: finishText(
+        withThink(res.markdown, `Executed NOCTIS-SCIENCE Verification Engine (${res.selfAudit.maturityLevel}, state=${res.failClosedState})`),
+        "science",
+      ),
     };
   }
 
@@ -2231,6 +2249,19 @@ async function executeVibeReply(
         "invest",
       ),
     };
+  }
+
+  if (!intent.override && intent.routeId === "clinical") {
+    const { executeVerifiedClinicalQuery } = await import("./noctis-clinical-verifier.server.ts");
+    const clinGate = await executeVerifiedClinicalQuery(effectiveLatest, { skipLlm: true });
+    if (clinGate.failClosedState !== "OK") {
+      return {
+        text: finishText(
+          withThink(clinGate.markdown, `NOCTIS-CLINICAL Safety Gate intercepted request (state=${clinGate.failClosedState}).`),
+          "clinical",
+        ),
+      };
+    }
   }
 
   if (!intent.override && intent.routeId === "automotive") {

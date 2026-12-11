@@ -44,8 +44,19 @@ import {
   type UpsertBrandKitInput,
 } from "./noctis-artifact-brand.server.ts";
 import { parseUploadedArtifactFile } from "./noctis-artifact-ingest.server.ts";
-import type { ArtifactFileFormat } from "./noctis-artifact-spec.ts";
-import { validateGeneratedArtifact } from "./noctis-artifact-validator.server.ts";
+import { parseArtifactSpecification, type ArtifactFileFormat } from "./noctis-artifact-spec.ts";
+import {
+  auditXlsxWorkbookIntegrity,
+  validateCrossFormatContentParity,
+  validateFillablePdfAcroForm,
+  validateGeneratedArtifact,
+} from "./noctis-artifact-validator.server.ts";
+import {
+  generateCanonicalDocxPdfPair,
+  generateFillableAcroFormPdf,
+  generateLandscapeWideTablePdf,
+  type FillablePdfFieldSpec,
+} from "./noctis-artifact-canonical.server.ts";
 
 const CORS_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
@@ -295,6 +306,132 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
       manifest: res.manifest,
       artifact: { ...res.summary, validation: res.artifact.validation },
     });
+  }
+
+  // 3F. POST /api/artifacts/generate-canonical-pair (Synchronized DOCX + PDF + Parity Report)
+  if (request.method === "POST" && segs[0] === "generate-canonical-pair") {
+    const body = (await request.json().catch(() => ({}))) as {
+      title?: string;
+      markdown?: string;
+      prompt?: string;
+      pageCount?: number;
+      orientation?: "portrait" | "landscape";
+      requiredMarkers?: string[];
+      brandKitId?: string;
+    };
+    const md = String(body.markdown || body.prompt || "").trim();
+    if (!md) return jsonRes({ ok: false, error: "markdown or prompt is required" }, 400);
+    const spec = parseArtifactSpecification(body.prompt || `Create ${body.pageCount ? `${body.pageCount}-page ` : ""}${body.title || "executive report"} in Word and PDF`);
+    if (body.title) spec.artifact.title = body.title.trim();
+    if (typeof body.pageCount === "number" && body.pageCount > 0) {
+      spec.artifact.page_count = body.pageCount;
+      spec.artifact.page_count_mode = "exact";
+    }
+    if (body.orientation === "landscape") spec.artifact.orientation = "landscape";
+    const kit = body.brandKitId ? await getBrandKitById(body.brandKitId) : null;
+    const pair = generateCanonicalDocxPdfPair({
+      markdown: md,
+      spec,
+      brandKit: kit,
+      requiredMarkers: Array.isArray(body.requiredMarkers) ? body.requiredMarkers.map(String) : undefined,
+    });
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-ARTIFACT-CANONICAL-002",
+      canonicalPageCount: pair.canonicalPageCount,
+      synchronizationStatus: pair.synchronizationStatus,
+      parityReport: pair.parityReport,
+      docx: {
+        fileName: pair.docx.fileName,
+        sizeBytes: pair.docx.bytes.length,
+        validation: pair.docxValidation,
+        base64Content: Buffer.from(pair.docx.bytes).toString("base64"),
+      },
+      pdf: {
+        fileName: pair.pdf.fileName,
+        sizeBytes: pair.pdf.bytes.length,
+        validation: pair.pdfValidation,
+        base64Content: Buffer.from(pair.pdf.bytes).toString("base64"),
+      },
+    });
+  }
+
+  // 3G. POST /api/artifacts/generate-fillable-pdf (Interactive AcroForm PDF)
+  if (request.method === "POST" && segs[0] === "generate-fillable-pdf") {
+    const body = (await request.json().catch(() => ({}))) as {
+      title?: string;
+      subtitle?: string;
+      organization?: string;
+      fields?: FillablePdfFieldSpec[];
+    };
+    const art = generateFillableAcroFormPdf({
+      title: String(body.title || "Employment Application Form"),
+      subtitle: typeof body.subtitle === "string" ? body.subtitle : undefined,
+      organization: typeof body.organization === "string" ? body.organization : undefined,
+      fields: Array.isArray(body.fields) ? body.fields : [],
+    });
+    const acroValidation = validateFillablePdfAcroForm(art.bytes);
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-ARTIFACT-ACROFORM-002",
+      fileName: art.fileName,
+      sizeBytes: art.bytes.length,
+      acroValidation,
+      base64Content: Buffer.from(art.bytes).toString("base64"),
+    });
+  }
+
+  // 3H. POST /api/artifacts/generate-landscape-table (12-column Wide Landscape PDF)
+  if (request.method === "POST" && segs[0] === "generate-landscape-table") {
+    const body = (await request.json().catch(() => ({}))) as {
+      title?: string;
+      headers?: string[];
+      rows?: string[][];
+    };
+    const headers = Array.isArray(body.headers) ? body.headers.map(String) : [];
+    const rows = Array.isArray(body.rows) ? body.rows.map((r) => (Array.isArray(r) ? r.map(String) : [])) : [];
+    if (headers.length === 0) return jsonRes({ ok: false, error: "headers array required" }, 400);
+    const art = generateLandscapeWideTablePdf({
+      title: String(body.title || "12-Column Enterprise Vulnerability Matrix"),
+      headers,
+      rows,
+    });
+    return jsonRes({
+      ok: true,
+      engine: "NOCTIS-ARTIFACT-LANDSCAPE-002",
+      fileName: art.fileName,
+      sizeBytes: art.bytes.length,
+      meta: art.meta,
+      base64Content: Buffer.from(art.bytes).toString("base64"),
+    });
+  }
+
+  // 3I. POST /api/artifacts/verify-parity (Cross-format DOCX/PDF, XLSX formulas, or AcroForm inspection)
+  if (request.method === "POST" && segs[0] === "verify-parity") {
+    const body = (await request.json().catch(() => ({}))) as {
+      docxBase64?: string;
+      pdfBase64?: string;
+      xlsxBase64?: string;
+      fillablePdfBase64?: string;
+      expectedPageCount?: number;
+      requiredMarkers?: string[];
+    };
+    const report: Record<string, unknown> = { ok: true, engine: "NOCTIS-ARTIFACT-VERIFIER-002" };
+    if (body.docxBase64 && body.pdfBase64) {
+      report.crossFormatParity = validateCrossFormatContentParity({
+        docxBytes: new Uint8Array(Buffer.from(body.docxBase64, "base64")),
+        pdfBytes: new Uint8Array(Buffer.from(body.pdfBase64, "base64")),
+        expectedPageCount: typeof body.expectedPageCount === "number" ? body.expectedPageCount : null,
+        requiredMarkers: Array.isArray(body.requiredMarkers) ? body.requiredMarkers.map(String) : undefined,
+      });
+    }
+    if (body.xlsxBase64) {
+      report.xlsxAudit = auditXlsxWorkbookIntegrity(new Uint8Array(Buffer.from(body.xlsxBase64, "base64")));
+    }
+    if (body.fillablePdfBase64) {
+      report.acroFormAudit = validateFillablePdfAcroForm(new Uint8Array(Buffer.from(body.fillablePdfBase64, "base64")));
+    }
+    return jsonRes(report);
   }
 
   const artifactId = segs[0];

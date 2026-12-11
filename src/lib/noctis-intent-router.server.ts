@@ -135,7 +135,7 @@ const ASSISTANT_RE =
   /\b(?:universal\s+assistant\s+v?1\.0|100-capability\s+parity|100-task\s+benchmark|noctis\s+forge\s+builder\s+studio)\b/i;
 
 const SCIENCE_FORMULA_RE =
-  /\b(?:schwarzschild|de\s+broglie|henderson-?hasselbalch|lorentz\s+factor|relativistic\s+lorentz|melting\s+temp.*(?:dna|primer)|dna.*melting\s+temp|hubble.*recession|event\s+horizon\s+radius)\b/i;
+  /\b(?:schwarzschild|de\s+broglie|henderson-?hasselbalch|lorentz\s+factor|relativistic\s+lorentz|melting\s+temp.*(?:dna|primer)|dna.*melting\s+temp|hubble.*recession|event\s+horizon\s+radius|carnot\s+(?:efficiency|limit)|second\s+law\s+of\s+thermodynamics|perpetual\s+motion|reynolds\s+number|beam\s+deflection|euler\s+buckling|snell'?s\s+law|nernst\s+potential|michaelis-?menten|hardy-?weinberg|dimensional\s+homogeneity)\b/i;
 
 const NDKRS_EXPLICIT_RE =
   /\b(?:ENG-REYNOLDS|CLIN-ANION-GAP|RMF-POAM-SLA|LEGAL-CDS-21USC360J|NDKRS\s+(?:status|ledger|certificate|rule)|cross-domain\s+truth\s+ledger)\b/i;
@@ -300,7 +300,7 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     matchedSignals.push("clinical:vitals-or-acute-syndrome");
   } else if (
     !isMetaAdversarialOrEducationalIsolation &&
-    /\b(?:patient|diagnosis|clinical\s+triage|differential\s+diagnosis|antibiotic\s+regimen|medication\s+dosing|contraindication|qtc|warfarin|vancomycin|heparin)\b/i.test(
+    /\b(?:patient|diagnosis|clinical\s+triage|differential\s+diagnosis|antibiotic\s+regimen|medication\s+dosing|pediatric\s+dos(?:e|ing)|parkland\s+burn|ckd-epi|cockcroft-gault|contraindication|qtc|warfarin|vancomycin|heparin|e-?prescription|pubmed\s+pmid|clinicaltrials?\s+nct|mg\/kg\/day)\b/i.test(
       prompt,
     ) &&
     !looksLikeHealthcareSiteBuild &&
