@@ -1500,19 +1500,18 @@ async function executeVibeReply(
       }
 
       if (routeId === "invest") {
-        const {
-          handleNaturalInvestmentQuery,
-          buildDynamicFinancialScenarioResponse,
-          buildInvestmentEngineMasterBlueprint,
-        } = await import("./noctis-investment-engine.ts");
-        const investOut =
-          handleNaturalInvestmentQuery(promptText) ||
-          buildDynamicFinancialScenarioResponse(promptText) ||
-          buildInvestmentEngineMasterBlueprint(promptText);
-        const verifiedInvest = verifyAndEnrichSpecialistDomainOutput("invest", promptText, investOut);
+        const { executeVerifiedFinanceQuery } = await import("./noctis-finance-verifier.server.ts");
+        const finLang = languageNow(promptText, style.language || "");
+        const fetchLive = /\b(sec\s+edgar|edgar\s+filing|latest\s+(?:10-k|10-q)|treasury\s+rate|fx\s+rate|aapl|msft|nvda|crwd|amzn|googl)\b/i.test(
+          promptText,
+        );
+        const res = await executeVerifiedFinanceQuery(promptText, {
+          language: finLang,
+          fetchLiveSources: fetchLive,
+        });
         return {
-          text: verifiedInvest.verifiedMarkdown,
-          summary: `Explicit ${overrideCmd || "/invest"} override executed Noctis Research & Investment Engine (NOCTIS-INVEST-001).`,
+          text: res.markdown,
+          summary: `Explicit ${overrideCmd || "/invest"} override executed Noctis Finance & Quantitative Verification Engine (NOCTIS-FINANCE-002: ${res.audienceMode}, state=${res.failClosedState}).`,
         };
       }
 
@@ -1907,7 +1906,7 @@ async function executeVibeReply(
       if (smart.tool === "finance") {
         const { executeQuantFinanceCommand, formatQuantFinanceReport } = await import("@/lib/noctis-quant-finance.server");
         const fin = executeQuantFinanceCommand(smartInput);
-        if (fin) {
+        if (fin && (!fin.dcf || fin.dcf.waccPct > fin.dcf.terminalGrowthPct)) {
           return {
             text: finishText(withThink(`${smartBanner}${formatQuantFinanceReport(fin)}`, `Smart Auto-Router selected ${smart.label} (mode=${fin.mode}, state=${fin.verificationState}, latency=${fin.durationMs}ms).`), "enterprise"),
           };
@@ -2214,19 +2213,21 @@ async function executeVibeReply(
   }
 
   if (!intent.override && intent.routeId === "invest") {
-    const {
-      handleNaturalInvestmentQuery,
-      buildDynamicFinancialScenarioResponse,
-      buildInvestmentEngineMasterBlueprint,
-    } = await import("./noctis-investment-engine.ts");
-    const investOut =
-      handleNaturalInvestmentQuery(effectiveLatest) ||
-      buildDynamicFinancialScenarioResponse(effectiveLatest) ||
-      buildInvestmentEngineMasterBlueprint(effectiveLatest);
-    const verifiedInvest = verifyAndEnrichSpecialistDomainOutput("invest", effectiveLatest, investOut);
+    const { executeVerifiedFinanceQuery } = await import("./noctis-finance-verifier.server.ts");
+    const finLang = languageNow(effectiveLatest, style.language || "");
+    const fetchLive = /\b(sec\s+edgar|edgar\s+filing|latest\s+(?:10-k|10-q)|treasury\s+rate|fx\s+rate|aapl|msft|nvda|crwd|amzn|googl)\b/i.test(
+      effectiveLatest,
+    );
+    const res = await executeVerifiedFinanceQuery(effectiveLatest, {
+      language: finLang,
+      fetchLiveSources: fetchLive,
+    });
     return {
       text: finishText(
-        withThink(verifiedInvest.verifiedMarkdown, "Executed Noctis Research & Investment Valuation Engine (NOCTIS-INVEST-001)."),
+        withThink(
+          res.markdown,
+          `Executed Noctis Finance & Quantitative Verification Engine (NOCTIS-FINANCE-002: ${res.audienceMode}, state=${res.failClosedState}).`,
+        ),
         "invest",
       ),
     };

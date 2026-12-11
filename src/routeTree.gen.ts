@@ -80,6 +80,7 @@ import { Route as LearnIndexRouteImport } from './routes/learn.index'
 import { Route as UUsernameRouteImport } from './routes/u.$username'
 import { Route as ApiArtifactsSplatRouteImport } from './routes/api/artifacts.$'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiFinanceSplatRouteImport } from './routes/api/finance.$'
 import { Route as ApiI18nTranslateRouteImport } from './routes/api/i18n.translate'
 import { Route as ApiLegalSplatRouteImport } from './routes/api/legal.$'
 import { Route as ApiNoctisBenchmarkRouteImport } from './routes/api/noctis.benchmark'
@@ -472,6 +473,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiFinanceSplatRoute = ApiFinanceSplatRouteImport.update({
+  id: '/api/finance/$',
+  path: '/api/finance/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiI18nTranslateRoute = ApiI18nTranslateRouteImport.update({
   id: '/api/i18n/translate',
   path: '/api/i18n/translate',
@@ -731,6 +737,7 @@ export interface FileRoutesByFullPath {
   '/learn/': typeof LearnIndexRoute
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/finance/$': typeof ApiFinanceSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/legal/$': typeof ApiLegalSplatRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
@@ -836,6 +843,7 @@ export interface FileRoutesByTo {
   '/learn': typeof LearnIndexRoute
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/finance/$': typeof ApiFinanceSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/legal/$': typeof ApiLegalSplatRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
@@ -946,6 +954,7 @@ export interface FileRoutesById {
   '/learn/': typeof LearnIndexRoute
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/finance/$': typeof ApiFinanceSplatRoute
   '/api/i18n/translate': typeof ApiI18nTranslateRoute
   '/api/legal/$': typeof ApiLegalSplatRoute
   '/api/noctis/benchmark': typeof ApiNoctisBenchmarkRoute
@@ -1057,6 +1066,7 @@ export interface FileRouteTypes {
     | '/learn/'
     | '/api/artifacts/$'
     | '/api/auth/$'
+    | '/api/finance/$'
     | '/api/i18n/translate'
     | '/api/legal/$'
     | '/api/noctis/benchmark'
@@ -1162,6 +1172,7 @@ export interface FileRouteTypes {
     | '/learn'
     | '/api/artifacts/$'
     | '/api/auth/$'
+    | '/api/finance/$'
     | '/api/i18n/translate'
     | '/api/legal/$'
     | '/api/noctis/benchmark'
@@ -1271,6 +1282,7 @@ export interface FileRouteTypes {
     | '/learn/'
     | '/api/artifacts/$'
     | '/api/auth/$'
+    | '/api/finance/$'
     | '/api/i18n/translate'
     | '/api/legal/$'
     | '/api/noctis/benchmark'
@@ -1349,6 +1361,7 @@ export interface RootRouteChildren {
   UUsernameRoute: typeof UUsernameRoute
   ApiArtifactsSplatRoute: typeof ApiArtifactsSplatRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiFinanceSplatRoute: typeof ApiFinanceSplatRoute
   ApiI18nTranslateRoute: typeof ApiI18nTranslateRoute
   ApiLegalSplatRoute: typeof ApiLegalSplatRoute
   ApiV1HealthRoute: typeof ApiV1HealthRoute
@@ -1861,6 +1874,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/finance/$': {
+      id: '/api/finance/$'
+      path: '/api/finance/$'
+      fullPath: '/api/finance/$'
+      preLoaderRoute: typeof ApiFinanceSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/i18n/translate': {
       id: '/api/i18n/translate'
       path: '/api/i18n/translate'
@@ -2323,6 +2343,7 @@ const rootRouteChildren: RootRouteChildren = {
   UUsernameRoute: UUsernameRoute,
   ApiArtifactsSplatRoute: ApiArtifactsSplatRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiFinanceSplatRoute: ApiFinanceSplatRoute,
   ApiI18nTranslateRoute: ApiI18nTranslateRoute,
   ApiLegalSplatRoute: ApiLegalSplatRoute,
   ApiV1HealthRoute: ApiV1HealthRoute,
