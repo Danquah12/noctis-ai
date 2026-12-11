@@ -9,6 +9,7 @@
 import crypto, { randomUUID } from "node:crypto";
 import pg from "pg";
 import { readMemberCookieFromHeaders } from "./auth/member-cookie.server.ts";
+import { listRecentConsultInquiries, sendBillingReceiptEmail } from "./noctis-notifications.server.ts";
 
 export type NoctisPlanTier = "free" | "ministry" | "studio" | "rmf_enterprise";
 
@@ -552,24 +553,173 @@ export async function checkAndConsumeTenantQuota(
   return { allowed: true, usage: { ...snap, ...next } };
 }
 
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const memRateBuckets = new Map<string, number[]>();
+
+export interface RateLimitResult {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  retryAfterSec: number;
+  resetAtSec: number;
+}
+
+/** Sliding-window request rate limiter across API & chat endpoints. */
+export function checkRateLimit(key: string, maxRequests = 60, windowMs = 60_000): RateLimitResult {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const cleanKey = (key || "global").trim().slice(0, 140);
+  const existing = (memRateBuckets.get(cleanKey) || []).filter((ts) => ts > cutoff);
+  if (memRateBuckets.size > 10_000 && !memRateBuckets.has(cleanKey)) {
+    const oldestKey = memRateBuckets.keys().next().value;
+    if (oldestKey) memRateBuckets.delete(oldestKey);
+  }
+  if (existing.length >= maxRequests) {
+    const oldestInWindow = existing[0] ?? now;
+    const retryMs = Math.max(1000, windowMs - (now - oldestInWindow));
+    const retryAfterSec = Math.ceil(retryMs / 1000);
+    memRateBuckets.set(cleanKey, existing);
+    return {
+      allowed: false,
+      limit: maxRequests,
+      remaining: 0,
+      retryAfterSec,
+      resetAtSec: Math.ceil((now + retryMs) / 1000),
+    };
+  }
+  existing.push(now);
+  memRateBuckets.set(cleanKey, existing);
+  return {
+    allowed: true,
+    limit: maxRequests,
+    remaining: Math.max(0, maxRequests - existing.length),
+    retryAfterSec: 0,
+    resetAtSec: Math.ceil((now + windowMs) / 1000),
+  };
+}
+
+export function clearRateLimitBucketsForTest(): void {
+  memRateBuckets.clear();
+}
+
+export function resolveClientIpHash(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || "127.0.0.1";
+  const clientIp = forwarded.split(",")[0]?.trim() || "127.0.0.1";
+  return crypto.createHash("sha256").update(clientIp, "utf8").digest("hex").slice(0, 12);
+}
+
+const ALLOWED_STATIC_ORIGINS = new Set([
+  "https://www.dstrike.app",
+  "https://dstrike.app",
+  "https://noctis.social",
+  "https://www.noctis.social",
+  "http://localhost:8080",
+  "http://127.0.0.1:8080",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+]);
+
+function isAllowlistedOrigin(origin: string, requestHost?: string | null): boolean {
+  if (!origin) return false;
+  if (ALLOWED_STATIC_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (requestHost && parsed.host === requestHost) return true;
+    if (parsed.protocol === "https:" && (parsed.hostname.endsWith(".vercel.app") || parsed.hostname.endsWith(".grok-sandbox.com"))) {
+      return true;
+    }
+    if (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Origin-allowlisted CORS headers (replaces blind `*` on tenant/credentialed routes).
+ * Public read-only endpoints can pass `allowPublicReadAny = true`.
+ */
+export function getCorsHeadersForRequest(
+  request?: Request,
+  methods = "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+  allowPublicReadAny = false,
+): Record<string, string> {
+  const origin = request?.headers.get("origin")?.trim() || "";
+  const host = request?.headers.get("host")?.trim() || "";
+  let allowedOrigin = "https://www.dstrike.app";
+  let credentialed = false;
+  if (origin && isAllowlistedOrigin(origin, host)) {
+    allowedOrigin = origin;
+    credentialed = true;
+  } else if (allowPublicReadAny && !origin) {
+    allowedOrigin = "*";
+  } else if (allowPublicReadAny && !credentialed) {
+    allowedOrigin = "*";
+  }
+  const base: Record<string, string> = {
+    "cache-control": "no-store",
+    vary: "Origin",
+    "access-control-allow-origin": allowedOrigin,
+    "access-control-allow-methods": methods,
+    "access-control-allow-headers": "content-type, authorization, x-noctis-key, x-tenant-id, stripe-signature, x-hub-signature-256",
+  };
+  if (credentialed && allowedOrigin !== "*") {
+    base["access-control-allow-credentials"] = "true";
+  }
+  return base;
+}
+
+async function resolveBetterAuthUserFromHeaders(
+  headers: Headers,
+): Promise<{ id: string; email: string | null } | null> {
+  const cookie = headers.get("cookie") || "";
+  const authHeader = headers.get("authorization") || "";
+  const maybeHasBetterAuth =
+    cookie.includes("better-auth") ||
+    (authHeader.toLowerCase().startsWith("bearer ") && !authHeader.includes("noctis_live_"));
+  if (!maybeHasBetterAuth) return null;
+  try {
+    const mod = await import("./auth/server");
+    const session = await mod.auth.api.getSession({ headers });
+    if (session?.user?.id) {
+      return {
+        id: String(session.user.id),
+        email: typeof session.user.email === "string" ? session.user.email : null,
+      };
+    }
+  } catch {
+    /* Running under standalone Node test loader without Vite alias or auth disabled */
+  }
+  return null;
+}
+
 /**
  * Cryptographic & Same-Origin Identity Resolver:
  * Never trusts unsigned `noctis_live_` prefixes or cross-origin raw `x-tenant-id` headers!
  */
 export async function resolveBillingIdentity(request: Request): Promise<{
   authenticated: boolean;
-  authMethod: "api_key" | "admin_env_key" | "member_cookie" | "same_origin_session" | "anonymous";
+  authMethod: "api_key" | "admin_env_key" | "member_cookie" | "better_auth_session" | "same_origin_session" | "anonymous";
   tenantId: string;
   planTier: NoctisPlanTier;
   email: string | null;
 }> {
   const authHeader = request.headers.get("authorization") || "";
   const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
-  const supplied = request.headers.get("x-noctis-key")?.trim() || bearer;
+  const explicitKeyHeader = request.headers.get("x-noctis-key")?.trim() || "";
+  const supplied = explicitKeyHeader || bearer;
   const requiredKey = process.env.NOCTIS_API_KEY?.trim();
 
   if (supplied) {
-    if (requiredKey && supplied === requiredKey) {
+    if (requiredKey && timingSafeStringEqual(supplied, requiredKey)) {
       const requestedTenant = request.headers.get("x-tenant-id")?.trim() || "enterprise-admin";
       const t = await getOrCreateBillingTenant(requestedTenant);
       return { authenticated: true, authMethod: "admin_env_key", tenantId: t.tenantId, planTier: t.planTier, email: t.email };
@@ -578,6 +728,13 @@ export async function resolveBillingIdentity(request: Request): Promise<{
     if (dbKey.valid && dbKey.tenantId) {
       const t = await getOrCreateBillingTenant(dbKey.tenantId);
       return { authenticated: true, authMethod: "api_key", tenantId: dbKey.tenantId, planTier: dbKey.planTier || t.planTier, email: t.email };
+    }
+    if (!explicitKeyHeader && bearer && !bearer.startsWith("noctis_live_")) {
+      const baUser = await resolveBetterAuthUserFromHeaders(request.headers);
+      if (baUser?.id) {
+        const t = await getOrCreateBillingTenant(`user:${baUser.id}`, baUser.email);
+        return { authenticated: true, authMethod: "better_auth_session", tenantId: t.tenantId, planTier: t.planTier, email: baUser.email || t.email };
+      }
     }
     // Explicitly invalid token supplied — fail closed!
     return { authenticated: false, authMethod: "anonymous", tenantId: "unauthenticated", planTier: "free", email: null };
@@ -591,6 +748,12 @@ export async function resolveBillingIdentity(request: Request): Promise<{
     }
   } catch {
     /* ignore */
+  }
+
+  const baUser = await resolveBetterAuthUserFromHeaders(request.headers);
+  if (baUser?.id) {
+    const t = await getOrCreateBillingTenant(`user:${baUser.id}`, baUser.email);
+    return { authenticated: true, authMethod: "better_auth_session", tenantId: t.tenantId, planTier: t.planTier, email: baUser.email || t.email };
   }
 
   const site = request.headers.get("sec-fetch-site");
@@ -610,6 +773,126 @@ export async function resolveBillingIdentity(request: Request): Promise<{
   }
 
   return { authenticated: false, authMethod: "anonymous", tenantId: "anonymous", planTier: "free", email: null };
+}
+
+export type DomainApiAuthSuccess = {
+  ok: true;
+  identity: Awaited<ReturnType<typeof resolveBillingIdentity>>;
+  effectiveTenantId: string;
+  rateLimit: RateLimitResult;
+  corsHeaders: Record<string, string>;
+};
+
+export type DomainApiAuthFailure = {
+  ok: false;
+  status: 401 | 402 | 429;
+  error: string;
+  corsHeaders: Record<string, string>;
+  rateLimitHeaders: Record<string, string>;
+};
+
+/**
+ * Shared security, session-tenancy, sliding-window rate limit, and monthly quota guard
+ * across ALL Noctis domain APIs (/api/artifacts, /api/cyber, /api/swe, /api/bible, etc.).
+ * - Rejects invalid API keys with 401 even on public evaluation endpoints.
+ * - Ignores spoofed `x-tenant-id` headers when authenticated by user session/API key OR in deployed production.
+ * - Preserves `x-tenant-id` mock support in local test runs when no auth headers are sent.
+ */
+export async function authorizeDomainApiRequest(
+  request: Request,
+  opts?: {
+    quotaKind?: "query" | "artifact";
+    requirePrivateTenantAuth?: boolean;
+    allowPublicReadCors?: boolean;
+    rateLimitMax?: number;
+    strictProduction?: boolean;
+    scope?: string;
+  },
+): Promise<DomainApiAuthSuccess | DomainApiAuthFailure> {
+  const corsHeaders = getCorsHeadersForRequest(request, "GET, POST, PUT, PATCH, DELETE, OPTIONS", Boolean(opts?.allowPublicReadCors));
+  const identity = await resolveBillingIdentity(request);
+
+  const authHeader = (request.headers.get("authorization") || "").trim();
+  const keyHeader = (request.headers.get("x-noctis-key") || "").trim();
+  if ((authHeader || keyHeader) && !identity.authenticated) {
+    return {
+      ok: false,
+      status: 401,
+      error: "UNAUTHORIZED: Invalid or revoked Noctis API key / bearer token.",
+      corsHeaders,
+      rateLimitHeaders: {},
+    };
+  }
+
+  const ipHash = resolveClientIpHash(request);
+  const defaultLimit = identity.authMethod === "api_key" || identity.authMethod === "admin_env_key" || identity.planTier !== "free" ? 240 : 60;
+  const maxReq = opts?.rateLimitMax ?? defaultLimit;
+  const rlScope = opts?.scope || "domain-api";
+  const rlKey = `${rlScope}:${identity.authenticated ? identity.tenantId : `ip:${ipHash}`}`;
+  const rl = checkRateLimit(rlKey, maxReq, 60_000);
+  const rateLimitHeaders: Record<string, string> = {
+    "x-ratelimit-limit": String(rl.limit),
+    "x-ratelimit-remaining": String(rl.remaining),
+    "x-ratelimit-reset": String(rl.resetAtSec),
+  };
+  if (!rl.allowed) {
+    rateLimitHeaders["retry-after"] = String(rl.retryAfterSec);
+    return {
+      ok: false,
+      status: 429,
+      error: `RATE_LIMIT_EXCEEDED: Limit of ${rl.limit} requests/min exceeded. Retry after ${rl.retryAfterSec}s.`,
+      corsHeaders,
+      rateLimitHeaders,
+    };
+  }
+
+  const strictMode =
+    opts?.strictProduction ??
+    (process.env.VERCEL === "1" || process.env.NODE_ENV === "production" || process.env.NOCTIS_STRICT_AUTH === "1");
+
+  let effectiveTenantId: string;
+  if (identity.authMethod === "api_key" || identity.authMethod === "member_cookie" || identity.authMethod === "better_auth_session") {
+    effectiveTenantId = identity.tenantId;
+  } else if (identity.authMethod === "admin_env_key") {
+    effectiveTenantId = request.headers.get("x-tenant-id")?.trim() || identity.tenantId;
+  } else if (strictMode) {
+    if (opts?.requirePrivateTenantAuth && identity.authMethod === "anonymous") {
+      return {
+        ok: false,
+        status: 401,
+        error: "UNAUTHORIZED: Sign in or present a verified x-noctis-key API token to access tenant-isolated storage.",
+        corsHeaders,
+        rateLimitHeaders,
+      };
+    }
+    effectiveTenantId = identity.authMethod === "same_origin_session" ? "browser-workspace" : `public-ip:${ipHash}`;
+  } else {
+    // Non-production unit tests without explicit auth headers preserve `x-tenant-id` header routing
+    effectiveTenantId =
+      request.headers.get("x-tenant-id")?.trim() ||
+      (identity.authMethod === "same_origin_session" ? "browser-workspace" : "default");
+  }
+
+  if (opts?.quotaKind) {
+    const quota = await checkAndConsumeTenantQuota(effectiveTenantId, opts.quotaKind);
+    if (!quota.allowed) {
+      return {
+        ok: false,
+        status: 402,
+        error: quota.error,
+        corsHeaders,
+        rateLimitHeaders,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    identity,
+    effectiveTenantId,
+    rateLimit: rl,
+    corsHeaders: { ...corsHeaders, ...rateLimitHeaders },
+  };
 }
 
 export function isStripeConfigured(): boolean {
@@ -764,7 +1047,7 @@ export async function processStripeWebhookPayload(params: {
   const rawTier = obj.metadata?.planTier as NoctisPlanTier | undefined;
 
   if (event.type === "checkout.session.completed" && tenantId && rawTier && NOCTIS_PLAN_CATALOG[rawTier]) {
-    await setTenantPlanTier({
+    const updatedTenant = await setTenantPlanTier({
       tenantId,
       planTier: rawTier,
       subscriptionStatus: "active",
@@ -772,8 +1055,145 @@ export async function processStripeWebhookPayload(params: {
       stripeSubscriptionId: typeof obj.subscription === "string" ? obj.subscription : null,
       email: typeof obj.customer_email === "string" ? obj.customer_email : null,
     });
+    if (updatedTenant.email) {
+      void sendBillingReceiptEmail({
+        to: updatedTenant.email,
+        planName: NOCTIS_PLAN_CATALOG[rawTier].name,
+        tenantId: updatedTenant.tenantId,
+      });
+    }
+  } else if (event.type === "invoice.payment_failed" && tenantId) {
+    const existing = await getOrCreateBillingTenant(tenantId);
+    await setTenantPlanTier({ tenantId, planTier: existing.planTier, subscriptionStatus: "past_due" });
+  } else if (event.type === "customer.subscription.updated" && tenantId && rawTier && NOCTIS_PLAN_CATALOG[rawTier]) {
+    const statusMap: Record<string, BillingTenantRecord["subscriptionStatus"]> = {
+      active: "active",
+      trialing: "trialing",
+      past_due: "past_due",
+      canceled: "canceled",
+      unpaid: "past_due",
+    };
+    const nextStatus = statusMap[String(obj.status || "active")] || "active";
+    await setTenantPlanTier({
+      tenantId,
+      planTier: nextStatus === "canceled" ? "free" : rawTier,
+      subscriptionStatus: nextStatus,
+      stripeCustomerId: typeof obj.customer === "string" ? obj.customer : null,
+      stripeSubscriptionId: typeof obj.subscription === "string" ? obj.subscription : null,
+    });
   } else if (event.type === "customer.subscription.deleted" && tenantId) {
     await setTenantPlanTier({ tenantId, planTier: "free", subscriptionStatus: "canceled" });
   }
   return { ok: true, status: 200, eventType: event.type };
+}
+
+function maskEmail(email: string | null): string | null {
+  if (!email || !email.includes("@")) return null;
+  const [local, domain] = email.split("@");
+  return `${(local || "*").slice(0, 2)}***@${domain}`;
+}
+
+export async function getAdminBillingSummary(): Promise<{
+  entity: typeof EXPEDITE_CONSULTS_ENTITY;
+  periodYm: string;
+  totalTenants: number;
+  estimatedMonthlyUsd: number;
+  activeApiKeys: number;
+  totalQueriesThisMonth: number;
+  totalArtifactsThisMonth: number;
+  tierCounts: Record<NoctisPlanTier, number>;
+  recentConsultInquiries: ReturnType<typeof listRecentConsultInquiries>;
+  tenants: Array<{
+    tenantId: string;
+    emailMasked: string | null;
+    planTier: NoctisPlanTier;
+    subscriptionStatus: string;
+    queriesUsed: number;
+    artifactsUsed: number;
+  }>;
+}> {
+  if (await ensureBillingTables()) {
+    try {
+      const tRes = await getBillingPool()?.query(`SELECT * FROM billing_tenants ORDER BY updated_at DESC LIMIT 250`);
+      for (const r of tRes?.rows || []) {
+        memTenants.set(r.tenant_id, {
+          tenantId: r.tenant_id,
+          email: r.email || null,
+          planTier: (NOCTIS_PLAN_CATALOG[r.plan_tier as NoctisPlanTier] ? r.plan_tier : "free") as NoctisPlanTier,
+          subscriptionStatus: r.subscription_status || "active",
+          stripeCustomerId: r.stripe_customer_id || null,
+          stripeSubscriptionId: r.stripe_subscription_id || null,
+          createdAt: new Date(r.created_at).toISOString(),
+          updatedAt: new Date(r.updated_at).toISOString(),
+        });
+      }
+      const kRes = await getBillingPool()?.query(`SELECT * FROM billing_api_keys WHERE status = 'ACTIVE' LIMIT 500`);
+      for (const r of kRes?.rows || []) {
+        memApiKeys.set(r.key_id, {
+          keyId: r.key_id,
+          tenantId: r.tenant_id,
+          label: r.label,
+          keyPrefix: r.key_prefix,
+          sha256Hash: r.sha256_hash,
+          status: r.status,
+          createdAt: new Date(r.created_at).toISOString(),
+          lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : null,
+          revokedAt: null,
+        });
+      }
+      const uRes = await getBillingPool()?.query(`SELECT * FROM billing_usage_monthly WHERE period_ym = $1`, [currentYm()]);
+      for (const r of uRes?.rows || []) {
+        memUsage.set(r.usage_key, {
+          queriesUsed: Number(r.queries_used || 0),
+          artifactsUsed: Number(r.artifacts_used || 0),
+        });
+      }
+    } catch {
+      /* fallback to memory */
+    }
+  }
+  const ym = currentYm();
+  const tierCounts: Record<NoctisPlanTier, number> = { free: 0, ministry: 0, studio: 0, rmf_enterprise: 0 };
+  let estimatedMonthlyUsd = 0;
+  let totalQueriesThisMonth = 0;
+  let totalArtifactsThisMonth = 0;
+  const tenantsSummary: Array<{
+    tenantId: string;
+    emailMasked: string | null;
+    planTier: NoctisPlanTier;
+    subscriptionStatus: string;
+    queriesUsed: number;
+    artifactsUsed: number;
+  }> = [];
+
+  for (const t of memTenants.values()) {
+    tierCounts[t.planTier] = (tierCounts[t.planTier] || 0) + 1;
+    if (t.subscriptionStatus === "active" || t.subscriptionStatus === "trialing") {
+      estimatedMonthlyUsd += NOCTIS_PLAN_CATALOG[t.planTier].monthlyUsd;
+    }
+    const usage = memUsage.get(`${t.tenantId}|${ym}`) || { queriesUsed: 0, artifactsUsed: 0 };
+    totalQueriesThisMonth += usage.queriesUsed;
+    totalArtifactsThisMonth += usage.artifactsUsed;
+    tenantsSummary.push({
+      tenantId: t.tenantId,
+      emailMasked: maskEmail(t.email),
+      planTier: t.planTier,
+      subscriptionStatus: t.subscriptionStatus,
+      queriesUsed: usage.queriesUsed,
+      artifactsUsed: usage.artifactsUsed,
+    });
+  }
+  const activeApiKeys = Array.from(memApiKeys.values()).filter((k) => k.status === "ACTIVE").length;
+  return {
+    entity: EXPEDITE_CONSULTS_ENTITY,
+    periodYm: ym,
+    totalTenants: memTenants.size,
+    estimatedMonthlyUsd,
+    activeApiKeys,
+    totalQueriesThisMonth,
+    totalArtifactsThisMonth,
+    tierCounts,
+    recentConsultInquiries: listRecentConsultInquiries(),
+    tenants: tenantsSummary.slice(0, 50),
+  };
 }

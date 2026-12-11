@@ -35,7 +35,10 @@ const CORS_HEADERS = {
 export const Route = createFileRoute("/api/noctis")({
   server: {
     handlers: {
-      OPTIONS: async () => new Response(null, { status: 204, headers: CORS_HEADERS }),
+      OPTIONS: async ({ request }) => {
+        const { getCorsHeadersForRequest } = await import("@/lib/noctis-billing-auth.server");
+        return new Response(null, { status: 204, headers: getCorsHeadersForRequest(request, "GET, POST, OPTIONS", false) });
+      },
       GET: async ({ request }) => {
         const url = new URL(request.url);
         if (url.searchParams.get("sovereign_status") === "1" || url.searchParams.get("search_providers") === "1") {
@@ -1150,19 +1153,38 @@ export const Route = createFileRoute("/api/noctis")({
         return Response.json(status, { headers: { "cache-control": "no-store" } });
       },
       POST: async ({ request }) => {
+        const {
+          checkAndConsumeTenantQuota,
+          checkRateLimit,
+          getCorsHeadersForRequest,
+          resolveBillingIdentity,
+          resolveClientIpHash,
+          verifyApiKeyToken,
+        } = await import("@/lib/noctis-billing-auth.server");
+        const cors = getCorsHeadersForRequest(request, "GET, POST, OPTIONS", false);
         const requiredKey = process.env.NOCTIS_API_KEY;
         const authHeader = request.headers.get("authorization") || "";
         const bearerKey = authHeader.replace(/^Bearer\s+/i, "").trim();
         const supplied = request.headers.get("x-noctis-key") || bearerKey || "";
 
+        const identity = await resolveBillingIdentity(request);
+        const ipHash = resolveClientIpHash(request);
+        const rateLimitMax = identity.authMethod === "api_key" || identity.authMethod === "admin_env_key" || identity.planTier !== "free" ? 240 : 60;
+        const rl = checkRateLimit(`chat:${identity.authenticated ? identity.tenantId : `ip:${ipHash}`}`, rateLimitMax, 60_000);
+        if (!rl.allowed) {
+          return Response.json(
+            { error: `Rate limit exceeded (${rl.limit}/min). Retry in ${rl.retryAfterSec}s.` },
+            { status: 429, headers: { ...cors, "retry-after": String(rl.retryAfterSec), "cache-control": "no-store" } },
+          );
+        }
+
         let verifiedDbKey: { valid: boolean; tenantId?: string } = { valid: false };
         if (supplied.startsWith("noctis_live_")) {
-          const { verifyApiKeyToken, checkAndConsumeTenantQuota } = await import("@/lib/noctis-billing-auth.server");
           verifiedDbKey = await verifyApiKeyToken(supplied);
           if (!verifiedDbKey.valid) {
             return Response.json(
               { error: "Unauthorized. Invalid or revoked Noctis API key." },
-              { status: 401, headers: { ...CORS_HEADERS, "cache-control": "no-store" } }
+              { status: 401, headers: { ...cors, "cache-control": "no-store" } }
             );
           }
           if (verifiedDbKey.tenantId) {
@@ -1170,9 +1192,17 @@ export const Route = createFileRoute("/api/noctis")({
             if (!quota.allowed) {
               return Response.json(
                 { error: quota.error, upgradeUrl: "/pricing" },
-                { status: 402, headers: { ...CORS_HEADERS, "cache-control": "no-store" } }
+                { status: 402, headers: { ...cors, "cache-control": "no-store" } }
               );
             }
+          }
+        } else if (identity.authMethod === "better_auth_session" || identity.authMethod === "member_cookie") {
+          const quota = await checkAndConsumeTenantQuota(identity.tenantId, "query");
+          if (!quota.allowed) {
+            return Response.json(
+              { error: quota.error, upgradeUrl: "/pricing" },
+              { status: 402, headers: { ...cors, "cache-control": "no-store" } }
+            );
           }
         }
 
@@ -1189,10 +1219,10 @@ export const Route = createFileRoute("/api/noctis")({
             }
           }
           const isValidEnvKey = Boolean(supplied && supplied === requiredKey);
-          if (!sameOrigin && !verifiedDbKey.valid && !isValidEnvKey) {
+          if (!sameOrigin && !verifiedDbKey.valid && !isValidEnvKey && identity.authMethod !== "better_auth_session" && identity.authMethod !== "member_cookie") {
             return Response.json(
               { error: "Unauthorized. Send a valid Bearer token or x-noctis-key header." },
-              { status: 401, headers: { ...CORS_HEADERS, "cache-control": "no-store" } }
+              { status: 401, headers: { ...cors, "cache-control": "no-store" } }
             );
           }
         }

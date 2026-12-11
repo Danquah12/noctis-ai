@@ -66,6 +66,11 @@ import {
   runIndependentFinanceRedTeam,
 } from "./noctis-finance-verifier.server.ts";
 
+import {
+  authorizeDomainApiRequest,
+  getCorsHeadersForRequest,
+} from "./noctis-billing-auth.server.ts";
+
 const CORS_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
@@ -96,7 +101,7 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
 
 export async function handleNoctisFinanceApiRequest(request: Request, splatPath: string): Promise<Response> {
   if (request.method.toUpperCase() === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: getCorsHeadersForRequest(request, "GET, POST, DELETE, OPTIONS", true) });
   }
 
   const clean = (splatPath || "").replace(/^\/+|\/+$/g, "");
@@ -105,7 +110,33 @@ export async function handleNoctisFinanceApiRequest(request: Request, splatPath:
   const routeSegments = segments[0] === "v1" ? segments.slice(1) : segments;
   const routeKey = routeSegments.join("/");
   const method = request.method.toUpperCase();
-  const tenantId = request.headers.get("x-tenant-id")?.trim() || "default";
+  const isPublicRead = method === "GET" && (routeKey === "" || routeKey === "health" || routeKey === "coverage");
+  const authGate = await authorizeDomainApiRequest(request, {
+    quotaKind: method === "POST" ? "query" : undefined,
+    allowPublicReadCors: isPublicRead,
+    scope: "finance",
+  });
+  if (!authGate.ok) {
+    return new Response(
+      JSON.stringify({ status: "error", error: authGate.error, upgradeUrl: authGate.status === 402 ? "/pricing" : undefined }),
+      { status: authGate.status, headers: { "content-type": "application/json; charset=utf-8", ...authGate.corsHeaders, ...authGate.rateLimitHeaders } },
+    );
+  }
+  const resp = await dispatchNoctisFinanceApiRequest(request, clean, version, routeSegments, routeKey, method, authGate.effectiveTenantId);
+  const merged = new Headers(resp.headers);
+  for (const [k, v] of Object.entries(authGate.corsHeaders)) merged.set(k, v);
+  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: merged });
+}
+
+async function dispatchNoctisFinanceApiRequest(
+  request: Request,
+  clean: string,
+  version: string,
+  routeSegments: string[],
+  routeKey: string,
+  method: string,
+  tenantId: string,
+): Promise<Response> {
 
   // --------------------------------------------------------------------------
   // GET /api/finance/v1/health

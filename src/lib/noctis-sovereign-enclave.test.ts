@@ -27,13 +27,13 @@ describe("Noctis Sovereign Air-Gapped Enclave Suite (Option 4)", () => {
     assert.ok(content.includes("cap_drop:\n      - ALL"), "Must drop all kernel capabilities");
   });
 
-  test("verifies public/sw.js offline air-gap interceptor handles network disconnection", () => {
+  test("verifies public/sw.js enforces self-healing cache purge and live-network passthrough", () => {
     const swPath = path.resolve(process.cwd(), "public/sw.js");
     assert.ok(fs.existsSync(swPath), "public/sw.js must exist");
 
     const content = fs.readFileSync(swPath, "utf-8");
-    assert.ok(content.includes("noctis-sovereign-v2"));
-    assert.ok(content.includes("SOVEREIGN_AIRGAP_ACTIVE"));
-    assert.ok(content.includes("X-Noctis-Enclave-Mode"));
+    assert.ok(content.includes("NOCTIS SOVEREIGN SERVICE WORKER SELF-HEAL"));
+    assert.ok(content.includes("caches.delete"));
+    assert.ok(content.includes("self.registration.unregister()"));
   });
 });

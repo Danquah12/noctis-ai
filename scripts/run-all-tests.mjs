@@ -201,13 +201,24 @@ const libTestSuites = [
   "src/lib/nups/nups.test.ts",
   "src/lib/noctis-open-curriculum-1m.test.ts",
   "src/lib/noctis-knowledge-router.test.ts",
+  "src/lib/noctis-billing-auth.test.ts",
+  "src/lib/noctis-artifact.test.ts",
+  "src/lib/noctis-cyber-verifier.test.ts",
+  "src/lib/noctis-swe-verifier.test.ts",
+  "src/lib/noctis-bible-verifier.test.ts",
+  "src/lib/noctis-legal-verifier.test.ts",
+  "src/lib/noctis-finance-verifier.test.ts",
+  "src/lib/noctis-clinical-verifier.test.ts",
+  "src/lib/noctis-science-verifier.test.ts",
+  "src/lib/noctis-sovereign-enclave.test.ts",
+  "src/lib/forge/nasee-routing.test.ts",
 ];
 
 if (scriptTests.length > 0) {
   execFileSync(process.execPath, ["--test", ...scriptTests], { cwd: root, stdio: "inherit" });
 }
 
-execFileSync(process.execPath, ["--experimental-strip-types", "--test", ...libTestSuites], {
+execFileSync(process.execPath, ["--import", "./scripts/at-alias-hook.mjs", "--experimental-strip-types", "--test", ...libTestSuites], {
   cwd: root,
   stdio: "inherit",
 });

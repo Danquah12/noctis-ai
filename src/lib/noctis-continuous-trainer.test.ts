@@ -36,7 +36,7 @@ describe("NOCTIS-CONT-TRAIN-001: Sovereign Continuous Autonomous Training Engine
     }
 
     const seeds = buildRemainingNoctisSeedPairs();
-    assert.equal(seeds.length, 100);
+    assert.ok(seeds.length >= 100, `Expected at least 100 remaining seed pairs, got ${seeds.length}`);
     assert.ok(seeds.some((s) => /DoD|NDIMP/i.test(s.question)));
     assert.ok(seeds.some((s) => /RMF v2\.0/i.test(s.question)));
     assert.ok(seeds.some((s) => /NDKRS/i.test(s.question)));

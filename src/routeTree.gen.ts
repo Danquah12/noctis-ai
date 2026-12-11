@@ -24,6 +24,7 @@ import { Route as LearnRouteImport } from './routes/learn'
 import { Route as LedgerRouteImport } from './routes/ledger'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MarketRouteImport } from './routes/market'
+import { Route as MinistryRouteImport } from './routes/ministry'
 import { Route as MusicRouteImport } from './routes/music'
 import { Route as NewsRouteImport } from './routes/news'
 import { Route as NoctisRouteImport } from './routes/noctis'
@@ -33,8 +34,10 @@ import { Route as PlatformRouteImport } from './routes/platform'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ReelsRouteImport } from './routes/reels'
+import { Route as RmfRouteImport } from './routes/rmf'
 import { Route as SRouteImport } from './routes/s'
 import { Route as StartRouteImport } from './routes/start'
+import { Route as StudioRouteImport } from './routes/studio'
 import { Route as StudyRouteImport } from './routes/study'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as WorkRouteImport } from './routes/work'
@@ -201,6 +204,11 @@ const MarketRoute = MarketRouteImport.update({
   path: '/market',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MinistryRoute = MinistryRouteImport.update({
+  id: '/ministry',
+  path: '/ministry',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MusicRoute = MusicRouteImport.update({
   id: '/music',
   path: '/music',
@@ -246,6 +254,11 @@ const ReelsRoute = ReelsRouteImport.update({
   path: '/reels',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RmfRoute = RmfRouteImport.update({
+  id: '/rmf',
+  path: '/rmf',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SRoute = SRouteImport.update({
   id: '/s',
   path: '/s',
@@ -254,6 +267,11 @@ const SRoute = SRouteImport.update({
 const StartRoute = StartRouteImport.update({
   id: '/start',
   path: '/start',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StudioRoute = StudioRouteImport.update({
+  id: '/studio',
+  path: '/studio',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StudyRoute = StudyRouteImport.update({
@@ -729,6 +747,7 @@ export interface FileRoutesByFullPath {
   '/ledger': typeof LedgerRoute
   '/login': typeof LoginRoute
   '/market': typeof MarketRoute
+  '/ministry': typeof MinistryRoute
   '/music': typeof MusicRoute
   '/news': typeof NewsRoute
   '/noctis': typeof NoctisRoute
@@ -738,8 +757,10 @@ export interface FileRoutesByFullPath {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reels': typeof ReelsRoute
+  '/rmf': typeof RmfRoute
   '/s': typeof SRoute
   '/start': typeof StartRoute
+  '/studio': typeof StudioRoute
   '/study': typeof StudyRoute
   '/terms': typeof TermsRoute
   '/work': typeof WorkRoute
@@ -844,6 +865,7 @@ export interface FileRoutesByTo {
   '/ledger': typeof LedgerRoute
   '/login': typeof LoginRoute
   '/market': typeof MarketRoute
+  '/ministry': typeof MinistryRoute
   '/music': typeof MusicRoute
   '/news': typeof NewsRoute
   '/noctis': typeof NoctisRoute
@@ -853,8 +875,10 @@ export interface FileRoutesByTo {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reels': typeof ReelsRoute
+  '/rmf': typeof RmfRoute
   '/s': typeof SRoute
   '/start': typeof StartRoute
+  '/studio': typeof StudioRoute
   '/study': typeof StudyRoute
   '/terms': typeof TermsRoute
   '/work': typeof WorkRoute
@@ -962,6 +986,7 @@ export interface FileRoutesById {
   '/ledger': typeof LedgerRoute
   '/login': typeof LoginRoute
   '/market': typeof MarketRoute
+  '/ministry': typeof MinistryRoute
   '/music': typeof MusicRoute
   '/news': typeof NewsRoute
   '/noctis': typeof NoctisRoute
@@ -971,8 +996,10 @@ export interface FileRoutesById {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reels': typeof ReelsRoute
+  '/rmf': typeof RmfRoute
   '/s': typeof SRoute
   '/start': typeof StartRoute
+  '/studio': typeof StudioRoute
   '/study': typeof StudyRoute
   '/terms': typeof TermsRoute
   '/work': typeof WorkRoute
@@ -1082,6 +1109,7 @@ export interface FileRouteTypes {
     | '/ledger'
     | '/login'
     | '/market'
+    | '/ministry'
     | '/music'
     | '/news'
     | '/noctis'
@@ -1091,8 +1119,10 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reels'
+    | '/rmf'
     | '/s'
     | '/start'
+    | '/studio'
     | '/study'
     | '/terms'
     | '/work'
@@ -1197,6 +1227,7 @@ export interface FileRouteTypes {
     | '/ledger'
     | '/login'
     | '/market'
+    | '/ministry'
     | '/music'
     | '/news'
     | '/noctis'
@@ -1206,8 +1237,10 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reels'
+    | '/rmf'
     | '/s'
     | '/start'
+    | '/studio'
     | '/study'
     | '/terms'
     | '/work'
@@ -1314,6 +1347,7 @@ export interface FileRouteTypes {
     | '/ledger'
     | '/login'
     | '/market'
+    | '/ministry'
     | '/music'
     | '/news'
     | '/noctis'
@@ -1323,8 +1357,10 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reels'
+    | '/rmf'
     | '/s'
     | '/start'
+    | '/studio'
     | '/study'
     | '/terms'
     | '/work'
@@ -1433,6 +1469,7 @@ export interface RootRouteChildren {
   LedgerRoute: typeof LedgerRoute
   LoginRoute: typeof LoginRoute
   MarketRoute: typeof MarketRoute
+  MinistryRoute: typeof MinistryRoute
   MusicRoute: typeof MusicRoute
   NewsRoute: typeof NewsRoute
   NoctisRoute: typeof NoctisRoute
@@ -1442,8 +1479,10 @@ export interface RootRouteChildren {
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
   ReelsRoute: typeof ReelsRoute
+  RmfRoute: typeof RmfRoute
   SRoute: typeof SRoute
   StartRoute: typeof StartRoute
+  StudioRoute: typeof StudioRoute
   StudyRoute: typeof StudyRoute
   TermsRoute: typeof TermsRoute
   WorkRoute: typeof WorkRoute
@@ -1586,6 +1625,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MarketRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/ministry': {
+      id: '/ministry'
+      path: '/ministry'
+      fullPath: '/ministry'
+      preLoaderRoute: typeof MinistryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/music': {
       id: '/music'
       path: '/music'
@@ -1649,6 +1695,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ReelsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/rmf': {
+      id: '/rmf'
+      path: '/rmf'
+      fullPath: '/rmf'
+      preLoaderRoute: typeof RmfRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/s': {
       id: '/s'
       path: '/s'
@@ -1661,6 +1714,13 @@ declare module '@tanstack/react-router' {
       path: '/start'
       fullPath: '/start'
       preLoaderRoute: typeof StartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/studio': {
+      id: '/studio'
+      path: '/studio'
+      fullPath: '/studio'
+      preLoaderRoute: typeof StudioRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/study': {
@@ -2479,6 +2539,7 @@ const rootRouteChildren: RootRouteChildren = {
   LedgerRoute: LedgerRoute,
   LoginRoute: LoginRoute,
   MarketRoute: MarketRoute,
+  MinistryRoute: MinistryRoute,
   MusicRoute: MusicRoute,
   NewsRoute: NewsRoute,
   NoctisRoute: NoctisRoute,
@@ -2488,8 +2549,10 @@ const rootRouteChildren: RootRouteChildren = {
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
   ReelsRoute: ReelsRoute,
+  RmfRoute: RmfRoute,
   SRoute: SRoute,
   StartRoute: StartRoute,
+  StudioRoute: StudioRoute,
   StudyRoute: StudyRoute,
   TermsRoute: TermsRoute,
   WorkRoute: WorkRoute,

@@ -59,6 +59,15 @@ function PricingPage() {
   const [status, setStatus] = useState<BillingStatusPayload | null>(null);
   const [newKeyLabel, setNewKeyLabel] = useState("");
   const [mintedSecret, setMintedSecret] = useState<string | null>(null);
+  const [testKeyInput, setTestKeyInput] = useState("");
+  const [verifyKeyResult, setVerifyKeyResult] = useState<string | null>(null);
+  const [consultOpen, setConsultOpen] = useState(false);
+  const [consultName, setConsultName] = useState("");
+  const [consultEmail, setConsultEmail] = useState("");
+  const [consultOrg, setConsultOrg] = useState("");
+  const [consultMsg, setConsultMsg] = useState("");
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [highlightTier, setHighlightTier] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ text: string; tone: "info" | "error" | "success" } | null>(null);
   const [busyTier, setBusyTier] = useState<string | null>(null);
 
@@ -80,8 +89,91 @@ function PricingPage() {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const checkout = params.get("checkout");
+    const tier = params.get("tier");
+    if (tier) setHighlightTier(tier);
+    if (checkout === "success") {
+      setBanner({
+        tone: "success",
+        text: `Checkout confirmed${tier ? ` for ${tier.toUpperCase()}` : ""}! Your Expedite Consults LLC / Noctis AI subscription & increased quotas are active.`,
+      });
+    } else if (checkout === "canceled") {
+      setBanner({
+        tone: "info",
+        text: "Stripe checkout was canceled — no charges were made. You can select any plan below whenever ready.",
+      });
+    }
     void loadAll();
   }, []);
+
+  const handlePortal = async () => {
+    setPortalBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/billing/portal", { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.portalUrl) {
+        window.location.href = json.portalUrl;
+        return;
+      }
+      setBanner({
+        tone: res.status === 503 || res.status === 400 ? "info" : "error",
+        text: json.error || `Billing portal unavailable (HTTP ${res.status})`,
+      });
+    } catch {
+      setBanner({ tone: "error", text: "Network error opening Stripe Customer Portal." });
+    } finally {
+      setPortalBusy(false);
+    }
+  };
+
+  const handleVerifyKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = testKeyInput.trim();
+    if (!token) return;
+    setVerifyKeyResult("Checking SHA-256 signature…");
+    try {
+      const res = await fetch("/api/billing/verify-key", {
+        headers: { "x-noctis-key": token },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.valid) {
+        setVerifyKeyResult(`VALID (${json.planTier}) · Tenant ${json.tenantId} · ${json.usage?.queriesUsed ?? 0}/${json.usage?.plan?.monthlyQueryQuota ?? 0} queries`);
+      } else {
+        setVerifyKeyResult(`REJECTED (HTTP ${res.status}): ${json.error || "Invalid or revoked API key"}`);
+      }
+    } catch {
+      setVerifyKeyResult("Network error testing API key.");
+    }
+  };
+
+  const handleConsultSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    const res = await fetch("/api/billing/consult", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: consultName,
+        email: consultEmail,
+        organization: consultOrg,
+        track: "RMF & Enterprise Compliance Concierge",
+        message: consultMsg,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner({ tone: "error", text: json.error || `Inquiry error (HTTP ${res.status})` });
+      return;
+    }
+    setBanner({
+      tone: "success",
+      text: `Concierge request logged (${json.referenceId}). Delivery status: ${json.emailDeliveryStatus}. Our engineering team replies from hello@dstrike.app.`,
+    });
+    setConsultOpen(false);
+    setConsultMsg("");
+  };
 
   const handleCheckout = async (tier: string) => {
     if (tier === "free") return;
@@ -148,7 +240,16 @@ function PricingPage() {
             <ArrowLeft className="size-3.5" />
             Back to Noctis Workspace
           </Link>
-          <div className="flex items-center gap-4 text-xs">
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <Link to="/rmf" className="text-cyan-300 hover:text-white hover:underline">
+              RMF & SWE Suite
+            </Link>
+            <Link to="/ministry" className="text-amber-300 hover:text-white hover:underline">
+              Ministry Studio
+            </Link>
+            <Link to="/studio" className="text-indigo-300 hover:text-white hover:underline">
+              Artifact Studio
+            </Link>
             <Link to="/terms" className="text-slate-400 hover:text-white hover:underline">
               Terms of Service
             </Link>
@@ -222,9 +323,11 @@ function PricingPage() {
               <div
                 key={p.tier}
                 className={`flex flex-col justify-between rounded-2xl border p-5 ${
-                  p.tier === "studio"
-                    ? "border-blue-500/60 bg-slate-900/95 shadow-lg shadow-blue-950/40"
-                    : "border-slate-800 bg-slate-900/70"
+                  highlightTier === p.tier
+                    ? "border-emerald-400 bg-slate-900/95 shadow-lg shadow-emerald-950/40"
+                    : p.tier === "studio"
+                      ? "border-blue-500/60 bg-slate-900/95 shadow-lg shadow-blue-950/40"
+                      : "border-slate-800 bg-slate-900/70"
                 }`}
               >
                 <div className="space-y-3">
@@ -280,13 +383,66 @@ function PricingPage() {
               Need executive deliverables fast? Our engineers use Noctis internally to deliver your 20-slide executive deck, 100-finding live-formula Excel POA&M tracker, 12-column vulnerability PDF, and SP 800-53A evidence roadmap in days.
             </p>
           </div>
-          <a
-            href="mailto:hello@dstrike.app?subject=Expedite%20Consults%20LLC%20-%20Concierge%20RMF%20Assessment"
-            className="shrink-0 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500"
-          >
-            Book Consult Pilot
-          </a>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setConsultOpen((v) => !v)}
+              className="rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              Request Concierge Pilot
+            </button>
+            <a
+              href="mailto:hello@dstrike.app?subject=Expedite%20Consults%20LLC%20-%20Concierge%20RMF%20Assessment"
+              className="rounded-xl border border-indigo-400/40 bg-slate-900/80 px-4 py-2.5 text-xs font-semibold text-indigo-200 hover:bg-slate-800"
+            >
+              Email Directly
+            </a>
+          </div>
         </section>
+
+        {consultOpen && (
+          <form onSubmit={(e) => void handleConsultSubmit(e)} className="grid grid-cols-1 gap-3 rounded-2xl border border-indigo-500/40 bg-slate-900/90 p-5 sm:grid-cols-3">
+            <input
+              type="text"
+              required
+              value={consultName}
+              onChange={(e) => setConsultName(e.target.value)}
+              placeholder="Your Name"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="email"
+              required
+              value={consultEmail}
+              onChange={(e) => setConsultEmail(e.target.value)}
+              placeholder="Work Email"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="text"
+              value={consultOrg}
+              onChange={(e) => setConsultOrg(e.target.value)}
+              placeholder="Organization / Agency"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              required
+              rows={2}
+              value={consultMsg}
+              onChange={(e) => setConsultMsg(e.target.value)}
+              placeholder="Scope summary (e.g., 100-finding RMF POA&M + 20-slide ATO briefing + GitHub PR gate)…"
+              className="sm:col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+            <div className="sm:col-span-3 flex justify-end gap-2">
+              <button type="button" onClick={() => setConsultOpen(false)} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300">
+                Cancel
+              </button>
+              <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">
+                Submit Pilot Request
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Tenant Usage & SHA-256 API Keys */}
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -316,6 +472,17 @@ function PricingPage() {
                     <span>Generated Binary Artifacts</span>
                     <span className="font-mono">{status.usage.artifactsUsed} / {status.usage.plan.monthlyArtifactQuota}</span>
                   </div>
+                </div>
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={portalBusy}
+                    onClick={() => void handlePortal()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-60"
+                  >
+                    <CreditCard className="size-3.5 text-blue-400" />
+                    {portalBusy ? "Opening Billing Portal…" : "Manage / Cancel Subscription"}
+                  </button>
                 </div>
               </div>
             ) : (
@@ -380,6 +547,26 @@ function PricingPage() {
                 </div>
               ))}
             </div>
+            <form onSubmit={(e) => void handleVerifyKey(e)} className="border-t border-slate-800 pt-3 space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={testKeyInput}
+                  onChange={(e) => setTestKeyInput(e.target.value)}
+                  placeholder="Paste noctis_live_… token to verify live"
+                  className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  Verify API Key
+                </button>
+              </div>
+              {verifyKeyResult && (
+                <p className="font-mono text-[11px] text-cyan-300">{verifyKeyResult}</p>
+              )}
+            </form>
           </div>
         </section>
 

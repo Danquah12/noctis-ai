@@ -82,8 +82,13 @@ const ALLOWED_FORMATS = new Set<ArtifactFileFormat>([
   "zip",
 ]);
 
-function jsonRes(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: CORS_HEADERS });
+import {
+  authorizeDomainApiRequest,
+  getCorsHeadersForRequest,
+} from "./noctis-billing-auth.server.ts";
+
+function jsonRes(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return Response.json(body, { status, headers: { "cache-control": "no-store", ...extraHeaders } });
 }
 
 function parseArtifactPath(pathname: string): string[] {
@@ -94,12 +99,48 @@ function parseArtifactPath(pathname: string): string[] {
 
 export async function handleNoctisArtifactsRequest(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, {
+      status: 204,
+      headers: getCorsHeadersForRequest(request, "GET, POST, PATCH, DELETE, OPTIONS", true),
+    });
   }
 
   const url = new URL(request.url);
   const segs = parseArtifactPath(url.pathname);
-  const tenantId = (request.headers.get("x-tenant-id") || url.searchParams.get("tenant") || "default").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "default";
+  const isArtifactMutation =
+    (request.method === "POST" &&
+      ["generate", "ingest", "ministry-package", "enterprise-package", "generate-canonical-pair", "generate-fillable-pdf", "generate-landscape-table", ""].includes(segs[0] || "")) ||
+    (request.method === "PATCH") ||
+    (request.method === "POST" && ["convert", "export", "regenerate", "restore"].includes(segs[1] || ""));
+  const isPublicRead = request.method === "GET" && (segs[1] === "download" || segs[1] === "preview" || segs[0] === "jobs");
+
+  const authGate = await authorizeDomainApiRequest(request, {
+    quotaKind: isArtifactMutation ? "artifact" : undefined,
+    allowPublicReadCors: isPublicRead,
+    scope: "artifacts",
+  });
+  if (!authGate.ok) {
+    return jsonRes(
+      { ok: false, error: authGate.error, upgradeUrl: authGate.status === 402 ? "/pricing" : undefined },
+      authGate.status,
+      { ...authGate.corsHeaders, ...authGate.rateLimitHeaders },
+    );
+  }
+
+  const resp = await dispatchNoctisArtifactsRequest(request, url, segs, authGate.effectiveTenantId, authGate.corsHeaders);
+  const merged = new Headers(resp.headers);
+  for (const [k, v] of Object.entries(authGate.corsHeaders)) merged.set(k, v);
+  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: merged });
+}
+
+async function dispatchNoctisArtifactsRequest(
+  request: Request,
+  url: URL,
+  segs: string[],
+  effectiveTenantId: string,
+  CORS_HEADERS: Record<string, string>,
+): Promise<Response> {
+  const tenantId = effectiveTenantId.replace(/[^a-zA-Z0-9_:-]/g, "").slice(0, 64) || "default";
 
   // 1. POST /api/artifacts/generate
   if (request.method === "POST" && (segs[0] === "generate" || segs.length === 0)) {

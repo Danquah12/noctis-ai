@@ -2,8 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {
+  authorizeDomainApiRequest,
   checkAndConsumeTenantQuota,
+  checkRateLimit,
+  clearRateLimitBucketsForTest,
   EXPEDITE_CONSULTS_ENTITY,
+  getCorsHeadersForRequest,
   getOrCreateBillingTenant,
   hashApiKeySecret,
   issueTenantApiKey,
@@ -14,6 +18,9 @@ import {
   verifyStripeWebhookSignature,
 } from "./noctis-billing-auth.server.ts";
 import { handleNoctisBillingRequest } from "./noctis-billing-api.server.ts";
+import { handleNoctisCyberApiRequest } from "./noctis-cyber-api.server.ts";
+import { handleNoctisSweApiRequest, verifyGitHubWebhookSignature } from "./noctis-swe-api.server.ts";
+import { sendTransactionalEmail } from "./noctis-notifications.server.ts";
 
 describe("NOCTIS COMMERCIAL BILLING — SHA-256 API Keys, Quotas, Stripe Webhook & Expedite Consults LLC", () => {
   it("Exposes Expedite Consults LLC entity metadata and plan catalog via /api/billing/plans", async () => {
@@ -144,5 +151,192 @@ describe("NOCTIS COMMERCIAL BILLING — SHA-256 API Keys, Quotas, Stripe Webhook
     const j = (await sameOrigin.json()) as { entity: { legalName: string }; identity: { planTier: string } };
     assert.equal(j.entity.legalName, "Expedite Consults LLC");
     assert.equal(j.identity.planTier, "free");
+  });
+
+  it("Enforces sliding-window rate limits (429), strict CORS allowlisting, and anti-spoofing tenant isolation", async () => {
+    clearRateLimitBucketsForTest();
+    const bucket = `test-bucket-${crypto.randomUUID().slice(0, 8)}`;
+    for (let i = 0; i < 3; i++) {
+      assert.equal(checkRateLimit(bucket, 3, 60_000).allowed, true);
+    }
+    const blocked = checkRateLimit(bucket, 3, 60_000);
+    assert.equal(blocked.allowed, false);
+    assert.ok(blocked.retryAfterSec >= 1);
+
+    // Malicious Origin MUST NOT be reflected
+    const evilCors = getCorsHeadersForRequest(
+      new Request("https://www.dstrike.app/api/cyber/v1/cvss", { headers: { origin: "https://evil-attacker.example" } }),
+    );
+    assert.equal(evilCors["access-control-allow-origin"], "https://www.dstrike.app");
+
+    // Allowlisted Origin is permitted with credentials
+    const goodCors = getCorsHeadersForRequest(
+      new Request("https://www.dstrike.app/api/cyber/v1/cvss", { headers: { origin: "https://www.dstrike.app" } }),
+    );
+    assert.equal(goodCors["access-control-allow-origin"], "https://www.dstrike.app");
+    assert.equal(goodCors["access-control-allow-credentials"], "true");
+
+    // In strict production, anonymous x-tenant-id spoofing CANNOT assume another tenant's identity
+    const spoofed = await authorizeDomainApiRequest(
+      new Request("https://www.dstrike.app/api/cyber/v1/cvss", {
+        method: "POST",
+        headers: { "x-tenant-id": "victim-enterprise", "x-forwarded-for": "198.51.100.77" },
+      }),
+      { strictProduction: true, scope: "test-spoof" },
+    );
+    assert.equal(spoofed.ok, true);
+    if (spoofed.ok) {
+      assert.notEqual(spoofed.effectiveTenantId, "victim-enterprise");
+      assert.ok(spoofed.effectiveTenantId.startsWith("public-ip:"));
+    }
+
+    // Invalid bearer token rejected with 401 across domain APIs
+    const badCyber = await handleNoctisCyberApiRequest(
+      new Request("https://www.dstrike.app/api/cyber/v1/cvss", {
+        method: "POST",
+        headers: { "x-noctis-key": "noctis_live_fake_invalid", "content-type": "application/json" },
+        body: JSON.stringify({ vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H" }),
+      }),
+      "v1/cvss",
+    );
+    assert.equal(badCyber.status, 401);
+  });
+
+  it("Gated /api/billing/admin/summary, /api/billing/verify-key, /api/billing/consult & notifications adapter", async () => {
+    const tid = `adm-${crypto.randomUUID().slice(0, 8)}`;
+    const issued = await issueTenantApiKey({ tenantId: tid, label: "Verify Key Probe" });
+    assert.equal(issued.ok, true);
+    if (!issued.ok) return;
+
+    const verifyOk = await handleNoctisBillingRequest(
+      new Request("https://www.dstrike.app/api/billing/verify-key", {
+        headers: { "x-noctis-key": issued.plaintextToken },
+      }),
+      "verify-key",
+    );
+    assert.equal(verifyOk.status, 200);
+    const vJson = (await verifyOk.json()) as { valid: boolean; tenantId: string };
+    assert.equal(vJson.valid, true);
+    assert.equal(vJson.tenantId, tid);
+
+    // Non-admin user key receives 403 on admin/summary
+    const nonAdmin = await handleNoctisBillingRequest(
+      new Request("https://www.dstrike.app/api/billing/admin/summary", {
+        headers: { "x-noctis-key": issued.plaintextToken },
+      }),
+      "admin/summary",
+    );
+    assert.equal(nonAdmin.status, 403);
+
+    // Admin NOCTIS_API_KEY succeeds cleanly
+    const prevAdminKey = process.env.NOCTIS_API_KEY;
+    process.env.NOCTIS_API_KEY = "test-admin-secret-expedite";
+    try {
+      const adminOk = await handleNoctisBillingRequest(
+        new Request("https://www.dstrike.app/api/billing/admin/summary", {
+          headers: { "x-noctis-key": "test-admin-secret-expedite" },
+        }),
+        "admin/summary",
+      );
+      assert.equal(adminOk.status, 200);
+      const aJson = (await adminOk.json()) as { entity: { legalName: string }; totalTenants: number };
+      assert.equal(aJson.entity.legalName, "Expedite Consults LLC");
+      assert.ok(aJson.totalTenants >= 1);
+    } finally {
+      if (prevAdminKey === undefined) delete process.env.NOCTIS_API_KEY;
+      else process.env.NOCTIS_API_KEY = prevAdminKey;
+    }
+
+    // Consult inquiry & email adapter fail honestly when RESEND_API_KEY is unset
+    const prevResend = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    try {
+      const emailRes = await sendTransactionalEmail({
+        to: "buyer@example.org",
+        subject: "Test",
+        html: "<p>Hi</p>",
+        text: "Hi",
+      });
+      assert.equal(emailRes.sent, false);
+      assert.equal(emailRes.status, "EMAIL_PROVIDER_NOT_CONFIGURED");
+
+      const consultRes = await handleNoctisBillingRequest(
+        new Request("https://www.dstrike.app/api/billing/consult", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.42" },
+          body: JSON.stringify({
+            name: "Jane CISO",
+            email: "jane@agency.gov",
+            organization: "Federal Pilot",
+            message: "Need RMF package",
+          }),
+        }),
+        "consult",
+      );
+      assert.equal(consultRes.status, 201);
+      const cJson = (await consultRes.json()) as { ok: boolean; referenceId: string; emailDeliveryStatus: string };
+      assert.equal(cJson.ok, true);
+      assert.ok(cJson.referenceId.startsWith("CONSULT-"));
+      assert.equal(cJson.emailDeliveryStatus, "EMAIL_PROVIDER_NOT_CONFIGURED");
+    } finally {
+      if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend;
+    }
+  });
+
+  it("Exports valid NIST OSCAL 1.1.2 JSON & enforces HMAC-SHA256 GitHub PR webhook gate", async () => {
+    // 1. NIST OSCAL 1.1.2 Export
+    const oscalRes = await handleNoctisCyberApiRequest(
+      new Request("https://www.dstrike.app/api/cyber/v1/oscal/export", { method: "GET" }),
+      "v1/oscal/export",
+    );
+    assert.equal(oscalRes.status, 200);
+    const oscalJson = (await oscalRes.json()) as {
+      "oscal-version": string;
+      "assessment-results": { results: Array<{ findings: unknown[] }> };
+      "plan-of-action-and-milestones": { "poam-items": unknown[] };
+    };
+    assert.equal(oscalJson["oscal-version"], "1.1.2");
+    assert.ok(oscalJson["assessment-results"].results[0]!.findings.length >= 1);
+    assert.ok(oscalJson["plan-of-action-and-milestones"]["poam-items"].length >= 1);
+
+    // 2. GitHub Webhook PR Gate (fail-closed + HMAC-SHA256 + SQLi block)
+    const ghSecret = "ghsec_test_expedite_987";
+    const prevGhSecret = process.env.GITHUB_WEBHOOK_SECRET;
+    process.env.GITHUB_WEBHOOK_SECRET = ghSecret;
+    try {
+      const vulnBody = JSON.stringify({
+        repository: { full_name: "expedite-consults/enclave-app" },
+        pull_request: { number: 42 },
+        code: 'const sql = "SELECT * FROM users WHERE id = \'" + req.query.id + "\'";',
+        sql: "DROP TABLE audit_logs;",
+      });
+      const sig = `sha256=${crypto.createHmac("sha256", ghSecret).update(vulnBody, "utf8").digest("hex")}`;
+      assert.equal(verifyGitHubWebhookSignature(vulnBody, sig, ghSecret), true);
+
+      const badSigRes = await handleNoctisSweApiRequest(
+        new Request("https://www.dstrike.app/api/swe/v1/github/webhook", {
+          method: "POST",
+          headers: { "x-hub-signature-256": "sha256=deadbeef" },
+          body: vulnBody,
+        }),
+        "v1/github/webhook",
+      );
+      assert.equal(badSigRes.status, 401);
+
+      const blockedPr = await handleNoctisSweApiRequest(
+        new Request("https://www.dstrike.app/api/swe/v1/github/webhook", {
+          method: "POST",
+          headers: { "x-hub-signature-256": sig, "x-github-event": "pull_request" },
+          body: vulnBody,
+        }),
+        "v1/github/webhook",
+      );
+      assert.equal(blockedPr.status, 422);
+      const prJson = (await blockedPr.json()) as { gateConclusion: string };
+      assert.equal(prJson.gateConclusion, "BLOCKED");
+    } finally {
+      if (prevGhSecret === undefined) delete process.env.GITHUB_WEBHOOK_SECRET;
+      else process.env.GITHUB_WEBHOOK_SECRET = prevGhSecret;
+    }
   });
 });

@@ -21,6 +21,11 @@ import {
 import { verifyScriptureResponse } from "./noctis-bible-verifier.server.ts";
 import { evaluateExegesisCompletion, planQuestionAwareBiblicalEvidence } from "./noctis-bible-exegesis.ts";
 
+import {
+  authorizeDomainApiRequest,
+  getCorsHeadersForRequest,
+} from "./noctis-billing-auth.server.ts";
+
 const CORS_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
@@ -42,13 +47,40 @@ async function readJson(req: Request): Promise<Record<string, unknown>> {
 }
 
 export async function handleNoctisBibleApiRequest(request: Request, splatPath: string): Promise<Response> {
-  if (request.method.toUpperCase() === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (request.method.toUpperCase() === "OPTIONS") {
+    return new Response(null, { status: 204, headers: getCorsHeadersForRequest(request, "GET, POST, DELETE, OPTIONS", true) });
+  }
   const clean = (splatPath || "").replace(/^\/+|\/+$/g, "");
   const segs = clean ? clean.split("/").filter(Boolean) : [];
   const routeSegs = segs[0] === "v1" ? segs.slice(1) : segs;
   const routeKey = routeSegs.join("/");
   const method = request.method.toUpperCase();
-  const tenantId = request.headers.get("x-tenant-id")?.trim() || "default";
+  const isPublicRead = method === "GET" && (routeKey === "" || routeKey === "health" || routeKey === "coverage");
+  const authGate = await authorizeDomainApiRequest(request, {
+    quotaKind: method === "POST" ? "query" : undefined,
+    allowPublicReadCors: isPublicRead,
+    scope: "bible",
+  });
+  if (!authGate.ok) {
+    return new Response(
+      JSON.stringify({ status: "error", error: authGate.error, upgradeUrl: authGate.status === 402 ? "/pricing" : undefined }),
+      { status: authGate.status, headers: { "content-type": "application/json; charset=utf-8", ...authGate.corsHeaders, ...authGate.rateLimitHeaders } },
+    );
+  }
+  const resp = await dispatchNoctisBibleApiRequest(request, clean, routeSegs, routeKey, method, authGate.effectiveTenantId);
+  const merged = new Headers(resp.headers);
+  for (const [k, v] of Object.entries(authGate.corsHeaders)) merged.set(k, v);
+  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: merged });
+}
+
+async function dispatchNoctisBibleApiRequest(
+  request: Request,
+  clean: string,
+  routeSegs: string[],
+  routeKey: string,
+  method: string,
+  tenantId: string,
+): Promise<Response> {
 
   if (method === "GET" && (routeKey === "" || routeKey === "health")) {
     return jsonRes({ status: "ok", service: "NOCTIS-BIBLE", apiVersion: "v1", enginesCount: NOCTIS_BIBLE_15_ENGINES.length, schemasCount: NOCTIS_BIBLE_16_SCHEMAS.length });

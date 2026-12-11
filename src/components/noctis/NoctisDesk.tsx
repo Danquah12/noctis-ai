@@ -9920,6 +9920,11 @@ export function NoctisDesk() {
                   <Sparkles className="size-3.5 text-blue-400 shrink-0" />
                   <span>Plans, Billing & API Keys</span>
                 </a>
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-[11px] text-zinc-400">
+                  <a href="/rmf" className="hover:text-cyan-300 underline">RMF Desk</a>
+                  <a href="/ministry" className="hover:text-amber-300 underline">Ministry</a>
+                  <a href="/studio" className="hover:text-indigo-300 underline">Artifact Studio</a>
+                </div>
                 <div className="flex items-center justify-between px-2.5 py-1 text-[11px] text-zinc-500">
                   <a href="/terms" className="hover:text-zinc-300 underline">
                     Terms

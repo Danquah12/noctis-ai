@@ -313,6 +313,32 @@ export async function persistArtifact(record: StoredNoctisArtifact, changeNote: 
     try {
       const pool = getPool();
       if (pool) {
+        if (process.env.BLOB_READ_WRITE_TOKEN?.trim() && record.binaryBase64) {
+          try {
+            const bytes = Buffer.from(record.binaryBase64, "base64");
+            const blobRes = await fetch(
+              `https://blob.vercel-storage.com/noctis-artifacts/${encodeURIComponent(record.id)}/${encodeURIComponent(record.fileName)}`,
+              {
+                method: "PUT",
+                headers: {
+                  authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN.trim()}`,
+                  "x-content-type": record.mimeType,
+                  "x-add-random-suffix": "0",
+                },
+                body: bytes,
+                signal: AbortSignal.timeout(5000),
+              },
+            );
+            if (blobRes.ok) {
+              const blobJson = (await blobRes.json()) as { url?: string };
+              if (blobJson.url) {
+                record.meta = { ...record.meta, blobUrl: blobJson.url, objectStorage: "VERCEL_BLOB" };
+              }
+            }
+          } catch {
+            /* Keep Postgres + memory binaryBase64 fallback */
+          }
+        }
         await pool.query(
           `INSERT INTO noctis_artifacts (
             id, job_id, tenant_id, user_id, title, domain, format, file_name, mime_type,
@@ -697,6 +723,32 @@ async function updateArtifactShareTokenOnly(id: string, sharedToken: string | nu
     try {
       const pool = getPool();
       if (pool) {
+        if (process.env.BLOB_READ_WRITE_TOKEN?.trim() && record.binaryBase64) {
+          try {
+            const bytes = Buffer.from(record.binaryBase64, "base64");
+            const blobRes = await fetch(
+              `https://blob.vercel-storage.com/noctis-artifacts/${encodeURIComponent(record.id)}/${encodeURIComponent(record.fileName)}`,
+              {
+                method: "PUT",
+                headers: {
+                  authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN.trim()}`,
+                  "x-content-type": record.mimeType,
+                  "x-add-random-suffix": "0",
+                },
+                body: bytes,
+                signal: AbortSignal.timeout(5000),
+              },
+            );
+            if (blobRes.ok) {
+              const blobJson = (await blobRes.json()) as { url?: string };
+              if (blobJson.url) {
+                record.meta = { ...record.meta, blobUrl: blobJson.url, objectStorage: "VERCEL_BLOB" };
+              }
+            }
+          } catch {
+            /* Keep Postgres + memory binaryBase64 fallback */
+          }
+        }
         await pool.query(
           `UPDATE noctis_artifacts SET shared_token = $2, updated_at = $3 WHERE id = $1`,
           [id, sharedToken, updatedAt],
@@ -925,6 +977,32 @@ export async function deleteStoredArtifact(id: string): Promise<boolean> {
     try {
       const pool = getPool();
       if (pool) {
+        if (process.env.BLOB_READ_WRITE_TOKEN?.trim() && record.binaryBase64) {
+          try {
+            const bytes = Buffer.from(record.binaryBase64, "base64");
+            const blobRes = await fetch(
+              `https://blob.vercel-storage.com/noctis-artifacts/${encodeURIComponent(record.id)}/${encodeURIComponent(record.fileName)}`,
+              {
+                method: "PUT",
+                headers: {
+                  authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN.trim()}`,
+                  "x-content-type": record.mimeType,
+                  "x-add-random-suffix": "0",
+                },
+                body: bytes,
+                signal: AbortSignal.timeout(5000),
+              },
+            );
+            if (blobRes.ok) {
+              const blobJson = (await blobRes.json()) as { url?: string };
+              if (blobJson.url) {
+                record.meta = { ...record.meta, blobUrl: blobJson.url, objectStorage: "VERCEL_BLOB" };
+              }
+            }
+          } catch {
+            /* Keep Postgres + memory binaryBase64 fallback */
+          }
+        }
         await pool.query(`DELETE FROM noctis_artifact_versions WHERE artifact_id = $1`, [id]);
         await pool.query(`DELETE FROM noctis_artifacts WHERE id = $1`, [id]);
         return true;

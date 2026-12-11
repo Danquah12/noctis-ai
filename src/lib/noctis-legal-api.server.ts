@@ -94,6 +94,11 @@ import {
   NOCTIS_LEGAL_GOVERNANCE_SAFEGUARDS,
 } from "./noctis-legal-schema.server.ts";
 
+import {
+  authorizeDomainApiRequest,
+  getCorsHeadersForRequest,
+} from "./noctis-billing-auth.server.ts";
+
 const CORS_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
@@ -117,18 +122,40 @@ function parseLegalSegs(pathname: string): string[] {
 
 export async function handleNoctisLegalApiRequest(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: getCorsHeadersForRequest(request, "GET, POST, PATCH, DELETE, OPTIONS", true) });
   }
 
   const url = new URL(request.url);
   const segs = parseLegalSegs(url.pathname);
   const correlationId = request.headers.get("x-correlation-id") || `LEG-${randomUUID().slice(0, 10).toUpperCase()}`;
-  const tenantId =
-    (request.headers.get("x-tenant-id") || url.searchParams.get("tenant") || "default")
-      .replace(/[^a-zA-Z0-9_-]/g, "")
-      .slice(0, 48) || "default";
-
   const actionPath = segs.join("/").toLowerCase();
+  const isPublicRead = request.method === "GET" && (actionPath === "health" || actionPath === "" || actionPath === "coverage");
+
+  const authGate = await authorizeDomainApiRequest(request, {
+    quotaKind: request.method === "POST" ? "query" : undefined,
+    allowPublicReadCors: isPublicRead,
+    scope: "legal",
+  });
+  if (!authGate.ok) {
+    return Response.json(
+      { ok: false, error: authGate.error, correlationId, upgradeUrl: authGate.status === 402 ? "/pricing" : undefined },
+      { status: authGate.status, headers: { ...authGate.corsHeaders, ...authGate.rateLimitHeaders, "x-correlation-id": correlationId } },
+    );
+  }
+  const resp = await dispatchNoctisLegalApiRequest(request, segs, correlationId, actionPath, authGate.effectiveTenantId);
+  const merged = new Headers(resp.headers);
+  for (const [k, v] of Object.entries(authGate.corsHeaders)) merged.set(k, v);
+  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: merged });
+}
+
+async function dispatchNoctisLegalApiRequest(
+  request: Request,
+  segs: string[],
+  correlationId: string,
+  actionPath: string,
+  effectiveTenantId: string,
+): Promise<Response> {
+  const tenantId = effectiveTenantId.replace(/[^a-zA-Z0-9_:-]/g, "").slice(0, 64) || "default";
 
   // 1. GET /api/legal/v1/health
   if (request.method === "GET" && (actionPath === "health" || actionPath === "")) {
