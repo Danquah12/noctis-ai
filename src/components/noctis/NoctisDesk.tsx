@@ -9907,6 +9907,28 @@ export function NoctisDesk() {
                   <span>Clear Chat History</span>
                 </button>
               </div>
+              <div className="my-1.5 border-t border-white/10" />
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Expedite Consults LLC
+              </div>
+              <div className="space-y-0.5">
+                <a
+                  href="/pricing"
+                  onClick={() => setWorkspaceMenuOpen(false)}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs text-blue-300 hover:bg-blue-500/15 hover:text-white transition text-left"
+                >
+                  <Sparkles className="size-3.5 text-blue-400 shrink-0" />
+                  <span>Plans, Billing &amp; API Keys</span>
+                </a>
+                <div className="flex items-center justify-between px-2.5 py-1 text-[11px] text-zinc-500">
+                  <a href="/terms" className="hover:text-zinc-300 underline">
+                    Terms
+                  </a>
+                  <a href="/privacy" className="hover:text-zinc-300 underline">
+                    Privacy
+                  </a>
+                </div>
+              </div>
             </div>
           </>
         ) : null}

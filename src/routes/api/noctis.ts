@@ -1155,6 +1155,27 @@ export const Route = createFileRoute("/api/noctis")({
         const bearerKey = authHeader.replace(/^Bearer\s+/i, "").trim();
         const supplied = request.headers.get("x-noctis-key") || bearerKey || "";
 
+        let verifiedDbKey: { valid: boolean; tenantId?: string } = { valid: false };
+        if (supplied.startsWith("noctis_live_")) {
+          const { verifyApiKeyToken, checkAndConsumeTenantQuota } = await import("@/lib/noctis-billing-auth.server");
+          verifiedDbKey = await verifyApiKeyToken(supplied);
+          if (!verifiedDbKey.valid) {
+            return Response.json(
+              { error: "Unauthorized. Invalid or revoked Noctis API key." },
+              { status: 401, headers: { ...CORS_HEADERS, "cache-control": "no-store" } }
+            );
+          }
+          if (verifiedDbKey.tenantId) {
+            const quota = await checkAndConsumeTenantQuota(verifiedDbKey.tenantId, "query");
+            if (!quota.allowed) {
+              return Response.json(
+                { error: quota.error, upgradeUrl: "/pricing" },
+                { status: 402, headers: { ...CORS_HEADERS, "cache-control": "no-store" } }
+              );
+            }
+          }
+        }
+
         if (requiredKey) {
           const site = request.headers.get("sec-fetch-site");
           const origin = request.headers.get("origin");
@@ -1167,8 +1188,8 @@ export const Route = createFileRoute("/api/noctis")({
               sameOrigin = false;
             }
           }
-          const isSovereignKey = supplied.startsWith("noctis_live_") || supplied === requiredKey;
-          if (!sameOrigin && !isSovereignKey && supplied !== requiredKey) {
+          const isValidEnvKey = Boolean(supplied && supplied === requiredKey);
+          if (!sameOrigin && !verifiedDbKey.valid && !isValidEnvKey) {
             return Response.json(
               { error: "Unauthorized. Send a valid Bearer token or x-noctis-key header." },
               { status: 401, headers: { ...CORS_HEADERS, "cache-control": "no-store" } }

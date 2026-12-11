@@ -24,14 +24,22 @@ function PrivacyPage() {
           </div>
           <h1 className="text-2xl font-bold text-white">Noctis & Vibe Connect Privacy Notice</h1>
           <p className="text-sm text-zinc-400">
-            Effective November 26, 2026 · Operated exclusively at dstrike.app
+            Effective November 26, 2026 · Operated by <strong className="text-zinc-200">Expedite Consults LLC</strong> at dstrike.app
           </p>
         </header>
 
         <section className="space-y-3 rounded-2xl border border-white/10 bg-[#10181c] p-6 text-sm leading-relaxed">
           <h2 className="text-base font-semibold text-white">1. Independent Platform Identity</h2>
           <p className="text-zinc-300">
-            <strong>dstrike.app</strong> (Noctis & Vibe Connect) is an independent software engineering workspace, learning desk, and peer-to-peer WebRTC communication platform. We are not affiliated with, endorsed by, or impersonating any third-party payment provider, cybersecurity vendor, carrier, or government agency. All domain telemetry, cybersecurity simulations, and engineering sandboxes are self-contained educational and engineering tools.
+            <strong>dstrike.app</strong> (Noctis AI &amp; Vibe Connect), operated by <strong>Expedite Consults LLC</strong>, is an independent software engineering workspace, verified artifact generator, learning desk, and peer-to-peer WebRTC communication platform. We are not affiliated with, endorsed by, or impersonating any third-party payment provider, cybersecurity vendor, carrier, or government agency. All domain telemetry, cybersecurity simulations, and engineering sandboxes are decision-support and engineering tools. See our{" "}
+            <Link to="/terms" className="text-emerald-300 underline">
+              Terms of Service
+            </Link>{" "}
+            and{" "}
+            <Link to="/pricing" className="text-emerald-300 underline">
+              Plans &amp; Pricing
+            </Link>
+            .
           </p>
 
           <h2 className="pt-2 text-base font-semibold text-white">2. End-to-End Encrypted Messaging & Peer-to-Peer Calling</h2>

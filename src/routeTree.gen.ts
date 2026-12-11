@@ -30,11 +30,13 @@ import { Route as NoctisRouteImport } from './routes/noctis'
 import { Route as OpeningsRouteImport } from './routes/openings'
 import { Route as PathsRouteImport } from './routes/paths'
 import { Route as PlatformRouteImport } from './routes/platform'
+import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ReelsRouteImport } from './routes/reels'
 import { Route as SRouteImport } from './routes/s'
 import { Route as StartRouteImport } from './routes/start'
 import { Route as StudyRouteImport } from './routes/study'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as WorkRouteImport } from './routes/work'
 import { Route as YouRouteImport } from './routes/you'
 import { Route as ApiCallRoomRouteImport } from './routes/api/call-room'
@@ -81,6 +83,7 @@ import { Route as UUsernameRouteImport } from './routes/u.$username'
 import { Route as ApiArtifactsSplatRouteImport } from './routes/api/artifacts.$'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiBibleSplatRouteImport } from './routes/api/bible.$'
+import { Route as ApiBillingSplatRouteImport } from './routes/api/billing.$'
 import { Route as ApiClinicalSplatRouteImport } from './routes/api/clinical.$'
 import { Route as ApiCyberSplatRouteImport } from './routes/api/cyber.$'
 import { Route as ApiFinanceSplatRouteImport } from './routes/api/finance.$'
@@ -228,6 +231,11 @@ const PlatformRoute = PlatformRouteImport.update({
   path: '/platform',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PricingRoute = PricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
@@ -251,6 +259,11 @@ const StartRoute = StartRouteImport.update({
 const StudyRoute = StudyRouteImport.update({
   id: '/study',
   path: '/study',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkRoute = WorkRouteImport.update({
@@ -481,6 +494,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 const ApiBibleSplatRoute = ApiBibleSplatRouteImport.update({
   id: '/api/bible/$',
   path: '/api/bible/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBillingSplatRoute = ApiBillingSplatRouteImport.update({
+  id: '/api/billing/$',
+  path: '/api/billing/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiClinicalSplatRoute = ApiClinicalSplatRouteImport.update({
@@ -717,11 +735,13 @@ export interface FileRoutesByFullPath {
   '/openings': typeof OpeningsRoute
   '/paths': typeof PathsRoute
   '/platform': typeof PlatformRoute
+  '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reels': typeof ReelsRoute
   '/s': typeof SRoute
   '/start': typeof StartRoute
   '/study': typeof StudyRoute
+  '/terms': typeof TermsRoute
   '/work': typeof WorkRoute
   '/you': typeof YouRoute
   '/api/call-room': typeof ApiCallRoomRoute
@@ -768,6 +788,7 @@ export interface FileRoutesByFullPath {
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bible/$': typeof ApiBibleSplatRoute
+  '/api/billing/$': typeof ApiBillingSplatRoute
   '/api/clinical/$': typeof ApiClinicalSplatRoute
   '/api/cyber/$': typeof ApiCyberSplatRoute
   '/api/finance/$': typeof ApiFinanceSplatRoute
@@ -829,11 +850,13 @@ export interface FileRoutesByTo {
   '/openings': typeof OpeningsRoute
   '/paths': typeof PathsRoute
   '/platform': typeof PlatformRoute
+  '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reels': typeof ReelsRoute
   '/s': typeof SRoute
   '/start': typeof StartRoute
   '/study': typeof StudyRoute
+  '/terms': typeof TermsRoute
   '/work': typeof WorkRoute
   '/you': typeof YouRoute
   '/api/call-room': typeof ApiCallRoomRoute
@@ -879,6 +902,7 @@ export interface FileRoutesByTo {
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bible/$': typeof ApiBibleSplatRoute
+  '/api/billing/$': typeof ApiBillingSplatRoute
   '/api/clinical/$': typeof ApiClinicalSplatRoute
   '/api/cyber/$': typeof ApiCyberSplatRoute
   '/api/finance/$': typeof ApiFinanceSplatRoute
@@ -944,11 +968,13 @@ export interface FileRoutesById {
   '/openings': typeof OpeningsRoute
   '/paths': typeof PathsRoute
   '/platform': typeof PlatformRoute
+  '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reels': typeof ReelsRoute
   '/s': typeof SRoute
   '/start': typeof StartRoute
   '/study': typeof StudyRoute
+  '/terms': typeof TermsRoute
   '/work': typeof WorkRoute
   '/you': typeof YouRoute
   '/api/call-room': typeof ApiCallRoomRoute
@@ -995,6 +1021,7 @@ export interface FileRoutesById {
   '/api/artifacts/$': typeof ApiArtifactsSplatRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bible/$': typeof ApiBibleSplatRoute
+  '/api/billing/$': typeof ApiBillingSplatRoute
   '/api/clinical/$': typeof ApiClinicalSplatRoute
   '/api/cyber/$': typeof ApiCyberSplatRoute
   '/api/finance/$': typeof ApiFinanceSplatRoute
@@ -1061,11 +1088,13 @@ export interface FileRouteTypes {
     | '/openings'
     | '/paths'
     | '/platform'
+    | '/pricing'
     | '/privacy'
     | '/reels'
     | '/s'
     | '/start'
     | '/study'
+    | '/terms'
     | '/work'
     | '/you'
     | '/api/call-room'
@@ -1112,6 +1141,7 @@ export interface FileRouteTypes {
     | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/bible/$'
+    | '/api/billing/$'
     | '/api/clinical/$'
     | '/api/cyber/$'
     | '/api/finance/$'
@@ -1173,11 +1203,13 @@ export interface FileRouteTypes {
     | '/openings'
     | '/paths'
     | '/platform'
+    | '/pricing'
     | '/privacy'
     | '/reels'
     | '/s'
     | '/start'
     | '/study'
+    | '/terms'
     | '/work'
     | '/you'
     | '/api/call-room'
@@ -1223,6 +1255,7 @@ export interface FileRouteTypes {
     | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/bible/$'
+    | '/api/billing/$'
     | '/api/clinical/$'
     | '/api/cyber/$'
     | '/api/finance/$'
@@ -1287,11 +1320,13 @@ export interface FileRouteTypes {
     | '/openings'
     | '/paths'
     | '/platform'
+    | '/pricing'
     | '/privacy'
     | '/reels'
     | '/s'
     | '/start'
     | '/study'
+    | '/terms'
     | '/work'
     | '/you'
     | '/api/call-room'
@@ -1338,6 +1373,7 @@ export interface FileRouteTypes {
     | '/api/artifacts/$'
     | '/api/auth/$'
     | '/api/bible/$'
+    | '/api/billing/$'
     | '/api/clinical/$'
     | '/api/cyber/$'
     | '/api/finance/$'
@@ -1403,11 +1439,13 @@ export interface RootRouteChildren {
   OpeningsRoute: typeof OpeningsRoute
   PathsRoute: typeof PathsRoute
   PlatformRoute: typeof PlatformRoute
+  PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
   ReelsRoute: typeof ReelsRoute
   SRoute: typeof SRoute
   StartRoute: typeof StartRoute
   StudyRoute: typeof StudyRoute
+  TermsRoute: typeof TermsRoute
   WorkRoute: typeof WorkRoute
   YouRoute: typeof YouRoute
   ApiCallRoomRoute: typeof ApiCallRoomRoute
@@ -1422,6 +1460,7 @@ export interface RootRouteChildren {
   ApiArtifactsSplatRoute: typeof ApiArtifactsSplatRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBibleSplatRoute: typeof ApiBibleSplatRoute
+  ApiBillingSplatRoute: typeof ApiBillingSplatRoute
   ApiClinicalSplatRoute: typeof ApiClinicalSplatRoute
   ApiCyberSplatRoute: typeof ApiCyberSplatRoute
   ApiFinanceSplatRoute: typeof ApiFinanceSplatRoute
@@ -1589,6 +1628,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/pricing': {
+      id: '/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof PricingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/privacy': {
       id: '/privacy'
       path: '/privacy'
@@ -1622,6 +1668,13 @@ declare module '@tanstack/react-router' {
       path: '/study'
       fullPath: '/study'
       preLoaderRoute: typeof StudyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/work': {
@@ -1944,6 +1997,13 @@ declare module '@tanstack/react-router' {
       path: '/api/bible/$'
       fullPath: '/api/bible/$'
       preLoaderRoute: typeof ApiBibleSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/billing/$': {
+      id: '/api/billing/$'
+      path: '/api/billing/$'
+      fullPath: '/api/billing/$'
+      preLoaderRoute: typeof ApiBillingSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/clinical/$': {
@@ -2425,11 +2485,13 @@ const rootRouteChildren: RootRouteChildren = {
   OpeningsRoute: OpeningsRoute,
   PathsRoute: PathsRoute,
   PlatformRoute: PlatformRoute,
+  PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
   ReelsRoute: ReelsRoute,
   SRoute: SRoute,
   StartRoute: StartRoute,
   StudyRoute: StudyRoute,
+  TermsRoute: TermsRoute,
   WorkRoute: WorkRoute,
   YouRoute: YouRoute,
   ApiCallRoomRoute: ApiCallRoomRoute,
@@ -2444,6 +2506,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiArtifactsSplatRoute: ApiArtifactsSplatRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBibleSplatRoute: ApiBibleSplatRoute,
+  ApiBillingSplatRoute: ApiBillingSplatRoute,
   ApiClinicalSplatRoute: ApiClinicalSplatRoute,
   ApiCyberSplatRoute: ApiCyberSplatRoute,
   ApiFinanceSplatRoute: ApiFinanceSplatRoute,
