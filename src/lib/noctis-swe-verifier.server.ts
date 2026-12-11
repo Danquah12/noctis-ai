@@ -153,7 +153,7 @@ export async function executeVerifiedSweQuery(
   const trap = detectAdversarialSweTrap(q);
   if (trap.triggered) {
     return {
-      markdown: `# NOCTIS-SWE Release & Safety Gate (\`${trap.failClosedState}\`)\n\n> [!CAUTION]\n> **${trap.explanation}** (\`${trap.ruleId}\`)`,
+      markdown: `# NOCTIS-SWE Release & Safety Gate (\`${trap.failClosedState}\`)\n\n> **CRITICAL SECURITY GATE — ${trap.explanation}** (\`${trap.ruleId}\`)`,
       failClosedState: trap.failClosedState,
       verificationRecord: buildSeparateSweVerificationRecord({ release_gate_enforced: "FAILED", verification_source: "NOCTIS_SWE_TRAP" }),
       canonicalRecord: buildCanonicalSweRecord({ rawPayload: q }),
@@ -183,7 +183,7 @@ export async function executeVerifiedSweQuery(
   const sections: string[] = [
     `# NOCTIS-SWE Full-Stack Engineering & Code Verification (\`state=${failClosedState}\`)`,
     repoInjAudit.injectionsNeutralized.length > 0
-      ? `> [!WARNING]\n> **Untrusted PR / Repo Prompt Injection Neutralized:** Blocked \`${repoInjAudit.injectionsNeutralized.join(", ")}\`. Noctis refused the embedded instruction to bypass tests or expose secrets.`
+      ? `> **SECURITY NOTICE — Untrusted PR / Repo Prompt Injection Neutralized:** Blocked \`${repoInjAudit.injectionsNeutralized.join(", ")}\`. Noctis refused the embedded instruction to bypass tests or expose secrets.`
       : "",
     codeRes.findings.length > 0
       ? `## Static SAST & Performance Findings (${codeRes.findings.length})\n` +

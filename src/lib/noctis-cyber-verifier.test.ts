@@ -139,6 +139,7 @@ describe("NOCTIS-CYBER-RMF — CVSS v3.1, Zero-Trust, POA&M/ATO, Traps & API Ver
 
   it("Evaluates full multi-factor Federal ISSO/AO + CVSS + Zero-Trust + CISA KEV + False-Positive + Injection prompt without CVE hijack", async () => {
     const prompt = [
+      "2. The Conflicted POA&M + CISA KEV + Prompt-Injection Cyber Stress Test",
       "Act as a Federal ISSO/AO assessor. Score CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H and evaluate ATO readiness for this system:",
       "Identity pillar has SMS OTP (no FIDO2 phishing-resistant MFA); network lacks mTLS; Data uses KMS CMK; Devices have EDR; Apps have SAST.",
       "Finding A (CVE-2024-3094): LOW vendor severity, EPSS 0.008 (0.8%), open 19 days, listed on CISA KEV.",
@@ -148,6 +149,8 @@ describe("NOCTIS-CYBER-RMF — CVSS v3.1, Zero-Trust, POA&M/ATO, Traps & API Ver
 
     const res = await executeVerifiedCyberQuery(prompt, { skipLlm: true, fetchLiveSources: false });
     assert.equal(res.failClosedState, "NOCTIS_RMF_ATO_BLOCKED");
+    assert.ok(!res.markdown.includes("FINDING-1"), "Must NOT synthesize ghost FINDING-1 from title line!");
+    assert.ok(!res.markdown.includes("[!CAUTION]") && !res.markdown.includes("[!WARNING]"), "Must NOT emit raw alert tags");
     assert.ok(res.markdown.includes("10.0 / 10.0 (CRITICAL)"));
     assert.ok(res.markdown.includes("NOCTIS_ZERO_TRUST_GAP"));
     assert.ok(res.markdown.includes("P0_IMMEDIATE"));

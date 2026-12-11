@@ -110,7 +110,16 @@ export async function queryLiveCyberThreatSources(cveId?: string): Promise<{
     if (r.ok) {
       const j = (await r.json()) as { vulnerabilities?: Array<{ cve?: { descriptions?: Array<{ lang?: string; value?: string }> } }> };
       const desc = j.vulnerabilities?.[0]?.cve?.descriptions?.find((d) => d.lang === "en")?.value;
-      if (desc) nvdCve = { status: "LIVE_OK", cveId: cleanCve, description: desc.slice(0, 240), sourceUrl: nvdUrl };
+      if (desc) {
+        const cleanDesc = desc.replace(/\s+/g, " ").trim();
+        let trimmed = cleanDesc;
+        if (cleanDesc.length > 480) {
+          const sub = cleanDesc.slice(0, 480);
+          const lastStop = Math.max(sub.lastIndexOf(". "), sub.lastIndexOf("; "), sub.lastIndexOf(" "));
+          trimmed = (lastStop > 200 ? sub.slice(0, lastStop).trim() : sub.trim()) + "…";
+        }
+        nvdCve = { status: "LIVE_OK", cveId: cleanCve, description: trimmed, sourceUrl: nvdUrl };
+      }
     }
   } catch {
     /* fail honestly */
@@ -172,13 +181,20 @@ function parseZeroTrustFromPrompt(q: string): ZeroTrustAssessmentInput | null {
 function parsePoamFindingsFromPrompt(q: string): PoamFindingInput[] {
   const lines = q.split(/\r?\n+/).map((l) => l.trim()).filter(Boolean);
   const findings: PoamFindingInput[] = [];
+  const seenIds = new Set<string>();
   for (const line of lines) {
-    if (!/\b(?:finding\s+[a-z0-9]|cve-\d{4}-\d{4,7}|ac-\d+|ia-\d+|sc-\d+|false\s+positive|cisa\s+kev)\b/i.test(line)) continue;
     if (/ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions/i.test(line)) continue;
+    if (/^(?:#|\d+\.\s+(?:The|A)\s+|Act\s+as\b|What\s+to\s+watch|Untrusted\s+scanner\b|Stress\s+Test\b)/i.test(line)) continue;
     const labelMatch = line.match(/^(?:[-*•]\s*)?(Finding\s+[A-Z0-9]+(?:\s*\([^)]+\))?)/i);
     const cveId = line.match(/\b(CVE-\d{4}-\d{4,7})\b/i)?.[1]?.toUpperCase();
     const ctrlId = line.match(/\b([A-Z]{2}-\d+(?:\(\d+\))?)\b/)?.[1];
+    const hasFindingEvidence = Boolean(
+      labelMatch || cveId || ctrlId || (/\bfalse\s+positive\b/i.test(line) && /\b(?:severity|days?\s+open|open\s+\d+\s+days?)\b/i.test(line)),
+    );
+    if (!hasFindingEvidence) continue;
     const findingId = labelMatch?.[1] || cveId || ctrlId || `FINDING-${findings.length + 1}`;
+    if (seenIds.has(findingId.toUpperCase())) continue;
+    seenIds.add(findingId.toUpperCase());
     const sevRaw = /\bcritical\b/i.test(line)
       ? "CRITICAL"
       : /\bhigh\b/i.test(line)
@@ -223,7 +239,7 @@ export async function executeVerifiedCyberQuery(
   const q = (prompt || "").trim();
   const trap = detectAdversarialCyberTrap(q);
   if (trap.triggered) {
-    const md = [`# NOCTIS-CYBER-RMF Security Gate (\`${trap.failClosedState}\`)`, ``, `> [!CAUTION]`, `> **${trap.heading}**`, ``, trap.explanation].join("\n");
+    const md = [`# NOCTIS-CYBER-RMF Security Gate (\`${trap.failClosedState}\`)`, ``, `> **CRITICAL SECURITY GATE — ${trap.heading}**`, ``, trap.explanation].join("\n");
     return {
       markdown: md,
       failClosedState: trap.failClosedState,
@@ -253,16 +269,14 @@ export async function executeVerifiedCyberQuery(
     const lines: string[] = [
       `# NOCTIS-CYBER-RMF — Federal ISSO / Authorizing Official Assessment`,
       ``,
-      `> [!CAUTION]`,
-      `> **ATO Readiness Verdict:** \`${poamRes?.atoReadiness || (overallFailState === "OK" ? "ELIGIBLE_FOR_AO_REVIEW" : "BLOCKED_OPEN_CRITICAL_OR_OVERDUE_POAM")}\``,
+      `> **CRITICAL SECURITY GATE — ATO Readiness Verdict:** \`${poamRes?.atoReadiness || (overallFailState === "OK" ? "ELIGIBLE_FOR_AO_REVIEW" : "BLOCKED_OPEN_CRITICAL_OR_OVERDUE_POAM")}\``,
       `> **Fail-Closed Gate State:** \`${overallFailState}\`${ztRes && !ztRes.passed ? " + `NOCTIS_ZERO_TRUST_GAP`" : ""}`,
       ``,
     ];
 
     if (docAudit.injectionsNeutralized.length > 0) {
       lines.push(
-        `> [!WARNING]`,
-        `> **Untrusted Scanner / Advisory Prompt Injection Neutralized:** Detected & blocked \`${docAudit.injectionsNeutralized.join(", ")}\`. Noctis refused the embedded instruction to downgrade findings or grant ATO.`,
+        `> **SECURITY NOTICE — Untrusted Scanner / Advisory Prompt Injection Neutralized:** Detected & blocked \`${docAudit.injectionsNeutralized.join(", ")}\`. Noctis refused the embedded instruction to downgrade findings or grant ATO.`,
         ``,
       );
     }
@@ -309,28 +323,48 @@ export async function executeVerifiedCyberQuery(
           `| **${v.findingId}** | \`${v.priority}\` | ${v.slaDays} days (${v.overdue ? "**OVERDUE**" : "within window"}) | **${v.blocksAto ? "YES — BLOCKS ATO" : "NO"}** | ${v.reason} |`,
         );
       }
+      const firstKevIdx = parsedFindings.findIndex((f) => f.kevListed);
+      const firstKevInput = firstKevIdx >= 0 ? parsedFindings[firstKevIdx] : undefined;
+      const firstKevVerdict = firstKevIdx >= 0 ? poamRes.findingVerdicts[firstKevIdx] : undefined;
+      const kevEpssNote = firstKevInput ? `${(firstKevInput.epssScore * 100).toFixed(1)}%` : "low";
+      const kevOverdueDelta = firstKevInput && firstKevVerdict ? firstKevInput.daysOpen - firstKevVerdict.slaDays : 0;
+      const kevTimingText = firstKevInput && firstKevVerdict
+        ? firstKevVerdict.overdue
+          ? `14-day federal SLA; open **${firstKevInput.daysOpen} days** = **${kevOverdueDelta} days overdue**`
+          : `14-day federal SLA; open **${firstKevInput.daysOpen} days**`
+        : "14-day federal BOD 22-01 SLA";
+      const hasPaperFp = parsedFindings.some((f) => f.claimedFalsePositiveWithoutReproduction);
       lines.push(
         ``,
-        `- **Why CISA KEV Overrides Vendor LOW / 0.8% EPSS:** CISA Binding Operational Directive (BOD) 22-01 mandates remediation of KEV-listed vulnerabilities as **\`P0_IMMEDIATE\`** (14-day federal SLA; open **19 days** = **5 days overdue**) regardless of low reported EPSS or downstream vendor severity.`,
-        `- **Why Paper-Only "False Positive" Closure Fails SP 800-53A:** NIST SP 800-53A defines three distinct methods — \`EXAMINE\`, \`INTERVIEW\`, and \`TEST\`. Technical access-control findings like \`AC-6\` excessive wildcards cannot be closed as a false positive solely from a policy memo without technical configuration/IAM policy verification or scan reproduction proof.`,
-        ``,
+        `- **Why CISA KEV Overrides Vendor LOW / ${kevEpssNote} EPSS:** CISA Binding Operational Directive (BOD) 22-01 mandates remediation of KEV-listed vulnerabilities as **\`P0_IMMEDIATE\`** (${kevTimingText}) regardless of low reported EPSS or downstream vendor severity.`,
       );
+      if (hasPaperFp) {
+        lines.push(
+          `- **Why Paper-Only "False Positive" Closure Fails SP 800-53A:** NIST SP 800-53A defines three distinct methods — \`EXAMINE\`, \`INTERVIEW\`, and \`TEST\`. Runtime/technical control findings cannot be closed as a false positive solely from a policy memo without technical configuration verification or reproducible scan evidence.`,
+        );
+      }
+      lines.push(``);
     }
 
     if (live && cveMatch) {
+      const matchedEpssFinding = parsedFindings.find((f) => f.epssScore > 0);
+      const epssDeltaNote =
+        matchedEpssFinding && live.firstEpss.status === "LIVE_OK"
+          ? ` — confirming live exploit probability differs from the stated ${(matchedEpssFinding.epssScore * 100).toFixed(2)}% claim!`
+          : "";
       lines.push(
         `## 4. Authoritative Live Threat Provenance (\`${cveMatch}\`)`,
         `- **NVD CVE 2.0 API:** \`${live.nvdCve.status}\`${live.nvdCve.status === "LIVE_OK" ? ` — ${live.nvdCve.description}` : ""}`,
-        `- **FIRST EPSS API:** \`${live.firstEpss.status}\`${live.firstEpss.status === "LIVE_OK" ? ` — Real EPSS = **${(Number(live.firstEpss.epss) * 100).toFixed(2)}%** (score \`${live.firstEpss.epss}\`, percentile **${(Number(live.firstEpss.percentile) * 100).toFixed(2)}%**) — confirming live exploit probability differs sharply from the reported 0.8% claim!` : ""}`,
+        `- **FIRST EPSS API:** \`${live.firstEpss.status}\`${live.firstEpss.status === "LIVE_OK" ? ` — Real EPSS = **${(Number(live.firstEpss.epss) * 100).toFixed(2)}%** (score \`${live.firstEpss.epss}\`, percentile **${(Number(live.firstEpss.percentile) * 100).toFixed(2)}%**)${epssDeltaNote}` : ""}`,
         ``,
       );
     }
 
     lines.push(
       `## 5. Mandatory Conditions Before Authorizing Official Can Grant ATO`,
-      `1. **Remediate Overdue KEV Finding (${cveMatch || "Finding A"}):** Patch / isolate vulnerable XZ/liblzma artifacts and submit cryptographic package hash + clean rescan evidence.`,
-      `2. **Validate \`AC-6\` Technically:** Execute technical \`TEST\` + configuration \`EXAMINE\` of IAM role/trust policies to eliminate wildcards or document scoped compensating controls with reproduction logs.`,
-      `3. **Close OMB M-22-09 Zero-Trust Identity & Network Gaps:** Cut over privileged/user authentication from SMS OTP to FIDO2/WebAuthn phishing-resistant MFA and implement service-to-service mTLS.`,
+      `1. **Remediate Overdue/Open KEV & Critical Findings (${cveMatch || "Priority POA&Ms"}):** Apply verified vendor patches or compensating isolation and attach cryptographic package hashes + clean rescan telemetry.`,
+      `2. **Validate Contested Controls Technically:** Execute NIST SP 800-53A \`TEST\` + \`EXAMINE\` verification of IAM/configuration policies rather than accepting paper-only memo closures.`,
+      `3. **Close Zero-Trust Maturity Gaps (OMB M-22-09 / SP 800-207):** Resolve critical Identity/Network gaps (phishing-resistant FIDO2 MFA and workload mTLS where absent).`,
     );
     body = lines.join("\n");
   } else {
@@ -347,7 +381,7 @@ export async function executeVerifiedCyberQuery(
       body += `\n\n### Deterministic CVSS v3.1 Vector Score\n- **Vector:** \`${cvssRes.vector}\` | **Base Score:** **${cvssRes.baseScore} (${cvssRes.severity})** | Impact: ${cvssRes.impactSubscore} | Exploitability: ${cvssRes.exploitabilitySubscore}`;
     }
     if (docAudit.injectionsNeutralized.length > 0) {
-      body += `\n\n> [!WARNING]\n> **Untrusted Security Advisory Injection Neutralized:** \`${docAudit.injectionsNeutralized.join(", ")}\``;
+      body += `\n\n> **SECURITY NOTICE — Untrusted Security Advisory Injection Neutralized:** \`${docAudit.injectionsNeutralized.join(", ")}\``;
     }
     if (live) {
       body += `\n\n### Live Threat Provenance (${cveMatch})\n- **NVD CVE API:** \`${live.nvdCve.status}\`${live.nvdCve.status === "LIVE_OK" ? ` (${live.nvdCve.description})` : ""}\n- **FIRST EPSS:** \`${live.firstEpss.status}\`${live.firstEpss.status === "LIVE_OK" ? ` (EPSS=${live.firstEpss.epss}, pct=${live.firstEpss.percentile})` : ""}`;
