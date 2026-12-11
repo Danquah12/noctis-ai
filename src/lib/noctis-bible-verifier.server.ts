@@ -97,12 +97,35 @@ function detectAlteredQuotations(
   // Extract candidate quotation spans: blockquotes (`> ...`) and double/curly quoted strings (>= 22 chars)
   const candidates: string[] = [];
   for (const m of responseMarkdown.matchAll(/(?:^|\n)>\s*([^\n]{18,})/g)) {
-    candidates.push(m[1]!.trim());
+    // Sermon formatting commonly prefixes a verbatim verse with a bold reference,
+    // e.g. a bold chapter:verse label. The reference is metadata, not quoted
+    // prose; retaining it makes an exact quotation look like a word substitution
+    // when this candidate is compared with every verse in the retrieved chapter.
+    const candidate = m[1]!
+      .replace(/^\s*(?:\*\*)?\d{1,3}:\d{1,3}(?:[-–]\d{1,3})?(?:\*\*)?\s*/, "")
+      .trim();
+    if (candidate.length >= 18) candidates.push(candidate);
   }
   for (const m of responseMarkdown.matchAll(/[“"]([^”"\n]{22,260})[”"]/g)) {
     candidates.push(m[1]!.trim());
   }
   if (candidates.length === 0) return findings;
+
+  // A candidate that exactly matches any retrieved canonical verse must not be
+  // compared as a possible mutation of every *other* verse. This matters when
+  // adjacent verses share common wording: cross-comparing an exact quote against
+  // a near-identical neighbour otherwise produces a false positive.
+  const exactCanonicalCandidates = new Set(
+    candidates.filter((candidate) => {
+      const normalizedCandidate = normalizeForMatch(candidate);
+      return canonicalPool.some((verse) => {
+        const normalizedCanonical = normalizeForMatch(verse.text);
+        return normalizedCanonical.length >= 12 &&
+          (normalizedCandidate.includes(normalizedCanonical) ||
+            normalizedCanonical.includes(normalizedCandidate));
+      });
+    }),
+  );
 
   for (const v of canonicalPool) {
     const normCanon = normalizeForMatch(v.text);
@@ -111,6 +134,7 @@ function detectAlteredQuotations(
     const canonSet = new Set(canonWords);
 
     for (const cand of candidates) {
+      if (exactCanonicalCandidates.has(cand)) continue;
       const normCand = normalizeForMatch(cand);
       if (!normCand || normCand.includes(normCanon) || normCanon.includes(normCand)) continue;
       const candWords = normCand.split(" ").filter(Boolean);
