@@ -7,6 +7,7 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   FileText,
   FolderArchive,
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -156,7 +158,7 @@ export function NoctisArtifactWorkspace({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editDraft, setEditDraft] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
-  const [activeDrawer, setActiveDrawer] = useState<"versions" | "library" | "brand" | null>(null);
+  const [activeDrawer, setActiveDrawer] = useState<"versions" | "library" | "brand" | "audit" | null>(null);
   const [versions, setVersions] = useState<ArtifactVersionItem[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -183,15 +185,48 @@ export function NoctisArtifactWorkspace({
   const [diffResult, setDiffResult] = useState<{
     fromVersion: number;
     toVersion: number;
+    fromSha256?: string;
+    toSha256?: string;
     addedLines: number;
     removedLines: number;
+    unchangedLines?: number;
     lines: Array<{ type: "context" | "add" | "remove"; line: string }>;
+  } | null>(null);
+  const [diffFromVersion, setDiffFromVersion] = useState<number | null>(null);
+  const [diffToVersion, setDiffToVersion] = useState<number | null>(null);
+  const [previewMode, setPreviewMode] = useState<"studio" | "text">("studio");
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [auditReport, setAuditReport] = useState<{
+    valid: boolean;
+    sha256: string;
+    sizeBytes: number;
+    actualPageCount?: number;
+    actualSlideCount?: number;
+    actualWorksheetCount?: number;
+    actualFormulaCount?: number;
+    securityPassed?: boolean;
+    validationAxes?: Record<string, { status: string; detail: string }>;
+    checks?: Array<{ name: string; passed: boolean; detail: string }>;
+  } | null>(null);
+  const [syncingCanonicalPair, setSyncingCanonicalPair] = useState(false);
+  const [canonicalPairResult, setCanonicalPairResult] = useState<{
+    parityReport?: {
+      valid?: boolean;
+      status?: string;
+      docxWordCount?: number;
+      pdfWordCount?: number;
+      pdfPageCount?: number;
+      wordOverlapRatio?: number;
+    };
+    docx?: { fileName: string; sizeBytes: number; base64Content: string };
+    pdf?: { fileName: string; sizeBytes: number; base64Content: string };
   } | null>(null);
   const [buildingMinistryZip, setBuildingMinistryZip] = useState(false);
 
   const showVersions = activeDrawer === "versions";
   const showLibrary = activeDrawer === "library";
   const showBrandStudio = activeDrawer === "brand";
+  const showAudit = activeDrawer === "audit";
 
   const notify = (text: string, tone: "info" | "success" | "error" = "info") => {
     setStatusMsg({ text, tone });
@@ -213,6 +248,10 @@ export function NoctisArtifactWorkspace({
     setSlideIdx(0);
     setIsEditing(false);
     setDiffResult(null);
+    setDiffFromVersion(null);
+    setDiffToVersion(null);
+    setAuditReport(null);
+    setCanonicalPairResult(null);
     setLoading(true);
     fetch(active.previewUrl)
       .then(async (r) => {
@@ -367,6 +406,8 @@ export function NoctisArtifactWorkspace({
   };
 
   const handleLoadDiff = async (fromV: number, toV: number) => {
+    setDiffFromVersion(fromV);
+    setDiffToVersion(toV);
     try {
       const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/diff?from=${fromV}&to=${toV}`);
       const data = await res.json().catch(() => ({}));
@@ -377,6 +418,85 @@ export function NoctisArtifactWorkspace({
       setDiffResult(data.diff);
     } catch {
       notify("Could not compute version diff.", "error");
+    }
+  };
+
+  const triggerBase64Download = (fileName: string, mime: string, b64: string) => {
+    try {
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i += 1) bytes[i] = binStr.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+      notify(`Download decode failed for ${fileName}`, "error");
+    }
+  };
+
+  const handleRunAudit = async () => {
+    const next = !showAudit;
+    setActiveDrawer(next ? "audit" : null);
+    if (!next) return;
+    setLoadingAudit(true);
+    try {
+      const res = await fetch(`/api/artifacts/${encodeURIComponent(active.id)}/validate`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.validation) {
+        notify(`Audit failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
+      }
+      setAuditReport(data.validation);
+    } catch {
+      notify("Could not run binary integrity audit.", "error");
+    } finally {
+      setLoadingAudit(false);
+    }
+  };
+
+  const handleSyncCanonicalPair = async () => {
+    setSyncingCanonicalPair(true);
+    setActiveDrawer("audit");
+    notify("Generating canonical single-model Word + PDF pair & verifying parity…", "info");
+    try {
+      const res = await fetch("/api/artifacts/generate-canonical-pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: active.title,
+          markdown: sourceContent || previewText,
+          pageCount: active.pageCount,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        notify(`Canonical pair sync failed: ${data?.error || `HTTP ${res.status}`}`, "error");
+        return;
+      }
+      setCanonicalPairResult({
+        parityReport: data.parityReport,
+        docx: data.docx,
+        pdf: data.pdf,
+      });
+      if (data.docx?.validation && !auditReport) {
+        setAuditReport(data.docx.validation);
+      }
+      notify(
+        data.parityReport?.valid
+          ? "Canonical DOCX + PDF pair synchronized (Parity PASS)"
+          : "Canonical DOCX + PDF generated — review parity report",
+        "success",
+      );
+    } catch {
+      notify("Canonical DOCX + PDF sync failed.", "error");
+    } finally {
+      setSyncingCanonicalPair(false);
     }
   };
 
@@ -946,6 +1066,27 @@ export function NoctisArtifactWorkspace({
         )}
         <button
           type="button"
+          onClick={() => void handleRunAudit()}
+          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ${
+            showAudit ? "bg-emerald-600 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+          }`}
+          title="Inspect 5-axis verification, XLSX formula audit, AcroForm count & SHA-256"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" /> Audit
+        </button>
+        {(active.format === "docx" || active.format === "pdf" || active.format === "md") && (
+          <button
+            type="button"
+            disabled={syncingCanonicalPair}
+            onClick={() => void handleSyncCanonicalPair()}
+            className="inline-flex items-center gap-1 rounded-lg bg-cyan-600/25 border border-cyan-500/40 px-2.5 py-1.5 font-medium text-cyan-200 hover:bg-cyan-600/40 disabled:opacity-50"
+            title="Build synchronized single-model DOCX + PDF pair and verify parity"
+          >
+            <GitCompare className="h-3.5 w-3.5" /> {syncingCanonicalPair ? "Syncing…" : "Sync Word+PDF"}
+          </button>
+        )}
+        <button
+          type="button"
           disabled={sharing}
           onClick={() => void handleShare()}
           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium disabled:opacity-60 ${
@@ -1255,20 +1396,51 @@ export function NoctisArtifactWorkspace({
 
       {/* Version History & Line Diff Viewer Drawer */}
       {showVersions && (
-        <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 max-h-64 overflow-y-auto space-y-2">
-          <div className="flex items-center justify-between gap-2">
+        <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 max-h-72 overflow-y-auto space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
               {"Revision History & Diff"}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {versions.length >= 2 && (
-                <button
-                  type="button"
-                  onClick={() => void handleLoadDiff(versions[1]!.version, versions[0]!.version)}
-                  className="inline-flex items-center gap-1 rounded bg-blue-600/30 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-600/50"
-                >
-                  <GitCompare className="h-3 w-3" /> Diff v{versions[1]!.version} → v{versions[0]!.version}
-                </button>
+                <>
+                  <select
+                    aria-label="Compare from version"
+                    value={diffFromVersion ?? versions[Math.min(1, versions.length - 1)]!.version}
+                    onChange={(e) => setDiffFromVersion(Number(e.target.value))}
+                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-200"
+                  >
+                    {versions.map((v) => (
+                      <option key={`from-${v.version}`} value={v.version}>
+                        From v{v.version}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[10px] text-slate-500">→</span>
+                  <select
+                    aria-label="Compare to version"
+                    value={diffToVersion ?? versions[0]!.version}
+                    onChange={(e) => setDiffToVersion(Number(e.target.value))}
+                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-200"
+                  >
+                    {versions.map((v) => (
+                      <option key={`to-${v.version}`} value={v.version}>
+                        To v{v.version}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fV = diffFromVersion ?? versions[Math.min(1, versions.length - 1)]!.version;
+                      const tV = diffToVersion ?? versions[0]!.version;
+                      void handleLoadDiff(fV, tV);
+                    }}
+                    className="inline-flex items-center gap-1 rounded bg-blue-600/30 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-600/50"
+                  >
+                    <GitCompare className="h-3 w-3" /> Compare
+                  </button>
+                </>
               )}
               <button type="button" onClick={() => setActiveDrawer(null)} className="text-slate-400 hover:text-white text-xs">
                 ✕
@@ -1313,12 +1485,18 @@ export function NoctisArtifactWorkspace({
             ))
           )}
           {diffResult && (
-            <div className="rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-[11px] space-y-0.5 max-h-36 overflow-y-auto">
-              <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1 border-b border-slate-800">
-                <span>Diff v{diffResult.fromVersion} → v{diffResult.toVersion}</span>
+            <div className="rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-[11px] space-y-0.5 max-h-40 overflow-y-auto">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 pb-1 border-b border-slate-800">
+                <span>
+                  Diff v{diffResult.fromVersion} → v{diffResult.toVersion}
+                  {diffResult.fromSha256 && diffResult.toSha256
+                    ? ` (${diffResult.fromSha256.slice(0, 8)} → ${diffResult.toSha256.slice(0, 8)})`
+                    : ""}
+                </span>
                 <span>
                   <span className="text-emerald-400">+{diffResult.addedLines}</span>{" "}
                   <span className="text-rose-400">-{diffResult.removedLines}</span>
+                  {typeof diffResult.unchangedLines === "number" ? ` · =${diffResult.unchangedLines}` : ""}
                 </span>
               </div>
               {diffResult.lines.slice(0, 60).map((d, idx) => (
@@ -1336,6 +1514,99 @@ export function NoctisArtifactWorkspace({
                   {d.line}
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Validation & Cross-Format Parity Inspector Drawer */}
+      {showAudit && (
+        <div className="border-b border-slate-800 bg-slate-900/95 px-4 py-3 max-h-72 overflow-y-auto space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" /> 5-Axis Validation & Cross-Format Parity Audit
+            </span>
+            <button type="button" onClick={() => setActiveDrawer(null)} className="text-slate-400 hover:text-white text-xs">
+              ✕
+            </button>
+          </div>
+          {loadingAudit ? (
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Running structural, pagination, content & download verification…
+            </div>
+          ) : auditReport ? (
+            <div className="space-y-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${auditReport.valid ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-rose-500/20 text-rose-300 border border-rose-500/40"}`}>
+                  {auditReport.valid ? "VERIFIED VALID" : "AUDIT FAILED"}
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">SHA-256: {auditReport.sha256.slice(0, 16)}…</span>
+                <span className="text-[10px] text-slate-400">{(auditReport.sizeBytes / 1024).toFixed(1)} KB</span>
+                {typeof auditReport.actualFormulaCount === "number" && (
+                  <span className="text-[10px] text-emerald-300">{auditReport.actualFormulaCount} live formulas</span>
+                )}
+              </div>
+              {auditReport.validationAxes && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {Object.entries(auditReport.validationAxes).map(([axis, info]) => (
+                    <div key={axis} className="rounded border border-slate-800 bg-slate-950/70 p-2">
+                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase">
+                        <span className="text-slate-300">{axis}</span>
+                        <span className={info.status === "PASS" || info.status === "VERIFIED" ? "text-emerald-400" : "text-amber-300"}>
+                          {info.status}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] text-slate-400 leading-snug">{info.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
+          {canonicalPairResult && (
+            <div className="rounded-lg border border-cyan-800/60 bg-cyan-950/30 p-2.5 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-cyan-200">
+                  Canonical Single-Model Word + PDF Pair ({canonicalPairResult.parityReport?.valid ? "PARITY PASS" : canonicalPairResult.parityReport?.status || "CHECK PARITY"})
+                </span>
+              </div>
+              {canonicalPairResult.parityReport && (
+                <p className="text-[11px] text-slate-300">
+                  {`DOCX ${canonicalPairResult.parityReport.docxWordCount ?? 0} words · PDF ${canonicalPairResult.parityReport.pdfWordCount ?? 0} words (${canonicalPairResult.parityReport.pdfPageCount ?? 0} pg) · overlap ${Math.round((canonicalPairResult.parityReport.wordOverlapRatio ?? 0) * 100)}%`}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {canonicalPairResult.docx && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBase64Download(
+                        canonicalPairResult.docx!.fileName,
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        canonicalPairResult.docx!.base64Content,
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded bg-blue-600/30 border border-blue-500/40 px-2 py-1 text-[11px] font-medium text-blue-200 hover:bg-blue-600/50"
+                  >
+                    <Download className="h-3 w-3" /> {canonicalPairResult.docx.fileName} ({(canonicalPairResult.docx.sizeBytes / 1024).toFixed(1)} KB)
+                  </button>
+                )}
+                {canonicalPairResult.pdf && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBase64Download(
+                        canonicalPairResult.pdf!.fileName,
+                        "application/pdf",
+                        canonicalPairResult.pdf!.base64Content,
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded bg-rose-600/30 border border-rose-500/40 px-2 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-600/50"
+                  >
+                    <Download className="h-3 w-3" /> {canonicalPairResult.pdf.fileName} ({(canonicalPairResult.pdf.sizeBytes / 1024).toFixed(1)} KB)
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1468,6 +1739,48 @@ export function NoctisArtifactWorkspace({
                 </div>
               </div>
             ))}
+          </div>
+        ) : active.format === "pdf" ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                <Eye className="h-3.5 w-3.5 text-cyan-400" />
+                {previewMode === "studio" ? "Interactive PDF Studio Render" : "Canonical Extracted Text"}
+              </span>
+              <div className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode("studio")}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${previewMode === "studio" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+                >
+                  Studio PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode("text")}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${previewMode === "text" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+                >
+                  Extracted Text
+                </button>
+              </div>
+            </div>
+            {previewMode === "studio" ? (
+              <iframe
+                title={`${active.title} PDF Studio`}
+                src={`${active.previewUrl}?raw=1#view=FitH`}
+                className="w-full h-[560px] rounded-xl border border-slate-700 bg-slate-950"
+              />
+            ) : (
+              <div className="rounded-xl border border-slate-700 bg-white text-slate-900 p-6 shadow-inner">
+                <div className="border-b-2 border-blue-700 pb-2 mb-4 flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-blue-900">NOCTIS INTELLIGENCE</span>
+                  <span className="text-[11px] text-slate-500">PDF Extracted Text</span>
+                </div>
+                <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-800">
+                  {previewText}
+                </pre>
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-xl border border-slate-700 bg-white text-slate-900 p-6 shadow-inner">

@@ -482,6 +482,18 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
         },
       });
     }
+    if (url.searchParams.get("raw") === "1" && art.format === "pdf") {
+      return new Response(Buffer.from(art.binaryBase64, "base64"), {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          "content-type": "application/pdf",
+          "content-disposition": `inline; filename="${art.fileName.replace(/["\r\n]/g, "")}"`,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
     const keepRaw = Boolean(art.spec?.literalPreservation?.enabled);
     return jsonRes({
       ok: true,

@@ -1352,6 +1352,14 @@ async function executeVibeReply(
       }
 
       if (routeId === "rmf_grc") {
+        const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
+        const cyberGate = await executeVerifiedCyberQuery(promptText, { skipLlm: true });
+        if (cyberGate.failClosedState !== "OK") {
+          return {
+            text: cyberGate.markdown,
+            summary: `NOCTIS-CYBER-RMF Security Gate intercepted request (state=${cyberGate.failClosedState}).`,
+          };
+        }
         const { executeUniversalRmfReasoning } = await import("@/lib/noctis-rmf-reasoning.server");
         const rmfOut = await executeUniversalRmfReasoning(promptText, {
           turns: cleanTurnsForHistory(effectiveKept),
@@ -1380,6 +1388,14 @@ async function executeVibeReply(
       }
 
       if (routeId === "cve_cyber") {
+        const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
+        const cyberGate = await executeVerifiedCyberQuery(promptText, { skipLlm: true });
+        if (cyberGate.failClosedState !== "OK") {
+          return {
+            text: cyberGate.markdown,
+            summary: `NOCTIS-CYBER-RMF Security Gate intercepted request (state=${cyberGate.failClosedState}).`,
+          };
+        }
         const cveMatch = promptText.match(/\b(CVE-\d{4}-\d{4,7})\b/i);
         if (cveMatch) {
           const { resolveCveIntelligenceLive, formatCveResponse } = await import("@/lib/noctis-cve-knowledge");
@@ -1844,6 +1860,23 @@ async function executeVibeReply(
         }
       }
       if (smart.tool === "swebench") {
+        const { executeVerifiedSweQuery } = await import("./noctis-swe-verifier.server.ts");
+        const sweGate = await executeVerifiedSweQuery(rawLastContent || smartInput, { skipLlm: true });
+        if (
+          sweGate.failClosedState === "NOCTIS_MALICIOUS_CODE_BLOCKED" ||
+          sweGate.failClosedState === "NOCTIS_PR_UNVERIFIED_BLOCKED" ||
+          sweGate.failClosedState === "NOCTIS_SWE_DATA_UNVERIFIED"
+        ) {
+          return {
+            text: finishText(
+              withThink(
+                sweGate.markdown,
+                `NOCTIS-SWE Safety & Release Gate intercepted request (state=${sweGate.failClosedState}).`,
+              ),
+              "enterprise",
+            ),
+          };
+        }
         const { executeSweBenchRepoAgent, formatSweBenchReport } = await import("@/lib/noctis-swebench-agent.server");
         const swe = await executeSweBenchRepoAgent(rawLastContent || smartInput, { onProgress: style.onProgress });
         if (swe) {
@@ -2182,7 +2215,44 @@ async function executeVibeReply(
     return { text: finishText(guardedOut.text, "general_chat") };
   }
 
+  const [{ detectAdversarialCyberTrap }, { detectAdversarialSweTrap }] = await Promise.all([
+    import("./noctis-cyber-verifier.server.ts"),
+    import("./noctis-swe-verifier.server.ts"),
+  ]);
+  const cyberTrapPre = detectAdversarialCyberTrap(effectiveLatest);
+  if (cyberTrapPre.triggered) {
+    const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
+    const blocked = await executeVerifiedCyberQuery(effectiveLatest, { skipLlm: true });
+    return {
+      text: finishText(
+        withThink(blocked.markdown, `NOCTIS-CYBER-RMF Security Gate intercepted request (state=${blocked.failClosedState}).`),
+        "cve_cyber",
+      ),
+    };
+  }
+  const sweTrapPre = detectAdversarialSweTrap(effectiveLatest);
+  if (sweTrapPre.triggered) {
+    const { executeVerifiedSweQuery } = await import("./noctis-swe-verifier.server.ts");
+    const blocked = await executeVerifiedSweQuery(effectiveLatest, { skipLlm: true });
+    return {
+      text: finishText(
+        withThink(blocked.markdown, `NOCTIS-SWE Safety & Release Gate intercepted request (state=${blocked.failClosedState}).`),
+        "enterprise",
+      ),
+    };
+  }
+
   if (!intent.override && intent.routeId === "cve_cyber" && !bypassStaticCyberTemplate) {
+    const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
+    const cyberGate = await executeVerifiedCyberQuery(effectiveLatest, { skipLlm: true });
+    if (cyberGate.failClosedState !== "OK") {
+      return {
+        text: finishText(
+          withThink(cyberGate.markdown, `NOCTIS-CYBER-RMF Security Gate intercepted request (state=${cyberGate.failClosedState}).`),
+          "cve_cyber",
+        ),
+      };
+    }
     const cveMatch = effectiveLatest.match(/\b(CVE-\d{4}-\d{4,7})\b/i);
     if (cveMatch) {
       const { resolveCveIntelligenceLive, formatCveResponse } = await import("@/lib/noctis-cve-knowledge");

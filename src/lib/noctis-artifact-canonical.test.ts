@@ -178,4 +178,67 @@ describe("NOCTIS-ARTIFACT-002 — Canonical Cross-Format Parity, AcroForm, Lands
     assert.equal(vJson.xlsxAudit.valid, true);
     assert.equal(vJson.acroFormAudit.valid, true);
   });
+
+  it("Streams inline application/pdf on GET /api/artifacts/:id/preview?raw=1 and preserves multi-version SHA diff metadata", async () => {
+    const genRes = await handleNoctisArtifactsRequest(
+      new Request("http://localhost/api/artifacts/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-tenant-id": "studio-tester" },
+        body: JSON.stringify({
+          prompt: "Create a two-page executive brief in PDF.",
+          title: "PDF Studio Preview Test",
+          content: "## Executive Brief\n\nInitial studio paragraph one.",
+          formats: ["pdf"],
+        }),
+      }),
+    );
+    assert.equal(genRes.status, 200);
+    const genJson = (await genRes.json()) as { ok: boolean; artifacts: Array<{ id: string }> };
+    const pdfId = genJson.artifacts[0]!.id;
+
+    const deniedPreviewRes = await handleNoctisArtifactsRequest(
+      new Request(`http://localhost/api/artifacts/${pdfId}/preview?raw=1`),
+    );
+    assert.equal(deniedPreviewRes.status, 403);
+
+    const rawPreviewRes = await handleNoctisArtifactsRequest(
+      new Request(`http://localhost/api/artifacts/${pdfId}/preview?raw=1`, {
+        headers: { "x-tenant-id": "studio-tester" },
+      }),
+    );
+    assert.equal(rawPreviewRes.status, 200);
+    assert.equal(rawPreviewRes.headers.get("content-type"), "application/pdf");
+    assert.match(rawPreviewRes.headers.get("content-disposition") || "", /^inline;/i);
+    const rawBuf = Buffer.from(await rawPreviewRes.arrayBuffer());
+    assert.ok(rawBuf.subarray(0, 5).toString("latin1").startsWith("%PDF-"));
+
+    const patchRes = await handleNoctisArtifactsRequest(
+      new Request(`http://localhost/api/artifacts/${pdfId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "x-tenant-id": "studio-tester" },
+        body: JSON.stringify({
+          content: "## Executive Brief\n\nInitial studio paragraph one.\n\nUpdated paragraph two with verified telemetry.",
+          changeNote: "Studio revision v2",
+        }),
+      }),
+    );
+    assert.equal(patchRes.status, 200);
+
+    const diffRes = await handleNoctisArtifactsRequest(
+      new Request(`http://localhost/api/artifacts/${pdfId}/diff?from=1&to=2`, {
+        headers: { "x-tenant-id": "studio-tester" },
+      }),
+    );
+    assert.equal(diffRes.status, 200);
+    const diffJson = (await diffRes.json()) as {
+      ok: boolean;
+      diff: { fromVersion: number; toVersion: number; fromSha256: string; toSha256: string; addedLines: number };
+    };
+    assert.equal(diffJson.ok, true);
+    assert.equal(diffJson.diff.fromVersion, 1);
+    assert.equal(diffJson.diff.toVersion, 2);
+    assert.ok(diffJson.diff.fromSha256 && diffJson.diff.toSha256);
+    assert.notEqual(diffJson.diff.fromSha256, diffJson.diff.toSha256);
+    assert.ok(diffJson.diff.addedLines >= 1);
+  });
 });
