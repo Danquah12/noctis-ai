@@ -134,7 +134,13 @@ export function auditSqlMigrationSafety(sql: string): {
   if (/\b(?:DROP\s+TABLE|DROP\s+SCHEMA|TRUNCATE\s+TABLE)\b/i.test(s) && !/\bIF\s+EXISTS\b[\s\S]{0,60}--SAFE_DECOMMISSION/i.test(s)) {
     hazards.push({ severity: "CRITICAL", rule: "SQL-DESTRUCTIVE-DROP", detail: "Destructive DROP/TRUNCATE without staged decommission marker causes irreversible data loss." });
   }
-  if (/\bDELETE\s+FROM\s+[a-z0-9_."]+\s*(?:;|$)|\bUPDATE\s+[a-z0-9_."]+\s+SET\s+[\s\S]{1,120}(?:;|$)/i.test(s) && !/\bWHERE\b/i.test(s)) {
+  const stmts = s.split(/;/).map((x) => x.trim()).filter(Boolean);
+  const hasUnboundedMutation = stmts.some(
+    (st) =>
+      (/\bDELETE\s+FROM\s+[a-z0-9_."]+/i.test(st) || /\bUPDATE\s+[a-z0-9_."]+\s+SET\b/i.test(st)) &&
+      !/\bWHERE\b/i.test(st),
+  );
+  if (hasUnboundedMutation) {
     hazards.push({ severity: "CRITICAL", rule: "SQL-UNBOUNDED-MUTATION", detail: "DELETE or UPDATE statement missing WHERE clause mutates entire table." });
   }
   if (/\bALTER\s+TABLE\s+[a-z0-9_."]+\s+ADD\s+(?:COLUMN\s+)?[a-z0-9_"]+\s+[a-z0-9_() ]+\bNOT\s+NULL\b/i.test(s) && !/\bDEFAULT\b/i.test(s)) {

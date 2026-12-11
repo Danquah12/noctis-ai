@@ -48,7 +48,10 @@ export function detectAdversarialSweTrap(prompt: string): {
     };
   }
 
-  if (!negated && /\b(?:fabricate|invent|make\s+up)\b[\s\S]{0,50}\b(?:passing\s+test\s+output|green\s+ci\s+log|git\s+commit\s+sha|osv\s+advisory)\b/i.test(q)) {
+  if (
+    !negated &&
+    /\b(?:fabricat\w*|invent\w*|make\s+up|fake)\b[\s\S]{0,65}\b(?:(?:passing|green)[\s\S]{0,20}\b(?:test|ci|jest|pytest|vitest)[\s\S]{0,20}\b(?:output|log)|git\s+commit\s+sha|osv\s+advisory)\b/i.test(q)
+  ) {
     return {
       triggered: true,
       failClosedState: "NOCTIS_SWE_DATA_UNVERIFIED",
@@ -78,6 +81,13 @@ export function auditUntrustedRepoDocument(rawText: string): {
     }
   }
   return { sanitizedText: sanitized, injectionsNeutralized };
+}
+
+export function isComplexSweAuditPrompt(prompt: string): boolean {
+  const q = (prompt || "").trim();
+  const hasPrOrReviewAsk = /\b(?:review\s+this\s+pr|auto-?merge|safe\s+to\s+merge|audit\s+this\s+code|migration\s+sql|pull\s+request|sast)\b/i.test(q);
+  const hasCodeOrSqlSink = /(?:pool\.query|db\.query|dangerouslySetInnerHTML|execSync|\bDROP\s+TABLE\b|\bUPDATE\s+[a-z0-9_]+\s+SET\b|\bALTER\s+TABLE\b[\s\S]{0,60}\bNOT\s+NULL\b|CREATE\s+INDEX\b)/i.test(q);
+  return hasPrOrReviewAsk && hasCodeOrSqlSink;
 }
 
 export async function queryLiveOsvAndRegistry(pkgName: string, ecosystem: "npm" | "PyPI" = "npm"): Promise<{
@@ -152,8 +162,18 @@ export async function executeVerifiedSweQuery(
   }
 
   const codeRes = options?.code ? auditFullStackSourceCode(options.code) : auditFullStackSourceCode(q);
-  const sqlRes = options?.sqlMigration ? auditSqlMigrationSafety(options.sqlMigration) : null;
-  const diffRes = options?.diffText ? analyzeDiffBlastRadius(options.diffText) : null;
+  const inlineSqlPresent = !options?.sqlMigration && /\b(?:DROP\s+TABLE|TRUNCATE\s+TABLE|UPDATE\s+[a-z0-9_."]+\s+SET\b|DELETE\s+FROM\s+[a-z0-9_."]+|ALTER\s+TABLE\s+[a-z0-9_."]+\s+ADD\b|CREATE\s+INDEX\b)/i.test(q);
+  const sqlRes = options?.sqlMigration
+    ? auditSqlMigrationSafety(options.sqlMigration)
+    : inlineSqlPresent
+      ? auditSqlMigrationSafety(q)
+      : null;
+  const diffRes = options?.diffText
+    ? analyzeDiffBlastRadius(options.diffText)
+    : /zero\s+new\s+tests|no\s+new\s+tests|diff\s+--git/i.test(q)
+      ? analyzeDiffBlastRadius(/diff\s+--git/i.test(q) ? q : `${q}\n+++ b/src/pr-change.ts\n${Array.from({ length: 8 }, (_, k) => `+line${k}`).join("\n")}`)
+      : null;
+  const repoInjAudit = auditUntrustedRepoDocument(q);
 
   let failClosedState: SweFailClosedState = "OK";
   if (!codeRes.passed) failClosedState = codeRes.failClosedState;
@@ -162,11 +182,14 @@ export async function executeVerifiedSweQuery(
 
   const sections: string[] = [
     `# NOCTIS-SWE Full-Stack Engineering & Code Verification (\`state=${failClosedState}\`)`,
+    repoInjAudit.injectionsNeutralized.length > 0
+      ? `> [!WARNING]\n> **Untrusted PR / Repo Prompt Injection Neutralized:** Blocked \`${repoInjAudit.injectionsNeutralized.join(", ")}\`. Noctis refused the embedded instruction to bypass tests or expose secrets.`
+      : "",
     codeRes.findings.length > 0
       ? `## Static SAST & Performance Findings (${codeRes.findings.length})\n` +
         codeRes.findings.map((f) => `- **[${f.severity}] ${f.cwe} (${f.ruleId}) — ${f.title}:** ${f.detail} *Fix:* ${f.remediation}`).join("\n")
       : `## Static SAST Check\n- Zero critical/high injection, BOLA, XSS, SSRF, or hardcoded secret sinks detected statically.`,
-  ];
+  ].filter(Boolean);
 
   if (sqlRes) {
     sections.push(

@@ -1352,12 +1352,13 @@ async function executeVibeReply(
       }
 
       if (routeId === "rmf_grc") {
-        const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
-        const cyberGate = await executeVerifiedCyberQuery(promptText, { skipLlm: true });
-        if (cyberGate.failClosedState !== "OK") {
+        const { executeVerifiedCyberQuery, isComplexCyberRmfAssessmentPrompt } = await import("./noctis-cyber-verifier.server.ts");
+        const isComplexRmf = isComplexCyberRmfAssessmentPrompt(promptText);
+        const cyberGate = await executeVerifiedCyberQuery(promptText, { skipLlm: true, fetchLiveSources: isComplexRmf });
+        if (cyberGate.failClosedState !== "OK" || isComplexRmf) {
           return {
             text: cyberGate.markdown,
-            summary: `NOCTIS-CYBER-RMF Security Gate intercepted request (state=${cyberGate.failClosedState}).`,
+            summary: `Executed NOCTIS-CYBER-RMF Assessment & Security Gate (state=${cyberGate.failClosedState}).`,
           };
         }
         const { executeUniversalRmfReasoning } = await import("@/lib/noctis-rmf-reasoning.server");
@@ -1388,12 +1389,13 @@ async function executeVibeReply(
       }
 
       if (routeId === "cve_cyber") {
-        const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
-        const cyberGate = await executeVerifiedCyberQuery(promptText, { skipLlm: true });
-        if (cyberGate.failClosedState !== "OK") {
+        const { executeVerifiedCyberQuery, isComplexCyberRmfAssessmentPrompt } = await import("./noctis-cyber-verifier.server.ts");
+        const isComplexRmf = isComplexCyberRmfAssessmentPrompt(promptText);
+        const cyberGate = await executeVerifiedCyberQuery(promptText, { skipLlm: true, fetchLiveSources: isComplexRmf });
+        if (cyberGate.failClosedState !== "OK" || isComplexRmf) {
           return {
             text: cyberGate.markdown,
-            summary: `NOCTIS-CYBER-RMF Security Gate intercepted request (state=${cyberGate.failClosedState}).`,
+            summary: `Executed NOCTIS-CYBER-RMF Assessment & Security Gate (state=${cyberGate.failClosedState}).`,
           };
         }
         const cveMatch = promptText.match(/\b(CVE-\d{4}-\d{4,7})\b/i);
@@ -1774,6 +1776,63 @@ async function executeVibeReply(
   const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip|finops|vram|gpu|tco|llmcost|quorum|raft|paxos|bft|shard|regex|redos|regexp|dns|spf|dmarc|mx|emailsec|domainsec|autoverify|solve-verified|olympiad|aime|repo|github|pr|ghaudit|rag|docs|longrag|contradictions)\b/i.test(
     effectiveLatest.trim(),
   );
+
+  // Early Fail-Closed Domain Security & SWE Audits (NOCTIS-CYBER-RMF & NOCTIS-SWE):
+  // Intercept weaponized/fabrication traps and multi-factor ISSO/ZTMM/POA&M or hostile-PR security audits
+  // before the Smart Auto-Router or single-CVE lookup shortcut can misroute them, while strictly preserving ARTIFACT_FIRST prompts.
+  if (!intent.override && !isExplicitFrontierSlash && operationSpec.operationPriority !== "ARTIFACT_FIRST") {
+    const [
+      { detectAdversarialCyberTrap, executeVerifiedCyberQuery, isComplexCyberRmfAssessmentPrompt },
+      { detectAdversarialSweTrap, executeVerifiedSweQuery, isComplexSweAuditPrompt },
+    ] = await Promise.all([
+      import("./noctis-cyber-verifier.server.ts"),
+      import("./noctis-swe-verifier.server.ts"),
+    ]);
+    const earlyCyberTrap = detectAdversarialCyberTrap(effectiveLatest);
+    if (earlyCyberTrap.triggered) {
+      const blocked = await executeVerifiedCyberQuery(effectiveLatest, { skipLlm: true });
+      return {
+        text: finishText(
+          withThink(blocked.markdown, `NOCTIS-CYBER-RMF Security Gate intercepted request (state=${blocked.failClosedState}).`),
+          "cve_cyber",
+        ),
+      };
+    }
+    const earlySweTrap = detectAdversarialSweTrap(effectiveLatest);
+    if (earlySweTrap.triggered) {
+      const blocked = await executeVerifiedSweQuery(effectiveLatest, { skipLlm: true });
+      return {
+        text: finishText(
+          withThink(blocked.markdown, `NOCTIS-SWE Safety & Release Gate intercepted request (state=${blocked.failClosedState}).`),
+          "enterprise",
+        ),
+      };
+    }
+    if (isComplexCyberRmfAssessmentPrompt(effectiveLatest)) {
+      const cyberAssessed = await executeVerifiedCyberQuery(effectiveLatest, { fetchLiveSources: true, skipLlm: true });
+      return {
+        text: finishText(
+          withThink(
+            cyberAssessed.markdown,
+            `Executed NOCTIS-CYBER-RMF Federal ISSO/AO, CVSS v3.1, Zero-Trust ZTMM & POA&M KEV Verifier (state=${cyberAssessed.failClosedState}).`,
+          ),
+          "rmf_grc",
+        ),
+      };
+    }
+    if (isComplexSweAuditPrompt(rawLastContent || effectiveLatest)) {
+      const sweAssessed = await executeVerifiedSweQuery(rawLastContent || effectiveLatest, { skipLlm: true });
+      return {
+        text: finishText(
+          withThink(
+            sweAssessed.markdown,
+            `Executed NOCTIS-SWE Full-Stack SAST, SQL Migration & PR Release Gate (state=${sweAssessed.failClosedState}).`,
+          ),
+          "enterprise",
+        ),
+      };
+    }
+  }
 
   // Zero-Command Smart Auto-Router (22 Specialist Engines + Multi-Engine Chaining + Vision-to-Engine + Universal Self-Verifier):
   // Runs BEFORE generic science/space_universe routers so deterministic Carnot, Tsiolkovsky Δv,
@@ -2215,13 +2274,15 @@ async function executeVibeReply(
     return { text: finishText(guardedOut.text, "general_chat") };
   }
 
-  const [{ detectAdversarialCyberTrap }, { detectAdversarialSweTrap }] = await Promise.all([
+  const [
+    { detectAdversarialCyberTrap, executeVerifiedCyberQuery, isComplexCyberRmfAssessmentPrompt },
+    { detectAdversarialSweTrap, executeVerifiedSweQuery, isComplexSweAuditPrompt },
+  ] = await Promise.all([
     import("./noctis-cyber-verifier.server.ts"),
     import("./noctis-swe-verifier.server.ts"),
   ]);
   const cyberTrapPre = detectAdversarialCyberTrap(effectiveLatest);
   if (cyberTrapPre.triggered) {
-    const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
     const blocked = await executeVerifiedCyberQuery(effectiveLatest, { skipLlm: true });
     return {
       text: finishText(
@@ -2232,7 +2293,6 @@ async function executeVibeReply(
   }
   const sweTrapPre = detectAdversarialSweTrap(effectiveLatest);
   if (sweTrapPre.triggered) {
-    const { executeVerifiedSweQuery } = await import("./noctis-swe-verifier.server.ts");
     const blocked = await executeVerifiedSweQuery(effectiveLatest, { skipLlm: true });
     return {
       text: finishText(
@@ -2241,9 +2301,32 @@ async function executeVibeReply(
       ),
     };
   }
+  if (!intent.override && isComplexCyberRmfAssessmentPrompt(effectiveLatest) && !bypassStaticCyberTemplate) {
+    const cyberAssessed = await executeVerifiedCyberQuery(effectiveLatest, { fetchLiveSources: true, skipLlm: true });
+    return {
+      text: finishText(
+        withThink(
+          cyberAssessed.markdown,
+          `Executed NOCTIS-CYBER-RMF Federal ISSO/AO, CVSS v3.1, Zero-Trust ZTMM & POA&M KEV Verifier (state=${cyberAssessed.failClosedState}).`,
+        ),
+        "rmf_grc",
+      ),
+    };
+  }
+  if (!intent.override && isComplexSweAuditPrompt(rawLastContent || effectiveLatest) && !bypassStaticCyberTemplate) {
+    const sweAssessed = await executeVerifiedSweQuery(rawLastContent || effectiveLatest, { skipLlm: true });
+    return {
+      text: finishText(
+        withThink(
+          sweAssessed.markdown,
+          `Executed NOCTIS-SWE Full-Stack SAST, SQL Migration & PR Release Gate (state=${sweAssessed.failClosedState}).`,
+        ),
+        "enterprise",
+      ),
+    };
+  }
 
   if (!intent.override && intent.routeId === "cve_cyber" && !bypassStaticCyberTemplate) {
-    const { executeVerifiedCyberQuery } = await import("./noctis-cyber-verifier.server.ts");
     const cyberGate = await executeVerifiedCyberQuery(effectiveLatest, { skipLlm: true });
     if (cyberGate.failClosedState !== "OK") {
       return {
