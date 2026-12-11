@@ -9711,7 +9711,7 @@ export function NoctisDesk() {
               title="Temporary Chat — isolated session (no Memory, no history saved)"
             >
               <EyeOff className={cn("size-3.5 shrink-0", priv || thread?.temp ? "text-violet-300" : "text-zinc-400")} />
-              <span className="hidden xl:inline">{priv || thread?.temp ? "Temp On" : "Temporary"}</span>
+              <span className="hidden 2xl:inline">{priv || thread?.temp ? "Temp On" : "Temporary"}</span>
             </button>
             {desk === "chat" && thread && thread.turns.length > 0 && !priv && !thread.temp ? (
               <button
@@ -9722,7 +9722,7 @@ export function NoctisDesk() {
                 title="Create read-only shareable link for this full conversation"
               >
                 <Share2 className="size-3.5 text-[#e4b86a] shrink-0" />
-                <span className="hidden sm:inline">{threadShareCopied ? "Link Copied" : "Share"}</span>
+                <span className="hidden 2xl:inline">{threadShareCopied ? "Link Copied" : "Share"}</span>
               </button>
             ) : null}
             <button
@@ -9733,8 +9733,8 @@ export function NoctisDesk() {
               title="Jump to any Noctis console, saved Forge app, or /command (Ctrl+K)"
             >
               <Search className="size-3.5 text-[#e4b86a] shrink-0" />
-              <span className="hidden lg:inline">Jump</span>
-              <kbd className="hidden sm:inline rounded bg-black/40 px-1 py-0.5 font-mono text-[10px] text-zinc-400">⌘K</kbd>
+              <span className="hidden xl:inline">Jump</span>
+              <kbd className="hidden 2xl:inline rounded bg-black/40 px-1 py-0.5 font-mono text-[10px] text-zinc-400">⌘K</kbd>
             </button>
             <button
               type="button"
@@ -9749,7 +9749,7 @@ export function NoctisDesk() {
               title="Sovereign Capability Matrix: 16 Autonomous Engines"
             >
               <Cpu className="size-3.5 text-amber-400 shrink-0" />
-              <span className="hidden lg:inline">Capabilities</span>
+              <span className="hidden 2xl:inline">Capabilities</span>
             </button>
             <button
               type="button"
@@ -9765,7 +9765,7 @@ export function NoctisDesk() {
               title="Show or hide live Zero-Day CVE Threat Radar"
             >
               <ShieldAlert className={cn("size-3.5 shrink-0", threatRadarOpen ? "text-rose-400" : "text-zinc-400")} />
-              <span className="hidden sm:inline">Radar</span>
+              <span className="hidden xl:inline">Radar</span>
             </button>
             <button
               type="button"
@@ -9781,7 +9781,7 @@ export function NoctisDesk() {
               title="Open Brain, Agents, Vault, Memory, Projects & Governance"
             >
               <Boxes className="size-3.5 text-emerald-400 shrink-0" />
-              <span className="hidden sm:inline">Workspace</span>
+              <span className="hidden xl:inline">Workspace</span>
               <ChevronDown className={cn("size-3 transition-transform", workspaceMenuOpen && "rotate-180")} />
             </button>
 
@@ -9918,7 +9918,7 @@ export function NoctisDesk() {
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs text-blue-300 hover:bg-blue-500/15 hover:text-white transition text-left"
                 >
                   <Sparkles className="size-3.5 text-blue-400 shrink-0" />
-                  <span>Plans, Billing &amp; API Keys</span>
+                  <span>Plans, Billing & API Keys</span>
                 </a>
                 <div className="flex items-center justify-between px-2.5 py-1 text-[11px] text-zinc-500">
                   <a href="/terms" className="hover:text-zinc-300 underline">

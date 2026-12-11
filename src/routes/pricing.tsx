@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 export const Route = createFileRoute("/pricing")({
+  head: () => ({ meta: [{ title: "Plans & Pricing · Noctis AI by Expedite Consults LLC" }] }),
   component: PricingPage,
 });
 
@@ -163,10 +164,10 @@ function PricingPage() {
             Operated by Expedite Consults LLC · dstrike.app
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            Deterministic Verification &amp; Artifact Intelligence Plans
+            Deterministic Verification & Artifact Intelligence Plans
           </h1>
           <p className="mx-auto max-w-2xl text-sm text-slate-400">
-            Choose the vertical workspace built for your team — from clean KJV/Strong&apos;s ministry manuscripts and verified Word/PDF/Excel generation to NIST RMF &amp; full-stack PR verification.
+            Choose the vertical workspace built for your team — from clean KJV/Strong's ministry manuscripts and verified Word/PDF/Excel generation to NIST RMF & full-stack PR verification.
           </p>
           <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs">
             <button
@@ -201,8 +202,15 @@ function PricingPage() {
         )}
 
         {!stripeConfigured && (
-          <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-4 py-3 text-xs text-cyan-200">
-            <strong>Stripe Ready Hook:</strong> Set <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> for <strong>Expedite Consults LLC</strong> in Vercel Environment Variables to turn on live card processing on every button below.
+          <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-4 py-3 text-xs text-cyan-200 leading-relaxed">
+            <strong>Stripe Ready Hook:</strong>{" "}
+            Set{" "}
+            <code className="rounded bg-cyan-900/50 px-1 py-0.5 font-mono">STRIPE_SECRET_KEY</code>{" "}
+            and{" "}
+            <code className="rounded bg-cyan-900/50 px-1 py-0.5 font-mono">STRIPE_WEBHOOK_SECRET</code>{" "}
+            for{" "}
+            <strong>Expedite Consults LLC</strong>{" "}
+            in Vercel Environment Variables to turn on live card processing on every button below.
           </div>
         )}
 
@@ -265,11 +273,11 @@ function PricingPage() {
         <section className="flex flex-col justify-between gap-4 rounded-2xl border border-indigo-500/35 bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 p-6 sm:flex-row sm:items-center">
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
-              <Sparkles className="size-3.5" /> Expedite Consults LLC — Concierge Compliance &amp; Readiness Pack
+              <Sparkles className="size-3.5" /> Expedite Consults LLC — Concierge Compliance & Readiness Pack
             </div>
-            <h3 className="text-lg font-bold text-white">Done-With-You RMF, CMMC &amp; POA&amp;M Package ($3,500+)</h3>
+            <h3 className="text-lg font-bold text-white">Done-With-You RMF, CMMC & POA&M Package ($3,500+)</h3>
             <p className="max-w-2xl text-xs text-slate-300">
-              Need executive deliverables fast? Our engineers use Noctis internally to deliver your 20-slide executive deck, 100-finding live-formula Excel POA&amp;M tracker, 12-column vulnerability PDF, and SP 800-53A evidence roadmap in days.
+              Need executive deliverables fast? Our engineers use Noctis internally to deliver your 20-slide executive deck, 100-finding live-formula Excel POA&M tracker, 12-column vulnerability PDF, and SP 800-53A evidence roadmap in days.
             </p>
           </div>
           <a
@@ -285,7 +293,7 @@ function PricingPage() {
           <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
             <div className="flex items-center justify-between">
               <h3 className="inline-flex items-center gap-2 text-sm font-bold text-white">
-                <ShieldCheck className="size-4 text-emerald-400" /> Workspace Usage &amp; Quotas
+                <ShieldCheck className="size-4 text-emerald-400" /> Workspace Usage & Quotas
               </h3>
               <span className="font-mono text-[11px] text-slate-400">
                 {status?.usage ? `Period ${status.usage.periodYm}` : "Loading…"}
@@ -294,7 +302,9 @@ function PricingPage() {
             {status?.usage ? (
               <div className="space-y-2 text-xs text-slate-300">
                 <p>
-                  Tenant: <code className="text-blue-300">{status.identity?.tenantId}</code> · Plan:{" "}
+                  Tenant:{" "}
+                  <code className="text-blue-300">{status.identity?.tenantId}</code>{" "}
+                  · Plan:{" "}
                   <strong className="text-white">{status.usage.plan.name}</strong>
                 </p>
                 <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 space-y-1.5">
