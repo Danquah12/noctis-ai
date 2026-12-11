@@ -9733,7 +9733,7 @@ export function NoctisDesk() {
               title="Jump to any Noctis console, saved Forge app, or /command (Ctrl+K)"
             >
               <Search className="size-3.5 text-[#e4b86a] shrink-0" />
-              <span className="hidden xl:inline">Jump</span>
+              <span className="hidden 2xl:inline">Jump</span>
               <kbd className="hidden 2xl:inline rounded bg-black/40 px-1 py-0.5 font-mono text-[10px] text-zinc-400">⌘K</kbd>
             </button>
             <button
@@ -9765,7 +9765,7 @@ export function NoctisDesk() {
               title="Show or hide live Zero-Day CVE Threat Radar"
             >
               <ShieldAlert className={cn("size-3.5 shrink-0", threatRadarOpen ? "text-rose-400" : "text-zinc-400")} />
-              <span className="hidden xl:inline">Radar</span>
+              <span className="hidden 2xl:inline">Radar</span>
             </button>
             <button
               type="button"
@@ -9805,7 +9805,7 @@ export function NoctisDesk() {
               className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] sm:text-xs font-medium text-zinc-400 hover:bg-rose-500/20 hover:text-rose-200 transition border border-white/10 hover:border-rose-500/30 disabled:opacity-50 touch-manipulation cursor-pointer"
             >
               <LogOut className="size-3.5 shrink-0 text-zinc-400" />
-              <span className="hidden xl:inline">{signingOut ? "Signing out..." : "Log out"}</span>
+              <span className="hidden 2xl:inline">{signingOut ? "Signing out..." : "Log out"}</span>
             </button>
           </div>
         </header>
