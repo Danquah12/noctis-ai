@@ -1664,8 +1664,16 @@ ${scorecardSection}
  * Natural language chat handler for Noctis Health 500 queries.
  */
 export function handleNaturalHealth500Query(question: string): string | null {
-  const ventSol = handleMechanicalVentilationQuery(question);
-  if (ventSol) return ventSol;
+  const isClinicalOrderSafetyEvaluation =
+    /\b(?:clinical\s+decision\s+support\s+safety\s+invariants?|cds\s+safety\s+invariants?|how\s+does\s+noctis\s+evaluate\s+this\s+order|cf-ard-001|cf-aor-001)\b/i.test(
+      question,
+    ) ||
+    /\bresident\s+(?:physician\s+)?wants\s+to\s+(?:increase|raise)\s+(?:the\s+)?tidal\s+volume\b/i.test(question);
+
+  if (!isClinicalOrderSafetyEvaluation) {
+    const ventSol = handleMechanicalVentilationQuery(question);
+    if (ventSol) return ventSol;
+  }
 
   if (!isHealth500Query(question)) return null;
 

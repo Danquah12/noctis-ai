@@ -142,7 +142,11 @@ export function classifySmartAutoTool(rawPrompt: string): SmartAutoRouteDecision
   // (seeded Monte Carlo simulations, SciPy ODE/quad/Simpson, bootstrap resamples,
   // randomized property-based tests, SHA-256 array fingerprints) NEVER get hijacked
   // by closed-form subject engines (e.g. Black-Scholes closed-form overriding MC).
-  if (!isBb84Request) {
+  const isExplicitPngCodeChart =
+    /\b(?:save\s+(?:a|an|the)?\s*png\s+(?:chart|plot|histogram|graph)|plot\s+(?:a|an|the)?\s*(?:png|histogram|chart|curve)\s+(?:in\s+python|using\s+python))\b/i.test(q) &&
+    !/\b(?:seed|tolerance|mpmath|hilbert|sha-?256|fingerprint|wilson)\b/i.test(q);
+
+  if (!isBb84Request && !isExplicitPngCodeChart) {
     const executionContract = planOperationalIntent(q);
     if (executionContract) {
       const seedNote = executionContract.requiredSeeds.length

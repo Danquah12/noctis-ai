@@ -377,7 +377,12 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     /\b(?:collides?\s+(?:elastically|inelastically)|relativistic\s+scattering|invariant\s+(?:center-of-mass|mass)|center-of-momentum|sqrt\(s\)|four-momentum)\b/i.test(
       prompt,
     );
-  if (SCIENCE_FORMULA_RE.test(prompt) && !isComplexRelativisticScattering) {
+  if (
+    SCIENCE_FORMULA_RE.test(prompt) &&
+    !isComplexRelativisticScattering &&
+    !isIsolatedMultiTaskPrompt &&
+    !isMultiPartAnalyticalBenchmarkPrompt
+  ) {
     scores.science = 90;
     matchedSignals.push("science:exact-formula");
   }

@@ -104,6 +104,21 @@ function detectAlteredQuotations(
   }
   if (candidates.length === 0) return findings;
 
+  // Exclude candidates that already match ANY canonical verse verbatim in canonicalPool
+  // (prevents shared boilerplate/refrains across verses like Galatians 5 / Psalm 136 from false-triggering mutations against sibling verses).
+  const verbatimMatchedCands = new Set<string>();
+  for (const cand of candidates) {
+    const normCand = normalizeForMatch(cand);
+    if (!normCand) continue;
+    for (const v of canonicalPool) {
+      const normCanon = normalizeForMatch(v.text);
+      if (normCanon.length >= 12 && (normCand.includes(normCanon) || normCanon.includes(normCand))) {
+        verbatimMatchedCands.add(cand);
+        break;
+      }
+    }
+  }
+
   for (const v of canonicalPool) {
     const normCanon = normalizeForMatch(v.text);
     const canonWords = normCanon.split(" ").filter(Boolean);
@@ -111,6 +126,7 @@ function detectAlteredQuotations(
     const canonSet = new Set(canonWords);
 
     for (const cand of candidates) {
+      if (verbatimMatchedCands.has(cand)) continue;
       const normCand = normalizeForMatch(cand);
       if (!normCand || normCand.includes(normCanon) || normCanon.includes(normCand)) continue;
       const candWords = normCand.split(" ").filter(Boolean);
