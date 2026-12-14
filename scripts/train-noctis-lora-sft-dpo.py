@@ -52,8 +52,10 @@ def load_stratified_jsonl(path: Path, max_records: int, category_key: str = "cat
                 continue
             try:
                 rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"invalid_jsonl_record:{path}:{idx + 1}") from exc
+            if not isinstance(rec, dict):
+                raise ValueError(f"jsonl_record_must_be_object:{path}:{idx + 1}")
             cat = str(rec.get(category_key, "general"))
             if len(buckets[cat]) < max(4, max_records // 2):
                 buckets[cat].append(rec)
