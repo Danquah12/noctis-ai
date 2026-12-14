@@ -1,6 +1,9 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from noctis_finite_split_guard import split_finite_training
+from noctis_finite_split_guard import load_stratified_jsonl, split_finite_training
 
 
 def sft(prompt):
@@ -82,6 +85,21 @@ class FiniteSplitGuardTests(unittest.TestCase):
     def test_same_training_prompt_across_stages_allowed(self):
         self.dpo_rows[0] = dpo("sft train")
         self.assertEqual(len(self.split()[2]), 1)
+
+
+    def test_malformed_jsonl_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.jsonl"
+            path.write_text('{"category":"math"}\\n{bad json\\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid_jsonl_record"):
+                load_stratified_jsonl(path, 1)
+
+    def test_non_object_jsonl_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.jsonl"
+            path.write_text(json.dumps(["not", "an", "object"]) + "\\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "jsonl_record_must_be_object"):
+                load_stratified_jsonl(path, 1)
 
 
 if __name__ == "__main__":
