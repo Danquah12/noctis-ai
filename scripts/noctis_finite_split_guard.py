@@ -5,7 +5,10 @@ It blocks insufficient, malformed, duplicate, and cross-split prompt records
 before model loading or artifact creation. It does not prove semantic or
 tokenizer-level independence, source rights, or sealed held-out integrity.
 """
+import json
 import unicodedata
+from collections import defaultdict
+from pathlib import Path
 
 
 def _text(value):
@@ -80,3 +83,40 @@ def split_finite_training(sft_rows, dpo_rows, *, sft_count, dpo_count, dev_count
     if collect(sft_train, dpo_train).intersection(collect(sft_dev, dpo_dev)):
         raise ValueError("training_development_prompt_overlap")
     return sft_train, sft_dev, dpo_train, dpo_dev
+
+
+def load_stratified_jsonl(path, max_records, category_key="category"):
+    """Load bounded stratified rows; malformed/non-object records fail closed."""
+    buckets = defaultdict(list)
+    with Path(path).open("r", encoding="utf-8") as stream:
+        for index, line in enumerate(stream):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"invalid_jsonl_record:{path}:{index + 1}") from exc
+            if not isinstance(record, dict):
+                raise ValueError(f"jsonl_record_must_be_object:{path}:{index + 1}")
+            category = str(record.get(category_key, "general"))
+            if len(buckets[category]) < max(4, max_records // 2):
+                buckets[category].append(record)
+            if index > 8000 and sum(len(rows) for rows in buckets.values()) >= max_records * 3:
+                break
+
+    selected = []
+    categories = sorted(buckets)
+    round_index = 0
+    while len(selected) < max_records:
+        added = False
+        for category in categories:
+            if round_index < len(buckets[category]):
+                selected.append(buckets[category][round_index])
+                added = True
+                if len(selected) >= max_records:
+                    break
+        if not added:
+            break
+        round_index += 1
+    return selected
