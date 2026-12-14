@@ -32,7 +32,7 @@ import torch.nn.functional as F
 from peft import LoraConfig, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from noctis_finite_split_guard import split_finite_training
+from noctis_finite_split_guard import load_stratified_jsonl, split_finite_training
 
 
 def sha256_file(path: Path) -> str:
@@ -41,42 +41,6 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def load_stratified_jsonl(path: Path, max_records: int, category_key: str = "category") -> list[dict[str, Any]]:
-    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    with path.open("r", encoding="utf-8") as f:
-        for idx, line in enumerate(f):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"invalid_jsonl_record:{path}:{idx + 1}") from exc
-            if not isinstance(rec, dict):
-                raise ValueError(f"jsonl_record_must_be_object:{path}:{idx + 1}")
-            cat = str(rec.get(category_key, "general"))
-            if len(buckets[cat]) < max(4, max_records // 2):
-                buckets[cat].append(rec)
-            if idx > 8000 and sum(len(v) for v in buckets.values()) >= max_records * 3:
-                break
-
-    selected: list[dict[str, Any]] = []
-    cats = sorted(buckets.keys())
-    round_idx = 0
-    while len(selected) < max_records:
-        added_any = False
-        for c in cats:
-            if round_idx < len(buckets[c]):
-                selected.append(buckets[c][round_idx])
-                added_any = True
-                if len(selected) >= max_records:
-                    break
-        if not added_any:
-            break
-        round_idx += 1
-    return selected
 
 
 def extract_sft_pair(rec: dict[str, Any]) -> tuple[str, str] | None:
