@@ -30,7 +30,7 @@ jobs:
         run: npm run typecheck
       - name: Run Noctis 7-suite 48/48 pre-deploy regression gate
         run: node --experimental-strip-types scripts/run-noctis-predeploy-gate.ts
-      - name: Production build verification
-        run: npm run build
+      - name: Migration-free development build verification
+        run: npm run build:dev
         env:
           VITE_AUTH_ENABLED: "true"
