@@ -43,43 +43,43 @@ class FiniteSplitGuardTests(unittest.TestCase):
 
     def test_normalized_cross_split_duplicate_blocks(self):
         self.sft_rows[1] = sft(" SＦＴ   TRAIN ")
-        with self.assertRaisesRegex(ValueError, "prompt_overlap"):
+        with self.assertRaisesRegex(ValueError, "training_development_prompt_overlap"):
             self.split()
 
     def test_cross_stage_train_development_overlap_blocks(self):
         self.dpo_rows[1] = dpo("sft train")
-        with self.assertRaisesRegex(ValueError, "prompt_overlap"):
+        with self.assertRaisesRegex(ValueError, "training_development_prompt_overlap"):
             self.split()
 
     def test_reverse_cross_stage_overlap_blocks(self):
         self.sft_rows[1] = sft("dpo train")
-        with self.assertRaisesRegex(ValueError, "prompt_overlap"):
+        with self.assertRaisesRegex(ValueError, "training_development_prompt_overlap"):
             self.split()
 
     def test_truncated_prefix_overlap_blocks(self):
         self.sft_rows[0] = sft("x" * 360 + "A")
         self.dpo_rows[1] = dpo("x" * 360 + "B")
-        with self.assertRaisesRegex(ValueError, "prompt_overlap"):
+        with self.assertRaisesRegex(ValueError, "training_development_prompt_overlap"):
             self.split()
 
     def test_invalid_sft_record_blocks(self):
         self.sft_rows[1] = {"messages": [{"role": "user", "content": "missing reply"}]}
-        with self.assertRaisesRegex(ValueError, "invalid_selected_sft"):
+        with self.assertRaisesRegex(ValueError, "invalid_selected_sft_record"):
             self.split()
 
     def test_invalid_dpo_record_blocks(self):
         self.dpo_rows[1]["rejected"] = " CORRECT "
-        with self.assertRaisesRegex(ValueError, "identical_preference"):
+        with self.assertRaisesRegex(ValueError, "identical_preference_responses"):
             self.split()
 
     def test_zero_negative_and_boolean_counts_block(self):
         for count in (0, -1, True):
-            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "positive_split"):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "positive_split_counts_required"):
                 self.split(sft_count=count)
 
     def test_within_stage_duplicate_blocks(self):
         self.sft_rows.insert(1, sft("sft train"))
-        with self.assertRaisesRegex(ValueError, "duplicate_selected_stage"):
+        with self.assertRaisesRegex(ValueError, "duplicate_selected_stage_prompt"):
             self.split(sft_count=2)
 
     def test_same_training_prompt_across_stages_allowed(self):
