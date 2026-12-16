@@ -313,27 +313,27 @@ export async function persistArtifact(record: StoredNoctisArtifact, changeNote: 
     try {
       const pool = getPool();
       if (pool) {
-        if (process.env.BLOB_READ_WRITE_TOKEN?.trim() && record.binaryBase64) {
+        if ((process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_STORE_ID?.trim()) && record.binaryBase64) {
           try {
             const bytes = Buffer.from(record.binaryBase64, "base64");
-            const blobRes = await fetch(
-              `https://blob.vercel-storage.com/noctis-artifacts/${encodeURIComponent(record.id)}/${encodeURIComponent(record.fileName)}`,
+            const { put } = await import("@vercel/blob");
+            const blobResult = await put(
+              `noctis-artifacts/${record.id}/${record.fileName}`,
+              bytes,
               {
-                method: "PUT",
-                headers: {
-                  authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN.trim()}`,
-                  "x-content-type": record.mimeType,
-                  "x-add-random-suffix": "0",
-                },
-                body: bytes,
-                signal: AbortSignal.timeout(5000),
+                access: "private",
+                allowOverwrite: true,
+                contentType: record.mimeType,
+                addRandomSuffix: false,
               },
             );
-            if (blobRes.ok) {
-              const blobJson = (await blobRes.json()) as { url?: string };
-              if (blobJson.url) {
-                record.meta = { ...record.meta, blobUrl: blobJson.url, objectStorage: "VERCEL_BLOB" };
-              }
+            if (blobResult?.url) {
+              record.meta = {
+                ...record.meta,
+                blobUrl: blobResult.url,
+                blobPathname: blobResult.pathname,
+                objectStorage: "VERCEL_BLOB_PRIVATE",
+              };
             }
           } catch {
             /* Keep Postgres + memory binaryBase64 fallback */
@@ -723,27 +723,27 @@ async function updateArtifactShareTokenOnly(id: string, sharedToken: string | nu
     try {
       const pool = getPool();
       if (pool) {
-        if (process.env.BLOB_READ_WRITE_TOKEN?.trim() && record.binaryBase64) {
+        if ((process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_STORE_ID?.trim()) && record.binaryBase64) {
           try {
             const bytes = Buffer.from(record.binaryBase64, "base64");
-            const blobRes = await fetch(
-              `https://blob.vercel-storage.com/noctis-artifacts/${encodeURIComponent(record.id)}/${encodeURIComponent(record.fileName)}`,
+            const { put } = await import("@vercel/blob");
+            const blobResult = await put(
+              `noctis-artifacts/${record.id}/${record.fileName}`,
+              bytes,
               {
-                method: "PUT",
-                headers: {
-                  authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN.trim()}`,
-                  "x-content-type": record.mimeType,
-                  "x-add-random-suffix": "0",
-                },
-                body: bytes,
-                signal: AbortSignal.timeout(5000),
+                access: "private",
+                allowOverwrite: true,
+                contentType: record.mimeType,
+                addRandomSuffix: false,
               },
             );
-            if (blobRes.ok) {
-              const blobJson = (await blobRes.json()) as { url?: string };
-              if (blobJson.url) {
-                record.meta = { ...record.meta, blobUrl: blobJson.url, objectStorage: "VERCEL_BLOB" };
-              }
+            if (blobResult?.url) {
+              record.meta = {
+                ...record.meta,
+                blobUrl: blobResult.url,
+                blobPathname: blobResult.pathname,
+                objectStorage: "VERCEL_BLOB_PRIVATE",
+              };
             }
           } catch {
             /* Keep Postgres + memory binaryBase64 fallback */
@@ -977,27 +977,27 @@ export async function deleteStoredArtifact(id: string): Promise<boolean> {
     try {
       const pool = getPool();
       if (pool) {
-        if (process.env.BLOB_READ_WRITE_TOKEN?.trim() && record.binaryBase64) {
+        if ((process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_STORE_ID?.trim()) && record.binaryBase64) {
           try {
             const bytes = Buffer.from(record.binaryBase64, "base64");
-            const blobRes = await fetch(
-              `https://blob.vercel-storage.com/noctis-artifacts/${encodeURIComponent(record.id)}/${encodeURIComponent(record.fileName)}`,
+            const { put } = await import("@vercel/blob");
+            const blobResult = await put(
+              `noctis-artifacts/${record.id}/${record.fileName}`,
+              bytes,
               {
-                method: "PUT",
-                headers: {
-                  authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN.trim()}`,
-                  "x-content-type": record.mimeType,
-                  "x-add-random-suffix": "0",
-                },
-                body: bytes,
-                signal: AbortSignal.timeout(5000),
+                access: "private",
+                allowOverwrite: true,
+                contentType: record.mimeType,
+                addRandomSuffix: false,
               },
             );
-            if (blobRes.ok) {
-              const blobJson = (await blobRes.json()) as { url?: string };
-              if (blobJson.url) {
-                record.meta = { ...record.meta, blobUrl: blobJson.url, objectStorage: "VERCEL_BLOB" };
-              }
+            if (blobResult?.url) {
+              record.meta = {
+                ...record.meta,
+                blobUrl: blobResult.url,
+                blobPathname: blobResult.pathname,
+                objectStorage: "VERCEL_BLOB_PRIVATE",
+              };
             }
           } catch {
             /* Keep Postgres + memory binaryBase64 fallback */
