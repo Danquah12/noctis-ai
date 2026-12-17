@@ -210,6 +210,7 @@ const libTestSuites = [
   "src/lib/noctis-finance-verifier.test.ts",
   "src/lib/noctis-clinical-verifier.test.ts",
   "src/lib/noctis-clinical-score-validator.test.ts",
+  "src/lib/noctis-clinical-universal-safety.test.ts",
   "src/lib/noctis-science-verifier.test.ts",
   "src/lib/noctis-sovereign-enclave.test.ts",
   "src/lib/forge/nasee-routing.test.ts",

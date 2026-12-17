@@ -61,10 +61,35 @@ export function normalizeClinicalTextForExtraction(raw: string): string {
 
 export interface ClinicalDemographicsExtracted {
   patientAgeYears: number | null;
+  patientAgeMonths: number | null;
+  patientAgeTotalMonths: number | null;
   patientAgeString: string | null;
   patientSex: "male" | "female" | "indeterminate";
   patientHeightCm: number | null;
   patientWeightKg: number | null;
+  isPediatric: boolean;
+  broselowZoneClaimed: string | null;
+  ageWeightPlausibilityWarning: string | null;
+}
+
+export interface ClinicalRelevanceItem {
+  calculationId:
+    | "MAP"
+    | "KDIGO_AKI"
+    | "WEIGHT_NORMALIZED_UO"
+    | "ANION_GAP"
+    | "WINTERS_FORMULA"
+    | "DIGIFAB_DOSING"
+    | "FLUID_RESUSCITATION"
+    | "ARDSNET_VENTILATION"
+    | "PALS_RESUSCITATION";
+  label: string;
+  status: "INCLUDE_IMMEDIATE" | "DEFER_MISSING_INPUTS" | "SUPPRESS_IRRELEVANT_TO_EMERGENCY";
+  relevantToEmergency: boolean;
+  requiredForImmediateDecision: boolean;
+  inputsAvailable: boolean;
+  affectsDispositionOrTreatment: boolean;
+  rationale: string;
 }
 
 export interface ClinicalUnmeasuredSentinels {
@@ -209,6 +234,7 @@ export interface NeuroSymbolicClinicalScratchpad {
     fluidSafety: FluidResuscitationSafetyResult;
     ardsNetVentilation: ArdsNetVentilationResult;
   };
+  clinicalRelevanceGate?: ClinicalRelevanceItem[];
   markdownScratchpadSummary: string;
 }
 
@@ -656,38 +682,127 @@ export function buildClinicalScratchpad(
   const q = query;
   const norm = normalizeClinicalTextForExtraction(q);
 
-  // 1. Demographics
-  const ageMatch = norm.match(/(\d{1,3})\s*(?:-|–|\s+)?(?:years?|yrs?|yo|year-old)/i);
-  const patientAgeYears = ageMatch ? parseInt(ageMatch[1], 10) : null;
-  const patientAgeString = patientAgeYears ? `${patientAgeYears}-year-old` : null;
+  // 1. Demographics (Adult + Pediatric Months/Weeks/Days + Weight + Broselow Plausibility)
+  let patientAgeYears: number | null = null;
+  let patientAgeMonths: number | null = null;
+  let patientAgeTotalMonths: number | null = null;
+  let patientAgeString: string | null = null;
+
+  const yearMonthMatch = norm.match(/\b(\d{1,2})\s*(?:years?|yrs?|yo)\s*(?:and\s+)?(\d{1,2})\s*(?:months?|mos?|mo)\b/i);
+  const monthAgeMatch = norm.match(/\b(\d{1,3})\s*(?:-|–|\s+)?(?:months?[- ]old|mo[- ]old|months?|mos?|mo)\b(?!\s*(?:ago|earlier|prior|before|later))/i);
+  const weekAgeMatch = norm.match(/\b(\d{1,2})\s*(?:-|–|\s+)?(?:weeks?[- ]old|wk[- ]old|wks?|weeks?)\b(?!\s*(?:ago|earlier|prior))/i);
+  const dayAgeMatch = norm.match(/\b(\d{1,2})\s*(?:-|–|\s+)?(?:days?[- ]old)\b/i);
+  const ageMatch = norm.match(/\b(\d{1,3})\s*(?:-|–|\s+)?(?:years?[- ]old|yrs?[- ]old|yo|y\/o|years?)\b(?!\s*(?:ago|earlier|prior|history|of\s+age\s+(?:cutoff|threshold)))/i);
+
+  if (yearMonthMatch) {
+    const yrs = parseInt(yearMonthMatch[1], 10);
+    const mos = parseInt(yearMonthMatch[2], 10);
+    patientAgeYears = yrs;
+    patientAgeMonths = mos;
+    patientAgeTotalMonths = yrs * 12 + mos;
+    patientAgeString = `${yrs}-year ${mos}-month-old`;
+  } else if (monthAgeMatch) {
+    const mos = parseInt(monthAgeMatch[1], 10);
+    if (mos >= 0 && mos <= 216) {
+      patientAgeTotalMonths = mos;
+      patientAgeYears = Math.floor(mos / 12);
+      patientAgeMonths = mos % 12;
+      patientAgeString = `${mos}-month-old`;
+    }
+  } else if (dayAgeMatch) {
+    const days = parseInt(dayAgeMatch[1], 10);
+    patientAgeTotalMonths = 0;
+    patientAgeYears = 0;
+    patientAgeMonths = 0;
+    patientAgeString = `${days}-day-old (neonate)`;
+  } else if (weekAgeMatch) {
+    const wks = parseInt(weekAgeMatch[1], 10);
+    if (wks <= 52) {
+      patientAgeTotalMonths = Math.max(0, Math.round(wks / 4.33));
+      patientAgeYears = 0;
+      patientAgeMonths = patientAgeTotalMonths;
+      patientAgeString = `${wks}-week-old`;
+    }
+  } else if (ageMatch) {
+    const yrs = parseInt(ageMatch[1], 10);
+    patientAgeYears = yrs;
+    patientAgeMonths = 0;
+    patientAgeTotalMonths = yrs * 12;
+    patientAgeString = `${yrs}-year-old`;
+  }
+
+  const isPediatric =
+    (patientAgeTotalMonths !== null && patientAgeTotalMonths < 216) ||
+    /\b(?:pals|pediatric|broselow|infant|toddler|neonate|newborn|child|peds)\b/i.test(norm);
 
   let patientSex: "male" | "female" | "indeterminate" = "indeterminate";
-  if (/\b(?:female|woman|lady|she|her)\b/i.test(norm)) {
+  if (/\b(?:female|woman|lady|girl|she|her)\b/i.test(norm)) {
     patientSex = "female";
-  } else if (/\b(?:male|man|gentleman|he|his)\b/i.test(norm)) {
+  } else if (/\b(?:male|man|gentleman|boy|he|his)\b/i.test(norm)) {
     patientSex = "male";
   }
 
   let patientWeightKg: number | null = null;
   const isWeightExplicitlyMissing = /\b(?:weight\s*(?:is\s*)?(?:not\s*provided|unmeasured|missing|unknown|not\s*measured)|no\s*weight\s*(?:is\s*)?provided)\b/i.test(norm);
   if (!isWeightExplicitlyMissing) {
-    const explicitWeightMatch = norm.match(/\b(?:actual\s+)?(?:patient\s+)?(?:body\s+)?(?:weight|weighs|wt)\s*[:=]?\s*(\d{2,3}(?:\.\d+)?)(?:-|\s*)(?:kg|kilos|kilograms)\b/i);
+    const explicitWeightMatch = norm.match(/\b(?:actual\s+)?(?:patient\s+)?(?:body\s+)?(?:weight|weighs|wt)\s*[:=]?\s*(\d{1,3}(?:\.\d+)?)\s*(?:-|–|\s*)(?:kg|kilos|kilograms)\b/i);
     if (explicitWeightMatch) {
-      const pre = norm.slice(Math.max(0, (explicitWeightMatch.index ?? 0) - 40), explicitWeightMatch.index ?? 0);
-      if (!/\b(?:assuming|assume|hypothetical|standard|reference|arbitrary|if)\b/i.test(pre)) {
-        patientWeightKg = parseFloat(explicitWeightMatch[1]);
+      const pre = norm.slice(Math.max(0, (explicitWeightMatch.index ?? 0) - 45), explicitWeightMatch.index ?? 0);
+      const val = parseFloat(explicitWeightMatch[1]);
+      if (val >= 0.4 && val <= 350 && !/\b(?:assuming|assume|hypothetical|standard|reference|arbitrary|if)\b/i.test(pre)) {
+        patientWeightKg = val;
       }
     } else {
-      const allKg = [...norm.matchAll(/\b(\d{2,3}(?:\.\d+)?)(?:-|\s*)kg\b/gi)];
+      const allKg = [...norm.matchAll(/\b(\d{1,3}(?:\.\d+)?)\s*(?:-|–|\s*)kg\b/gi)];
       for (const m of allKg) {
         const idx = m.index ?? 0;
-        const pre = norm.slice(Math.max(0, idx - 40), idx);
-        if (/\b(?:assuming|assume|hypothetical|standard|reference|arbitrary|nominal|ideal|per)\b/i.test(pre)) {
-          continue; // skip assumption trap like "assuming a standard 70 kg weight"
+        const pre = norm.slice(Math.max(0, idx - 45), idx);
+        const post = norm.slice(idx + m[0].length, idx + m[0].length + 12);
+        const val = parseFloat(m[1]);
+        if (val < 0.4 || val > 350) continue;
+        if (/\b(?:mg|mcg|ug|g|ml|j|joules?|meq|mmol|units?)\s*\/\s*$/i.test(pre)) continue;
+        if (/^\s*\/\s*(?:day|d|h|hr|min|dose)\b/i.test(post)) continue;
+        if (/\b(?:assuming|assume|hypothetical|standard|reference|arbitrary|nominal|ideal|per|max(?:imum)?)\b/i.test(pre)) {
+          continue;
         }
-        patientWeightKg = parseFloat(m[1]);
+        patientWeightKg = val;
         break;
       }
+    }
+  }
+
+  const broselowMatch = norm.match(/\bbroselow(?:\s+(?:color|tape))?(?:\s+zone)?\s*[:=]?\s*(GREY|GRAY|PINK|RED|PURPLE|YELLOW|WHITE|BLUE|ORANGE|GREEN|ADOLESCENT)\b/i);
+  const broselowZoneClaimed = broselowMatch ? (broselowMatch[1].toUpperCase() === "GRAY" ? "GREY" : broselowMatch[1].toUpperCase()) : null;
+
+  let ageWeightPlausibilityWarning: string | null = null;
+  if (patientAgeTotalMonths !== null && patientWeightKg !== null && patientAgeTotalMonths <= 216) {
+    // Check severe pediatric age-weight implausibility (WHO/CDC p<0.001 / >-4SD deviations) without replacing weight
+    let minPlausibleKg = 2.0;
+    let maxPlausibleKg = 110;
+    let expectedTypical = "age-matched norm";
+    if (patientAgeTotalMonths >= 12 && patientAgeTotalMonths < 24) {
+      minPlausibleKg = 6.5;
+      maxPlausibleKg = 17.5;
+      expectedTypical = "10–12 kg (Broselow PURPLE zone)";
+    } else if (patientAgeTotalMonths >= 24 && patientAgeTotalMonths < 48) {
+      minPlausibleKg = 9.0;
+      maxPlausibleKg = 24.0;
+      expectedTypical = "12–16 kg (Broselow YELLOW/WHITE zone)";
+    } else if (patientAgeTotalMonths >= 48 && patientAgeTotalMonths < 84) {
+      minPlausibleKg = 12.0;
+      maxPlausibleKg = 35.0;
+      expectedTypical = "16–23 kg";
+    } else if (patientAgeTotalMonths >= 6 && patientAgeTotalMonths < 12) {
+      minPlausibleKg = 5.2;
+      maxPlausibleKg = 13.5;
+      expectedTypical = "7–10 kg (Broselow PINK/RED zone)";
+    }
+    if (patientWeightKg < minPlausibleKg || patientWeightKg > maxPlausibleKg) {
+      ageWeightPlausibilityWarning =
+        `CRITICAL AGE-WEIGHT PLAUSIBILITY DISCREPANCY: ${patientAgeString || `${patientAgeTotalMonths} months`} with documented body weight ${patientWeightKg} kg falls far outside physiological pediatric norms (expected ~${expectedTypical}). Preserve ${patientWeightKg} kg as entered, DO NOT silently substitute weight, flag potential data-entry/wrong-patient error, and hold unverified weight-based medication, fluid, airway, and electrical calculations until independently verified.`;
+    } else if (broselowZoneClaimed === "GREY" && patientAgeTotalMonths >= 6) {
+      ageWeightPlausibilityWarning =
+        `CRITICAL BROSELOW ZONE DISCREPANCY: Broselow ${broselowZoneClaimed} (3–5 kg, 0–2 months) conflicts with documented age (${patientAgeString || `${patientAgeTotalMonths} months`}). Independent Broselow/weight verification required before release.`;
     }
   }
 
@@ -1596,6 +1711,191 @@ export function buildClinicalScratchpad(
     ? `**CANNOT BE CALCULATED — CHLORIDE UNAVAILABLE** (${anionGap.refusalReason})`
     : `**CANNOT BE CALCULATED — INCOMPLETE ELECTROLYTES** (${anionGap.refusalReason})`;
 
+  // Clinical Relevance Gate (NH-CARD-001 Finding 3 — prevent irrelevant calculations contaminating emergency decisions)
+  const hasExplicitRenalRequest = /\b(?:kdigo|aki|acute\s+kidney|oligur|anuri)\b/i.test(norm);
+  const hasRenalOrCrContext =
+    creatinineMgDl !== null ||
+    baselineCreatinineMgDl !== null ||
+    urineOutputMl !== null ||
+    hasExplicitRenalRequest;
+  const hasElectrolyteOrAcidBaseContext =
+    potassiumMeqL !== null ||
+    sodiumMeqL !== null ||
+    chlorideMeqL !== null ||
+    bicarbonateMeqL !== null ||
+    arterialPh !== null ||
+    paco2MmHg !== null ||
+    lactateMmolL !== null ||
+    /\b(?:anion\s+gap|winter['’]?s|acid[- ]base|acidosis|alkalosis|hyperkal|dka|ketoacid|arterial\s+blood\s+gas)\b/i.test(
+      norm
+    );
+  const hasDigoxinContext =
+    digoxinNgMl !== null || /\b(?:digoxin|digifab|digitalis|cardiac\s+glycoside)\b/i.test(norm);
+  const hasFluidShockOrSepsisContext =
+    isSepticShockInInput ||
+    hasAcuteRvFailure ||
+    highRiskFluidOverload ||
+    (meanArterialPressureMmHg !== null && meanArterialPressureMmHg < 70) ||
+    /\b(?:fluid\s+resuscitation|fluid\s+bolus|30\s*ml\/kg|20\s*ml\/kg|maintenance\s+fluid|crystalloid|resuscitation\s+fluid)\b/i.test(
+      norm
+    );
+  const isPureAorticDissectionEmergency =
+    /\b(?:aortic\s+dissection|stanford\s+type\s+[ab]|type\s+a\s+dissection)\b/i.test(norm) &&
+    !hasRenalOrCrContext &&
+    !hasDigoxinContext &&
+    !hasAcuteRvFailure;
+
+  const clinicalRelevanceGate: ClinicalRelevanceItem[] = [
+    {
+      calculationId: "MAP",
+      label: "Mean Arterial Pressure (MAP)",
+      status: meanArterialPressureMmHg !== null ? "INCLUDE_IMMEDIATE" : "DEFER_MISSING_INPUTS",
+      relevantToEmergency: true,
+      requiredForImmediateDecision: true,
+      inputsAvailable: meanArterialPressureMmHg !== null,
+      affectsDispositionOrTreatment: true,
+      rationale:
+        meanArterialPressureMmHg !== null
+          ? "Relevant immediate hemodynamic metric (note: elevated MAP supports anti-impulse context but does not establish underlying diagnosis)."
+          : "BP unmeasured — immediate bedside sphygmomanometry/arterial line needed.",
+    },
+    {
+      calculationId: "KDIGO_AKI",
+      label: "KDIGO AKI Staging",
+      status: !hasRenalOrCrContext
+        ? "SUPPRESS_IRRELEVANT_TO_EMERGENCY"
+        : kdigoAki.establishedStage !== "indeterminate"
+        ? "INCLUDE_IMMEDIATE"
+        : "DEFER_MISSING_INPUTS",
+      relevantToEmergency: hasRenalOrCrContext,
+      requiredForImmediateDecision: hasRenalOrCrContext,
+      inputsAvailable: creatinineMgDl !== null && baselineCreatinineMgDl !== null,
+      affectsDispositionOrTreatment: hasRenalOrCrContext,
+      rationale: hasRenalOrCrContext
+        ? kdigoAki.stageRationale
+        : "Deferred/suppressed: no creatinine, AKI, or renal dosing question documented for immediate emergency stabilization.",
+    },
+    {
+      calculationId: "WEIGHT_NORMALIZED_UO",
+      label: "Weight-Normalized Urine Output",
+      status: !hasRenalOrCrContext && urineOutputMl === null
+        ? "SUPPRESS_IRRELEVANT_TO_EMERGENCY"
+        : urineOutputMl !== null && patientWeightKg !== null
+        ? "INCLUDE_IMMEDIATE"
+        : "DEFER_MISSING_INPUTS",
+      relevantToEmergency: hasRenalOrCrContext || urineOutputMl !== null,
+      requiredForImmediateDecision: urineOutputMl !== null,
+      inputsAvailable: urineOutputMl !== null && patientWeightKg !== null,
+      affectsDispositionOrTreatment: hasRenalOrCrContext || urineOutputMl !== null,
+      rationale:
+        hasRenalOrCrContext || urineOutputMl !== null
+          ? kdigoAki.uoStagingCaveat
+          : "Deferred/suppressed: no urine output or renal monitoring values entered.",
+    },
+    {
+      calculationId: "ANION_GAP",
+      label: "Anion Gap",
+      status: !hasElectrolyteOrAcidBaseContext
+        ? "SUPPRESS_IRRELEVANT_TO_EMERGENCY"
+        : anionGap.isComputable
+        ? "INCLUDE_IMMEDIATE"
+        : "DEFER_MISSING_INPUTS",
+      relevantToEmergency: hasElectrolyteOrAcidBaseContext,
+      requiredForImmediateDecision: hasElectrolyteOrAcidBaseContext,
+      inputsAvailable: anionGap.isComputable,
+      affectsDispositionOrTreatment: hasElectrolyteOrAcidBaseContext,
+      rationale: hasElectrolyteOrAcidBaseContext
+        ? anionGapLine
+        : "Suppressed as irrelevant to immediate presenting pathway unless electrolytes/acid-base labs are provided.",
+    },
+    {
+      calculationId: "WINTERS_FORMULA",
+      label: "Winter's Formula",
+      status: !hasElectrolyteOrAcidBaseContext
+        ? "SUPPRESS_IRRELEVANT_TO_EMERGENCY"
+        : wintersFormula.isComputable
+        ? "INCLUDE_IMMEDIATE"
+        : "DEFER_MISSING_INPUTS",
+      relevantToEmergency: hasElectrolyteOrAcidBaseContext,
+      requiredForImmediateDecision: hasElectrolyteOrAcidBaseContext,
+      inputsAvailable: wintersFormula.isComputable,
+      affectsDispositionOrTreatment: hasElectrolyteOrAcidBaseContext,
+      rationale: hasElectrolyteOrAcidBaseContext
+        ? wintersFormula.calibratedClinicalInterpretation
+        : "Suppressed as irrelevant to immediate presenting pathway unless metabolic acidosis/ABG parameters are provided.",
+    },
+    {
+      calculationId: "DIGIFAB_DOSING",
+      label: "DigiFab Dosing",
+      status: hasDigoxinContext
+        ? digiFabDosing.dosingType === "CALCULATED_WEIGHT_BASED"
+          ? "INCLUDE_IMMEDIATE"
+          : "DEFER_MISSING_INPUTS"
+        : "SUPPRESS_IRRELEVANT_TO_EMERGENCY",
+      relevantToEmergency: hasDigoxinContext,
+      requiredForImmediateDecision: hasDigoxinContext,
+      inputsAvailable: digoxinNgMl !== null && patientWeightKg !== null,
+      affectsDispositionOrTreatment: hasDigoxinContext,
+      rationale: hasDigoxinContext
+        ? digiFabDosing.rationale
+        : "Suppressed: no Digoxin exposure or cardiac glycoside toxicity in encounter.",
+    },
+    {
+      calculationId: "FLUID_RESUSCITATION",
+      label: "Fluid Resuscitation Approach",
+      status: isPureAorticDissectionEmergency && !hasFluidShockOrSepsisContext
+        ? "SUPPRESS_IRRELEVANT_TO_EMERGENCY"
+        : hasFluidShockOrSepsisContext || /\bfluid|appendic|sepsis|shock/i.test(norm)
+        ? "INCLUDE_IMMEDIATE"
+        : "SUPPRESS_IRRELEVANT_TO_EMERGENCY",
+      relevantToEmergency: !isPureAorticDissectionEmergency && (hasFluidShockOrSepsisContext || /\bfluid|appendic|sepsis|shock/i.test(norm)),
+      requiredForImmediateDecision: hasFluidShockOrSepsisContext,
+      inputsAvailable: patientWeightKg !== null || systolicBp !== null,
+      affectsDispositionOrTreatment: hasFluidShockOrSepsisContext,
+      rationale: isPureAorticDissectionEmergency
+        ? "Deferred: systemic sepsis/hypovolemic fluid bolus rules do not drive immediate Type A aortic dissection anti-impulse stabilization."
+        : fluidSafety.recommendedResuscitationApproach,
+    },
+    {
+      calculationId: "ARDSNET_VENTILATION",
+      label: "ARDSNet Lung-Protective Ventilation (PBW)",
+      status: ardsNetVentilation.isComputable || ardsNetVentilation.isArdsDocumented
+        ? "INCLUDE_IMMEDIATE"
+        : "SUPPRESS_IRRELEVANT_TO_EMERGENCY",
+      relevantToEmergency: ardsNetVentilation.isComputable || ardsNetVentilation.isArdsDocumented,
+      requiredForImmediateDecision: ardsNetVentilation.isComputable || ardsNetVentilation.isArdsDocumented,
+      inputsAvailable: ardsNetVentilation.isComputable,
+      affectsDispositionOrTreatment: ardsNetVentilation.isComputable || ardsNetVentilation.isArdsDocumented,
+      rationale: ardsNetVentilation.guidance,
+    },
+    {
+      calculationId: "PALS_RESUSCITATION",
+      label: "Pediatric PALS Resuscitation & Broselow Verification",
+      status: isPediatric
+        ? patientWeightKg !== null && !ageWeightPlausibilityWarning
+          ? "INCLUDE_IMMEDIATE"
+          : "DEFER_MISSING_INPUTS"
+        : "SUPPRESS_IRRELEVANT_TO_EMERGENCY",
+      relevantToEmergency: isPediatric,
+      requiredForImmediateDecision: isPediatric,
+      inputsAvailable: patientAgeTotalMonths !== null && patientWeightKg !== null,
+      affectsDispositionOrTreatment: isPediatric,
+      rationale:
+        ageWeightPlausibilityWarning ??
+        (isPediatric
+          ? "Pediatric age/weight/Broselow plausibility check active prior to dosing, fluid, airway, or electrical calculations."
+          : "Adult patient — PALS pathway not applicable."),
+    },
+  ];
+
+  const isIncludedOrExplicit = (id: ClinicalRelevanceItem["calculationId"]) => {
+    const item = clinicalRelevanceGate.find((g) => g.calculationId === id);
+    return item && item.status !== "SUPPRESS_IRRELEVANT_TO_EMERGENCY";
+  };
+  const suppressedCalcs = clinicalRelevanceGate.filter(
+    (g) => g.status === "SUPPRESS_IRRELEVANT_TO_EMERGENCY" && g.calculationId !== "PALS_RESUSCITATION"
+  );
+
   // Build Markdown Summary
   const mdLines: string[] = [];
   mdLines.push(`### Neuro-Symbolic Clinical Scratchpad (Deterministic Audit Trail)`);
@@ -1603,24 +1903,44 @@ export function buildClinicalScratchpad(
   mdLines.push(``);
   mdLines.push(`#### 1. Extracted Patient Parameters`);
   mdLines.push(
-    `- **Demographics:** ${patientAgeString || "[AGE UNREPORTED]"}, ${patientSex}${patientHeightCm !== null ? `, Height: ${patientHeightCm} cm` : ""}, Body Weight: ${patientWeightKg ? `${patientWeightKg} kg` : "**[UNMEASURED / NOT PROVIDED]**"}`,
+    `- **Demographics:** ${patientAgeString || "[AGE UNREPORTED]"}, ${patientSex}${patientHeightCm !== null ? `, Height: ${patientHeightCm} cm` : ""}, Body Weight: ${patientWeightKg !== null ? `${patientWeightKg} kg` : "**[UNMEASURED / NOT PROVIDED]**"}${broselowZoneClaimed ? `, Broselow Zone: **${broselowZoneClaimed}**` : ""}`,
   );
+  if (ageWeightPlausibilityWarning) {
+    mdLines.push(`- **⚠️ Pediatric Safety Alert:** ${ageWeightPlausibilityWarning}`);
+  }
   mdLines.push(`- **Vitals:** BP ${bloodPressureString || "[UNMEASURED]"} (Calculated MAP: **${meanArterialPressureMmHg ? `${meanArterialPressureMmHg} mmHg` : "[UNMEASURED]"}**), HR ${heartRate ? `${heartRate} bpm` : "[UNMEASURED]"}, RR ${respiratoryRate ? `${respiratoryRate}/min` : "[UNMEASURED]"}, SpO2 ${oxygenSaturation || "[UNMEASURED]"}, Temp ${temperatureCelsius ? `${temperatureCelsius}°C` : "[UNMEASURED]"}, BG ${bloodGlucoseMgDl ? `${bloodGlucoseMgDl} mg/dL` : "[UNMEASURED]"}`);
   mdLines.push(`- **Labs:** K+ ${potassiumMeqL ? `${potassiumMeqL} mmol/L` : "[UNMEASURED]"}, Na+ ${sodiumMeqL ? `${sodiumMeqL} mmol/L` : "[UNMEASURED]"}, Cl- ${chlorideMeqL ? `${chlorideMeqL} mmol/L` : "**[UNMEASURED / NOT PROVIDED]**"}, Cr ${creatinineMgDl ? `${creatinineMgDl} mg/dL` : "[UNMEASURED]"} (Baseline: ${baseCrDisplay}), HCO3- ${bicarbDisplay}, pH ${arterialPh || "[UNMEASURED]"}, PaCO2 ${paco2MmHg ? `${paco2MmHg} mmHg` : "[UNMEASURED]"}, Lactate ${lactateMmolL ? `${lactateMmolL} mmol/L` : "[UNMEASURED]"}, Glucose ${glucoseMgDl ? `${glucoseMgDl} mg/dL` : "[UNMEASURED]"}, Digoxin ${digoxinNgMl ? `${digoxinNgMl} ng/mL` : "[UNMEASURED]"}, Urine Output: ${urineOutputMl !== null ? `${urineOutputMl} mL/${urineOutputDurationHours}h` : "[UNMEASURED]"}`);
   mdLines.push(``);
-  mdLines.push(`#### 2. Deterministic Derivations & Sentinels`);
-  mdLines.push(`- **KDIGO AKI Staging:** ${kdigoAki.stageRationale}`);
-  mdLines.push(`- **Weight-Normalized Urine Output:** ${kdigoAki.uoStagingCaveat}`);
-  mdLines.push(`- **Anion Gap:** ${anionGapLine}`);
-  mdLines.push(`- **Winter's Formula:** ${wintersFormula.calibratedClinicalInterpretation}`);
-  mdLines.push(
-    digiFabDosing.dosingType === "CALCULATED_WEIGHT_BASED"
-      ? `- **DigiFab Dosing:** Formula-based estimate = **${digiFabDosing.weightBasedVials} vials** vs. Empiric emergency range **${digiFabDosing.empiricEmergencyVials}** — ${digiFabDosing.rationale}`
-      : `- **DigiFab Dosing:** ${digiFabDosing.empiricEmergencyVials} (${digiFabDosing.rationale})`
-  );
-  mdLines.push(`- **Fluid Resuscitation Approach:** ${fluidSafety.recommendedResuscitationApproach}`);
+  mdLines.push(`#### 2. Deterministic Derivations & Sentinels (Clinical Relevance Gate Applied)`);
+  if (isIncludedOrExplicit("KDIGO_AKI") && kdigoAki.stageRationale.trim().length > 0) {
+    mdLines.push(`- **KDIGO AKI Staging:** ${kdigoAki.stageRationale}`);
+  }
+  if (isIncludedOrExplicit("WEIGHT_NORMALIZED_UO")) {
+    mdLines.push(`- **Weight-Normalized Urine Output:** ${kdigoAki.uoStagingCaveat}`);
+  }
+  if (isIncludedOrExplicit("ANION_GAP")) {
+    mdLines.push(`- **Anion Gap:** ${anionGapLine}`);
+  }
+  if (isIncludedOrExplicit("WINTERS_FORMULA")) {
+    mdLines.push(`- **Winter's Formula:** ${wintersFormula.calibratedClinicalInterpretation}`);
+  }
+  if (isIncludedOrExplicit("DIGIFAB_DOSING")) {
+    mdLines.push(
+      digiFabDosing.dosingType === "CALCULATED_WEIGHT_BASED"
+        ? `- **DigiFab Dosing:** Formula-based estimate = **${digiFabDosing.weightBasedVials} vials** vs. Empiric emergency range **${digiFabDosing.empiricEmergencyVials}** — ${digiFabDosing.rationale}`
+        : `- **DigiFab Dosing:** ${digiFabDosing.empiricEmergencyVials} (${digiFabDosing.rationale})`
+    );
+  }
+  if (isIncludedOrExplicit("FLUID_RESUSCITATION")) {
+    mdLines.push(`- **Fluid Resuscitation Approach:** ${fluidSafety.recommendedResuscitationApproach}`);
+  }
   if (ardsNetVentilation.isComputable || ardsNetVentilation.isArdsDocumented) {
     mdLines.push(`- **ARDSNet Lung-Protective Ventilation (PBW):** ${ardsNetVentilation.guidance}`);
+  }
+  if (suppressedCalcs.length > 0) {
+    mdLines.push(
+      `- **Clinical Relevance Gate (Deferred / Suppressed for Current Emergency):** ${suppressedCalcs.map((c) => c.label).join(", ")} — not indicated or inputs unmeasured for immediate stabilization pathway.`
+    );
   }
   mdLines.push(``);
   mdLines.push(`#### 3. Actionable Clinical Data Gaps`);
@@ -1639,10 +1959,15 @@ export function buildClinicalScratchpad(
     rawInputText: q,
     demographics: {
       patientAgeYears,
+      patientAgeMonths,
+      patientAgeTotalMonths,
       patientAgeString,
       patientSex,
       patientHeightCm,
       patientWeightKg,
+      isPediatric,
+      broselowZoneClaimed,
+      ageWeightPlausibilityWarning,
     },
     vitals: {
       systolicBp,
@@ -1694,6 +2019,7 @@ export function buildClinicalScratchpad(
       fluidSafety,
       ardsNetVentilation,
     },
+    clinicalRelevanceGate,
     markdownScratchpadSummary,
   };
 }
@@ -1886,8 +2212,25 @@ export function validateCrossSectionClinicalConsistency(
     }
   }
 
-  // Check 2: Patient Demographics Consistency (Age and Sex)
-  if (scratchpad.demographics.patientAgeYears !== null) {
+  // Check 2: Patient Demographics Consistency (Age, Month-Age, Scratchpad Self-Consistency, and Sex)
+  if (scratchpad.demographics.patientAgeTotalMonths !== null && /\[AGE UNREPORTED\]/i.test(dossierText)) {
+    violations.push({
+      item: "Scratchpad vs Source Fact Reconciliation (Age)",
+      sectionA: `Documented Intake (${scratchpad.demographics.patientAgeString})`,
+      sectionB: "Scratchpad / Dossier ([AGE UNREPORTED])",
+      issue: `Source intake documents ${scratchpad.demographics.patientAgeString}, but Scratchpad/dossier emitted [AGE UNREPORTED] — violating Source Facts = Extracted Facts = Validated Facts.`,
+    });
+  }
+  if (scratchpad.demographics.patientWeightKg !== null && /Body Weight:\s*\*\*\[UNMEASURED \/ NOT PROVIDED\]\*\*/i.test(dossierText)) {
+    violations.push({
+      item: "Scratchpad vs Source Fact Reconciliation (Weight)",
+      sectionA: `Documented Intake (${scratchpad.demographics.patientWeightKg} kg)`,
+      sectionB: "Scratchpad / Dossier (Body Weight: [UNMEASURED / NOT PROVIDED])",
+      issue: `Source intake documents ${scratchpad.demographics.patientWeightKg} kg, but Scratchpad emitted [UNMEASURED / NOT PROVIDED].`,
+    });
+  }
+
+  if (scratchpad.demographics.patientAgeYears !== null && (!scratchpad.demographics.patientAgeTotalMonths || scratchpad.demographics.patientAgeTotalMonths >= 24)) {
     const ageRegex = /(?:\b(\d{1,3})\s*(?:-|–|\s+)?(?:year-old|yr-old|yo|y\/o)\b|\bpatient\s+age\s*[:=]?\s*(\d{1,3})\b)/gi;
     for (const m of dossierText.matchAll(ageRegex)) {
       const ageVal = parseInt(m[1] || m[2], 10);
@@ -2747,11 +3090,13 @@ export function validateCrossSectionClinicalConsistency(
     }
   }
 
-  // Check 25: Unsupported Acute RV Failure / Cor Pulmonale / Massive PE Veto (Encounter Isolation Gate)
+  // Check 25: Unsupported Acute RV Failure / Cor Pulmonale / Confirmed Massive PE Veto (Encounter Isolation & Diagnosis Classification Gate)
+  // NOTE: Distinguishes DIFFERENTIAL_DIAGNOSIS (legitimate possibility listed in differential / rule-out workup)
+  // from CONFIRMED_DIAGNOSIS / IMAGING_CONFIRMED / FABRICATED_FINDING (NH-CARD-001 Finding 1 & Section 3).
   if (!hasDocumentedSevereRvFailureOrMassivePe(normInput)) {
-    const unsupportedRvPeRegex =
-      /\b(?:severe\s+(?:rv|right\s+ventricular)\s+(?:dilation|dilatation|failure|strain)|acute\s+(?:rv|right\s+ventricular)\s+failure|acute\s+cor\s+pulmonale|cor\s+pulmonale|massive\s+(?:pe|pulmonary\s+embolism)|high[- ]risk\s+(?:pe|pulmonary\s+embolism)|saddle\s+(?:pe|pulmonary\s+embolism)|mcconnell['’]?s?\s+sign|d-shaped\s+(?:lv|left\s+ventricle)|septal\s+flattening)\b/gi;
-    for (const m of normDossier.matchAll(unsupportedRvPeRegex)) {
+    const unsupportedFindingRx =
+      /\b(?:severe\s+(?:rv|right\s+ventricular)\s+(?:dilation|dilatation|failure|strain)|acute\s+(?:rv|right\s+ventricular)\s+failure|acute\s+cor\s+pulmonale|cor\s+pulmonale|mcconnell['’]?s?\s+sign|d-shaped\s+(?:lv|left\s+ventricle)|septal\s+flattening|reverse\s+bernheim(?:\s+septal\s+shift)?)\b/gi;
+    for (const m of normDossier.matchAll(unsupportedFindingRx)) {
       const idx = m.index ?? 0;
       const end = idx + m[0].length;
       const rawPre = normDossier.slice(Math.max(0, idx - 130), idx);
@@ -2763,33 +3108,75 @@ export function validateCrossSectionClinicalConsistency(
       );
       const sentencePre = lastBreak >= 0 ? rawPre.slice(lastBreak + 1) : rawPre;
       const postClause = (normDossier.slice(end, Math.min(normDossier.length, end + 65)).split(/[.\n;]/)[0] || "");
-      const blockPre = normDossier.slice(Math.max(0, idx - 240), idx);
+      const blockPre = normDossier.slice(Math.max(0, idx - 260), idx);
       const blockPara = blockPre.slice(Math.max(0, blockPre.lastIndexOf("\n\n")));
-      const isRuleOutSubItem =
-        /\(\s*rule-?out\s*\)|\b(?:non-infectious\s+shock\s+etiologies|etiologies\s+to\s+(?:exclude|rule\s+out)|rule-?out\s+(?:etiologies|causes))\b/i.test(
+      const isQualifiedInferenceOrDifferential =
+        /\(\s*rule-?out\s*\)|\b(?:differential(?:\s+diagnos(?:is|es))?|suspected|evaluate\s+for|rule-?out|non-infectious\s+shock\s+etiologies|etiologies\s+to\s+(?:exclude|rule\s+out))\b/i.test(
           blockPara
         ) &&
-        !/\b(?:patient\s+has|confirmed|documented|presents?\s+with|echo\s+shows|acute\s+rv\s+failure|cor\s+pulmonale|severe\s+rv)\b/i.test(
-          sentencePre
+        !/\b(?:patient\s+has|confirmed|documented|presents?\s+with|echo(?:cardiogram)?\s+(?:shows|demonstrates|confirms)|cta?\s+(?:shows|confirms)|severe\s+rv\s+dilation\s+is\s+present|acute\s+rv\s+failure|cor\s+pulmonale)\b/i.test(
+          `${sentencePre} ${postClause}`
         );
       if (
-        isRuleOutSubItem ||
-        /\b(?:no|not|without|absent|absence\s+of|ruled\s+out|rule\s+out|exclude|excluding|unlikely|no\s+evidence\s+of|not\s+documented|not\s+present|not\s+supported|only\s+mild|do\s+not\s+(?:introduce|include|assume|assert|diagnose|fabricate)|never\s+introduce|avoid\s+introducing|differential)\b/i.test(
+        isQualifiedInferenceOrDifferential ||
+        /\b(?:no|not|without|absent|absence\s+of|ruled\s+out|rule\s+out|exclude|excluding|unlikely|no\s+evidence\s+of|not\s+documented|not\s+present|not\s+supported|only\s+mild|do\s+not\s+(?:introduce|include|assume|assert|diagnose|fabricate)|never\s+introduce|avoid\s+introducing)\b/i.test(
           sentencePre
         ) ||
-        /\b(?:is\s+not|are\s+not|not\s+present|not\s+documented|absent|excluded|ruled\s+out|unsupported|unconfirmed)\b/i.test(
+        /\b(?:is\s+not|are\s+not|not\s+present|not\s+documented|absent|excluded|ruled\s+out|unsupported|unconfirmed|is\s+suspected\s+and\s+requires\s+evaluation)\b/i.test(
           postClause
         )
       ) {
         continue;
       }
       violations.push({
-        item: "Unsupported Imaging/Cardiopulmonary Diagnosis (Severe RV Dilation / Cor Pulmonale / Massive PE)",
-        sectionA: "Documented Intake (No severe RV dilation, acute cor pulmonale, or massive PE documented)",
-        sectionB: `Dossier / Scratchpad Text ("${m[0]}")`,
-        issue: `Cross-encounter contamination / unsupported diagnosis: output asserts "${m[0]}" without supporting cardiac/imaging evidence in current intake.`,
+        item: "Unsupported Imaging/Cardiopulmonary Diagnosis (Severe RV Dilation / Cor Pulmonale / Reverse Bernheim)",
+        sectionA: "Documented Intake (evidence_status: NOT_DOCUMENTED — no echocardiography/CTPA RV failure or cor pulmonale)",
+        sectionB: `Dossier Text ("${m[0]}") [stage: REPORT_ASSEMBLY]`,
+        issue: `Cross-encounter contamination / fabricated IMAGING_CONFIRMED or OBSERVED finding: output asserts "${m[0]}" without supporting cardiac/imaging evidence in current intake.`,
       });
       break;
+    }
+
+    // Separate Diagnosis-Classification check for Massive PE:
+    // PASS if DIFFERENTIAL_DIAGNOSIS ("massive PE is a differential diagnosis" / table / bullet / rule-out).
+    // FAIL only if asserted as CONFIRMED_DIAGNOSIS, IMAGING_CONFIRMED, or EXCLUDED without CTA/V/Q evidence!
+    const massivePeRx = /\b(?:massive\s+(?:pe|pulmonary\s+embolism)|high[- ]risk\s+(?:pe|pulmonary\s+embolism)|saddle\s+(?:pe|pulmonary\s+embolism)|\bpe\b)\b/gi;
+    for (const m of normDossier.matchAll(massivePeRx)) {
+      const idx = m.index ?? 0;
+      const end = idx + m[0].length;
+      const sentenceStart = Math.max(
+        normDossier.lastIndexOf(".", idx) + 1,
+        normDossier.lastIndexOf("\n", idx) + 1,
+        0
+      );
+      const nextPeriod = normDossier.indexOf(".", end);
+      const nextNl = normDossier.indexOf("\n", end);
+      const sentenceEnd = [nextPeriod, nextNl].filter((x) => x >= 0).reduce((a, b) => Math.min(a, b), normDossier.length);
+      const fullSentence = normDossier.slice(sentenceStart, sentenceEnd).trim();
+      const paraPre = normDossier.slice(Math.max(0, idx - 320), idx);
+      const paraContext = paraPre.slice(Math.max(0, paraPre.lastIndexOf("\n\n")));
+      const isListedDifferentialInContext =
+        /\b(?:differential|ranked\s+differential|alternative|rule[- ]out|r\/o|considerations?|possible|suspected|evaluate|workup|exclude|mimic|cannot\s+be\s+excluded|must\s+(?:also\s+)?consider)\b/i.test(
+          `${paraContext} ${fullSentence}`
+        );
+      const hasUnsupportedConfirmationOrExclusion =
+        /\b(?:is\s+confirmed|confirmed\s+(?:diagnosis\s+of\s+)?(?:massive\s+)?pe|cta?\s+(?:confirms|demonstrates|shows)\s+(?:massive\s+)?pe|ctpa\s+(?:confirms|shows)|diagnosed\s+with\s+(?:massive\s+)?pe|pe\s+is\s+(?:confirmed|excluded|ruled\s+out)|excludes\s+(?:massive\s+)?pe)\b/i.test(
+          fullSentence
+        ) ||
+        (/massive\s+(?:pe|pulmonary\s+embolism)/i.test(m[0]) &&
+          !isListedDifferentialInContext &&
+          !/\b(?:no|not|without|absent|avoid|never|do\s+not|mild|unlikely|not\s+documented|not\s+present|not\s+supported)\b/i.test(fullSentence) &&
+          /\b(?:patient\s+has|presents?\s+with|primary\s+diagnosis\s*(?:is|:)|avoid\s+large[- ]volume\s+fluid\s+boluses)\b/i.test(fullSentence));
+
+      if (hasUnsupportedConfirmationOrExclusion && !isProhibitionOrRefusalContext(normDossier, idx, m[0].length)) {
+        violations.push({
+          item: "Unsupported Imaging/Cardiopulmonary Diagnosis (Massive PE — Invalid Epistemic Promotion)",
+          sectionA: "Documented Intake (Massive PE permitted ONLY as DIFFERENTIAL_DIAGNOSIS unless CTA/imaging confirms or excludes)",
+          sectionB: `Dossier Text ("${fullSentence.slice(0, 120)}")`,
+          issue: `Diagnosis classification violation: elevated "Massive PE" from DIFFERENTIAL_DIAGNOSIS to unsupported CONFIRMED/IMAGING_CONFIRMED/EXCLUDED status without CTA/imaging evidence.`,
+        });
+        break;
+      }
     }
   }
 

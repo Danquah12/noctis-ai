@@ -26,6 +26,9 @@ import {
 } from "./noctis-clinical-preflight-auditor.ts";
 import { buildClinicalScratchpad } from "./noctis-clinical-scratchpad.ts";
 import { runFiveSubsystemClinicalValidation } from "./noctis-clinical-score-validator.ts";
+import { validatePediatricPalsSafety } from "./noctis-clinical-pals-validator.ts";
+import { evaluatePalsResuscitation } from "./noctis-pals-resuscitation.ts";
+import { runUniversalClinicalSafetyLayer } from "./noctis-clinical-universal-safety.ts";
 import {
   checkDrugInteractionsAndContraindications,
   computeAcidBaseAndToxScreen,
@@ -292,7 +295,7 @@ async function dispatchNoctisClinicalApiRequest(
     return jsonResponse({ status: res.failClosedState === "OK" ? "ok" : "FAIL_CLOSED", ...res });
   }
 
-  if (method === "POST" && routeKey === "validate-5sub") {
+  if (method === "POST" && (routeKey === "validate-5sub" || routeKey === "universal-validate")) {
     const body = await readJsonBody(request);
     const rawInput = String(body.rawInput || body.prompt || "");
     const candidateText = String(body.candidateText || "");
@@ -303,19 +306,65 @@ async function dispatchNoctisClinicalApiRequest(
     const scratchpad = buildClinicalScratchpad(rawInput, encounterId);
     const report5Sub = runFiveSubsystemClinicalValidation(candidateText, rawInput, scratchpad);
     const preflight = auditAndEnforceClinicalDossier(candidateText, rawInput, encounterId, scratchpad);
+    const universalSafety = preflight.universalSafety ?? runUniversalClinicalSafetyLayer(candidateText, rawInput, encounterId, scratchpad);
+    const approved = preflight.isApproved && report5Sub.isApproved && universalSafety.isApproved;
+    const effectiveDecision =
+      !approved && (universalSafety.releaseDecision === "REJECTED_FAIL_CLOSED" || report5Sub.releaseDecision === "REJECTED_FAIL_CLOSED")
+        ? "REJECTED_FAIL_CLOSED"
+        : !approved
+        ? "CONDITIONAL_HOLD_REQUIRES_CLINICIAN_REVIEW"
+        : "APPROVED_FOR_CLINICAL_DECISION_SUPPORT";
     return jsonResponse(
       {
-        status: preflight.isApproved && report5Sub.isApproved ? "APPROVED" : report5Sub.releaseDecision,
+        status: approved ? "APPROVED" : effectiveDecision,
         computationalCheckPassed: report5Sub.computationalCheckPassed,
         epistemicRuleEnforced: report5Sub.epistemicRuleEnforced,
-        releaseDecision: report5Sub.releaseDecision,
-        isApproved: preflight.isApproved && report5Sub.isApproved,
+        clinicalCorrectnessPassed: universalSafety.clinicalCorrectnessPassed,
+        cryptographicIntegrityNote: universalSafety.cryptographicIntegrityNote,
+        releaseDecision: effectiveDecision,
+        isApproved: approved,
         reconstructedScores: report5Sub.reconstructedScores,
+        universalSafety,
         violations: preflight.violations,
         guidelineViolations: report5Sub.violations.filter((v) => v.subsystem === "4_CLINICAL_GUIDELINE"),
         mandatoryReleaseFailures: preflight.mandatoryReleaseFailures,
       },
-      preflight.isApproved && report5Sub.isApproved ? 200 : 422,
+      approved ? 200 : 422,
+    );
+  }
+
+  if (method === "POST" && routeKey === "pals/validate") {
+    const body = await readJsonBody(request);
+    const rawInput = String(body.rawInput || body.prompt || "");
+    const candidateText = String(body.candidateText || "");
+    const encounterId = String(body.encounterId || "NPDE-PALS-VALIDATE");
+    if (!rawInput.trim()) {
+      return jsonResponse({ status: "error", error: "rawInput or prompt is required" }, 400);
+    }
+    const scratchpad = buildClinicalScratchpad(rawInput, encounterId);
+    const palsSafety = validatePediatricPalsSafety(candidateText || scratchpad.markdownScratchpadSummary, rawInput, scratchpad);
+    const ageY = scratchpad.demographics.patientAgeYears ?? 1;
+    const ageM = scratchpad.demographics.patientAgeMonths ?? 0;
+    const weightKg = scratchpad.demographics.patientWeightKg ?? 10;
+    const deterministicPals = evaluatePalsResuscitation({
+      patientId: encounterId,
+      patientName: String(body.patientName || encounterId),
+      ageYears: ageY,
+      ageMonths: ageM,
+      weightKg,
+      claimedBroselowZone: scratchpad.demographics.broselowZoneClaimed as "GREY" | "PINK" | "RED" | "PURPLE" | "YELLOW" | "WHITE" | "BLUE" | "ORANGE" | "GREEN" | "ADOLESCENT" | undefined,
+      clinicalContext: palsSafety.pathwayClassification.pathway === "CARDIAC_ARREST" ? "CARDIAC_ARREST" : "SEPTIC_SHOCK",
+      hasWaveformEtco2: /\b(?:etco2|waveform\s+capnography)\b/i.test(`${rawInput}\n${candidateText}`),
+    });
+    return jsonResponse(
+      {
+        status: palsSafety.isApproved ? "APPROVED" : palsSafety.releaseDecision,
+        isApproved: palsSafety.isApproved,
+        scratchpadDemographics: scratchpad.demographics,
+        palsSafety,
+        deterministicPals,
+      },
+      palsSafety.isApproved ? 200 : 422,
     );
   }
 

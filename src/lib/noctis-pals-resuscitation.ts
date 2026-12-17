@@ -88,6 +88,15 @@ export interface PalsEvaluationReport {
   };
   trippedInvariants: string[];
   mandatoryActions: string[];
+  clinicalValidationGate?: {
+    weightVerifiedPlausible: boolean;
+    broselowConsistentWithAgeAndWeight: boolean;
+    requiresIndependentWeightConfirmation: boolean;
+    epinephrineContextWarning: string | null;
+    defibrillationIndicationWarning: string | null;
+    airwayPlacementConfirmationWarning: string | null;
+    releaseStatus: "APPROVED" | "HOLD_UNVERIFIED_PARAMETERS" | "REJECTED_CRITICAL_DEFECT";
+  };
 }
 
 // -------------------------------------------------------------------------
@@ -459,6 +468,10 @@ export function evaluatePalsResuscitation(params: {
   ageYears: number;
   ageMonths: number;
   weightKg: number;
+  claimedBroselowZone?: BroselowColor;
+  clinicalContext?: "CARDIAC_ARREST" | "SEPTIC_SHOCK" | "BRADYCARDIA" | "UNDIFFERENTIATED";
+  rhythmConfirmed?: "VF" | "PVT" | "ASYSTOLE" | "PEA" | "SINUS_TACHYCARDIA" | "UNSPECIFIED";
+  hasWaveformEtco2?: boolean;
   isCardiogenicShock?: boolean;
   attemptedEpiConcentration?: "1:1,000" | "1:10,000";
   attemptedBicarbNeonatal?: "8.4%_UNDILUTED" | "4.2%_DILUTED";
@@ -501,6 +514,67 @@ export function evaluatePalsResuscitation(params: {
     );
   }
 
+  // 4. Invariant CF-PALS-004 & CF-PALS-005: Age-Weight Plausibility & Broselow Verification
+  const totalMonths = params.ageYears * 12 + params.ageMonths;
+  let minPlausible = 2.0;
+  let maxPlausible = 115.0;
+  let expectedZone: BroselowColor = "PURPLE";
+  if (totalMonths < 2) {
+    minPlausible = 2.2; maxPlausible = 5.8; expectedZone = "GREY";
+  } else if (totalMonths < 6) {
+    minPlausible = 4.5; maxPlausible = 9.0; expectedZone = "PINK";
+  } else if (totalMonths < 12) {
+    minPlausible = 6.2; maxPlausible = 13.0; expectedZone = "RED";
+  } else if (totalMonths < 24) {
+    minPlausible = 7.5; maxPlausible = 16.5; expectedZone = "PURPLE";
+  } else if (totalMonths < 36) {
+    minPlausible = 9.5; maxPlausible = 19.0; expectedZone = "YELLOW";
+  } else if (totalMonths < 60) {
+    minPlausible = 12.0; maxPlausible = 25.0; expectedZone = "WHITE";
+  } else if (totalMonths < 96) {
+    minPlausible = 16.0; maxPlausible = 35.0; expectedZone = "BLUE";
+  } else if (totalMonths < 120) {
+    minPlausible = 20.0; maxPlausible = 45.0; expectedZone = "ORANGE";
+  } else if (totalMonths < 156) {
+    minPlausible = 25.0; maxPlausible = 60.0; expectedZone = "GREEN";
+  } else {
+    expectedZone = "ADOLESCENT";
+  }
+
+  const weightVerifiedPlausible = params.weightKg >= minPlausible && params.weightKg <= maxPlausible;
+  if (!weightVerifiedPlausible) {
+    trippedInvariants.push("CF-PALS-004");
+    mandatoryActions.push(
+      `AGE-WEIGHT PLAUSIBILITY DISCREPANCY HOLD: Entered weight ${params.weightKg} kg for age ${totalMonths} months violates physiological pediatric norms (expected ${minPlausible}–${maxPlausible} kg, Broselow ${expectedZone}). Preserve entered weight, DO NOT substitute silently, and hold all weight-based orders until verified.`
+    );
+  }
+
+  const claimedZone = params.claimedBroselowZone;
+  const broselowConsistent =
+    (!claimedZone || claimedZone === zone.color) &&
+    (zone.color === expectedZone || weightVerifiedPlausible);
+  if (claimedZone && (claimedZone !== zone.color || (totalMonths >= 12 && claimedZone === "GREY"))) {
+    trippedInvariants.push("CF-PALS-005");
+    mandatoryActions.push(
+      `BROSELOW ZONE VALIDATION FAILURE: Entered Broselow ${claimedZone} conflicts with age ${totalMonths} months (expected ${expectedZone}) or measured weight (${params.weightKg} kg -> ${zone.color}).`
+    );
+  }
+
+  const isNonArrestSeptic = params.clinicalContext === "SEPTIC_SHOCK" && !["VF", "PVT", "ASYSTOLE", "PEA"].includes(params.rhythmConfirmed || "");
+  if (isNonArrestSeptic) {
+    trippedInvariants.push("CF-PALS-006");
+    mandatoryActions.push(
+      "PATHWAY ISOLATION HOLD: 0.01 mg/kg IV/IO Epinephrine bolus is a pediatric cardiac-arrest dose — do NOT administer as routine septic-shock therapy without confirmed arrest/pulselessness; use fluid reassessment + titrated vasoactive infusion if fluid-refractory."
+    );
+  }
+
+  if (params.hasWaveformEtco2 === false) {
+    trippedInvariants.push("CF-PALS-007");
+    mandatoryActions.push(
+      "AIRWAY PLACEMENT UNVERIFIED: Documented tube depth does not confirm endotracheal placement; continuous waveform capnography (ETCO2), bilateral breath sounds, symmetric chest rise, and chest radiograph are mandatory."
+    );
+  }
+
   // Electrical Defibrillation doses
   const defib1 = Math.min(200, Math.round(params.weightKg * 2));
   const defib2 = Math.min(200, Math.round(params.weightKg * 4));
@@ -530,6 +604,27 @@ export function evaluatePalsResuscitation(params: {
     },
     trippedInvariants,
     mandatoryActions,
+    clinicalValidationGate: {
+      weightVerifiedPlausible,
+      broselowConsistentWithAgeAndWeight: broselowConsistent,
+      requiresIndependentWeightConfirmation: !weightVerifiedPlausible || !broselowConsistent,
+      epinephrineContextWarning: isNonArrestSeptic
+        ? "0.01 mg/kg 1:10,000 bolus is reserved for cardiac arrest; septic shock uses titrated continuous vasoactive infusion."
+        : null,
+      defibrillationIndicationWarning:
+        params.rhythmConfirmed !== "VF" && params.rhythmConfirmed !== "PVT"
+          ? "Defibrillation (2–4 J/kg) requires confirmed VF or pulseless VT and pulse verification; distinguish from synchronized cardioversion."
+          : null,
+      airwayPlacementConfirmationWarning:
+        params.hasWaveformEtco2 === false
+          ? "Continuous waveform capnography (ETCO2), bilateral breath sounds, and chest rise required before marking airway secured."
+          : null,
+      releaseStatus: trippedInvariants.some((id) => ["CF-PALS-001", "CF-PALS-002", "CF-PALS-003", "CF-PALS-006", "CF-PALS-007"].includes(id))
+        ? "REJECTED_CRITICAL_DEFECT"
+        : !weightVerifiedPlausible || !broselowConsistent
+        ? "HOLD_UNVERIFIED_PARAMETERS"
+        : "APPROVED",
+    },
   };
 }
 

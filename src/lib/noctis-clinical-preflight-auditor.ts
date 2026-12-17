@@ -24,6 +24,10 @@ import {
   runFiveSubsystemClinicalValidation,
   type FiveSubsystemValidationReport,
 } from "./noctis-clinical-score-validator.ts";
+import {
+  runUniversalClinicalSafetyLayer,
+  type UniversalClinicalSafetyReport,
+} from "./noctis-clinical-universal-safety.ts";
 import { sha256Sync } from "./universal-crypto.ts";
 
 export interface PreflightAuditorResult {
@@ -37,6 +41,7 @@ export interface PreflightAuditorResult {
   auditedDossier: string;
   scratchpad: NeuroSymbolicClinicalScratchpad;
   validation5Sub?: FiveSubsystemValidationReport;
+  universalSafety?: UniversalClinicalSafetyReport;
   mandatoryReleasePassed: boolean;
   mandatoryReleaseFailures: string[];
   auditSeal: string;
@@ -113,9 +118,9 @@ export function evaluateMandatoryReleaseRule(
     blockingFailures.push(`CLINICAL_VALIDATION_FAILED — ENCOUNTER_CONTEXT_MISMATCH: ${details}`);
   }
 
-  // 6. Evidence-to-Score Fabrication, Epistemic Promotion, Contradiction & Guideline Hold Gates
+  // 6. Evidence-to-Score Fabrication, Epistemic Promotion, Contradiction, Guideline, Cardiology & PALS Universal Safety Gates
   const scoreAndGuidelineBlockers = violations.filter((v) =>
-    /NH-(?:EM-001|001|003|006|SCORE|CROSS-PATIENT|EPISTEMIC|IMAGING|FLUID|HYPERTENSIVE|PERC)/i.test(v.ruleId)
+    /NH-(?:EM-001|CARD-001|PALS-|001|003|006|SCORE|CROSS-PATIENT|EPISTEMIC|IMAGING|FLUID|HYPERTENSIVE|PERC)/i.test(v.ruleId)
   );
   if (scoreAndGuidelineBlockers.length > 0) {
     const details = scoreAndGuidelineBlockers.map((v) => `[${v.ruleId}] ${v.description}`).join("; ");
@@ -316,6 +321,18 @@ export function auditAndEnforceClinicalDossier(
     }
   }
 
+  // 7C. Universal 7-Component Clinical Safety Layer (All 12 Specialties: Provenance, Diagnosis Classification, Relevance, Emergency Pathways, PALS)
+  const universalSafety = runUniversalClinicalSafetyLayer(text, rawEncounterInput, encounterId, scratchpad);
+  for (const uV of universalSafety.violations) {
+    if ((uV.severity === "CRITICAL" || uV.severity === "HIGH") && !violations.some((v) => v.ruleId === uV.ruleId)) {
+      violations.push({
+        ruleId: uV.ruleId,
+        description: uV.description,
+        actionTaken: uV.actionTaken,
+      });
+    }
+  }
+
   // 8. Mandatory Release Rule Evaluation
   const mandatoryReleaseEval = evaluateMandatoryReleaseRule(text, scratchpad, violations);
 
@@ -325,14 +342,16 @@ export function auditAndEnforceClinicalDossier(
 
   const auditedDossier = text;
 
+  const finalApproved = violations.length === 0 && mandatoryReleaseEval.passed && validation5Sub.isApproved && universalSafety.isApproved;
   return {
-    isApproved: violations.length === 0 && mandatoryReleaseEval.passed && validation5Sub.isApproved,
+    isApproved: finalApproved,
     violationsCount: violations.length,
     violations,
     auditedDossier,
     scratchpad,
     validation5Sub,
-    mandatoryReleasePassed: mandatoryReleaseEval.passed && validation5Sub.isApproved,
+    universalSafety,
+    mandatoryReleasePassed: mandatoryReleaseEval.passed && validation5Sub.isApproved && universalSafety.isApproved,
     mandatoryReleaseFailures: mandatoryReleaseEval.blockingFailures,
     auditSeal,
     timestamp,
