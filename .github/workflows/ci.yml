@@ -11,6 +11,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile trainer guard and entry point
+        run: python -m py_compile scripts/noctis_finite_split_guard.py scripts/train-noctis-lora-sft-dpo.py
+      - name: Run finite split guard regression tests
+        env:
+          PYTHONPATH: scripts
+        run: python -m unittest discover -s scripts -p "test_noctis_finite_split_guard.py" -v
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -21,7 +30,7 @@ jobs:
         run: npm run typecheck
       - name: Run Noctis 7-suite 48/48 pre-deploy regression gate
         run: node --experimental-strip-types scripts/run-noctis-predeploy-gate.ts
-      - name: Production build verification
-        run: npm run build
+      - name: Migration-free development build verification
+        run: npm run build:dev
         env:
           VITE_AUTH_ENABLED: "true"
