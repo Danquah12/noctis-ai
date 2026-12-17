@@ -164,18 +164,25 @@ export function calculateAlvaradoScore(encounter: PatientClinicalEncounter): Alv
     missingCriteria.push("Nausea or vomiting");
   }
 
-  // T: Tenderness in RLQ (2 pts)
-  if (encounter.painQuadrant === "RLQ" || /rlq|mcburney|right\s+lower/i.test(encounter.chiefComplaint)) {
+  // T: Tenderness in RLQ on physical exam (2 pts) — do NOT award merely for pain migration in history!
+  const allClinicalText = `${encounter.chiefComplaint} ${encounter.painLocation || ""} ${encounter.associatedSymptoms.join(" ")}`;
+  const explicitMissingPe = /\b(?:physical\s+exam(?:ination)?\s+not\s+(?:documented|performed)|tenderness\s+(?:is\s+)?not\s+documented)\b/i.test(allClinicalText);
+  const hasDocumentedPeTenderness =
+    !explicitMissingPe &&
+    (/\b(?:rlq|right\s+lower\s+quadrant|mcburney(?:'s)?\s+point)\s+tenderness\b|\btenderness\s+(?:in|at|over)\s+(?:mcburney|rlq|right\s+lower\s+quadrant)\b|\brovsing(?:'s)?\s+sign\b/i.test(allClinicalText) ||
+      Boolean(encounter.painLocation && /\b(?:rlq|mcburney)\b/i.test(encounter.painLocation) && /\btender/i.test(allClinicalText)));
+  if (hasDocumentedPeTenderness) {
     documentedPoints += 2;
-    documentedCriteria.push({ name: "Right lower quadrant tenderness", points: 2 });
+    criteriaBreakdown.push({ name: "Right lower quadrant tenderness", points: 2 });
   } else {
-    missingCriteria.push("Right lower quadrant tenderness (2 pts)");
+    missingCriteria.push("Right lower quadrant tenderness on physical exam (2 pts)");
   }
 
-  // R: Rebound tenderness in RLQ (1 pt)
-  if (encounter.associatedSymptoms.some(s => /rebound|periton/i.test(s))) {
+  // R: Rebound tenderness in RLQ (1 pt) — never infer from pain migration or "peritoneal" phrasing alone!
+  const missingRebound = /\b(?:rebound(?:\s+tenderness)?\s+(?:not\s+(?:documented|assessed)|missing|unknown|unavailable)|no\s+rebound)\b/i.test(allClinicalText);
+  if (!missingRebound && encounter.associatedSymptoms.some(s => /\b(?:rebound(?:\s+tenderness)?|blumberg)\b/i.test(s) && !/\b(?:no|not|without|missing|unavailable)\b/i.test(s))) {
     documentedPoints += 1;
-    documentedCriteria.push({ name: "Rebound tenderness in RLQ", points: 1 });
+    criteriaBreakdown.push({ name: "Rebound tenderness in RLQ", points: 1 });
   } else {
     missingCriteria.push("Rebound tenderness (Blumberg sign)");
   }

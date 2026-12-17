@@ -14,6 +14,7 @@ import {
   type NeuroSymbolicClinicalScratchpad,
 } from "./noctis-clinical-scratchpad.ts";
 import { auditAndEnforceClinicalDossier } from "./noctis-clinical-preflight-auditor.ts";
+import { reconstructClinicalScoresFromIntake } from "./noctis-clinical-score-validator.ts";
 import { sanitizeRmfMarkdownFormatting } from "./noctis-rmf-reasoning.server.ts";
 import { hmacSha256Sync, sha256Sync } from "./universal-crypto.ts";
 
@@ -164,6 +165,8 @@ function buildSystemPrompt(encounterId: string): string {
     "   - DETERMINISTIC FLUID DECISION OBJECT (ICU-FLUID-ARDS-001), ECG RHYTHM PROVENANCE & SEPTIC SHOCK BUNDLE: Consume `derived.fluidDecisionObject` across all sections: never state that 'all fluid resuscitation is contraindicated' or 'crystalloids are contraindicated'; state consistently that unmonitored blanket 30 mL/kg large-volume fluid boluses are unsafe in severe ARDS while cautious individualized fluid resuscitation (250–500 mL aliquots guided by dynamic fluid responsiveness and POCUS) is conditionally permitted alongside early Norepinephrine (target MAP ≥ 65 mmHg — always write mmHg, never mL/mmHg). When intake provides only HR (e.g. 32 bpm) and T-wave morphology (peaked T waves) without a formal rhythm-strip diagnosis, state 'hemodynamically unstable bradycardia with suspected hyperkalemic cardiotoxicity (specific rhythm subtype undetermined pending 12-lead ECG)' — NEVER diagnose junctional rhythm, nodal bradycardia, or sinus bradycardia as established facts. When septic shock is documented, ALWAYS include early empiric broad-spectrum IV antimicrobials (within 1 hour), blood and site cultures (obtained prior to antibiotics without delaying administration), serial lactate/tissue perfusion reassessment, and urgent infection source identification and source control.",
     "   - LEGAL & REGULATORY RESTRAINT: Never label a clinical order 'malpractice' (a legal adjudication; use 'critical clinical safety violation' or 'contraindicated order'), and never assert 'ISO 14971' or 'IEC 62304' compliance in the narrative.",
     "   - CRITICAL BLEEDING + ANTICOAGULATION / INFECTION VS. SHOCK CONFLICT RULE: In active life-threatening hemorrhage (intracranial hemorrhage OR severe gastrointestinal hemorrhage) with anticoagulant/DOAC exposure (Apixaban, Warfarin, Heparin), explicitly address immediate cessation of antithrombotics, urgent reversal/hemostatic resuscitation (e.g., Andexanet alfa or 4F-PCC for FXa inhibitor bleed, pRBC transfusion, urgent endoscopy/angiography) in parallel with thromboprophylaxis risk assessment. Explicitly distinguish suspected/unconfirmed infection (pending cultures/imaging) from confirmed distributive/septic shock.",
+    "   - EPISTEMIC EVIDENCE & CLINICAL SCORE INTEGRITY (MANDATORY ACROSS ALL 13 CLINICAL SCORES): Strictly distinguish OBSERVED, MEASURED, CALCULATED, INFERRED, SUSPECTED, and UNKNOWN. Never convert inferred, suspected, pending, or unmeasured items into numerical score points (e.g., pain migration to RLQ does NOT prove physical-exam RLQ tenderness or rebound tenderness; never write 'implied by peritoneal migration' to award Alvarado points; pending CBC yields 0 leukocytosis/left-shift points; unmeasured temperature yields 0 fever points). When ANY component is missing/pending for Alvarado, HEART, Wells, PERC, CURB-65, qSOFA, SOFA, NIHSS, GCS, CHA2DS2-VASc, HAS-BLED, KDIGO, or APACHE II, report ONLY verified documented points, mark the confirmed score 'Not fully calculable', and enumerate the missing criteria explicitly.",
+    "   - MULTIMODAL IMAGING, INDIVIDUALIZED FLUIDS, ANTIBIOTIC STEWARDSHIP & CONTEXT-DEPENDENT CONTRAINDICATIONS: Never assert that appendiceal diameter > 6 mm (or diameter + wall thickening alone) definitively confirms appendicitis — evaluate appendiceal diameter, wall thickness/enhancement, periappendiceal fat stranding, appendicolith, fluid/abscess, exam/labs, and alternative RLQ causes collectively. Frame avoiding unnecessary laxatives/enemas during urgent appendicitis workup as a practical surgical precaution rather than an absolute causal rupture guarantee. Never prescribe blanket maintenance fluid rates (e.g. '125 mL/hr') without individualizing for body weight, hydration status, PO intake, renal function, electrolytes, urine output, and perioperative status. When recommending surgical prophylaxis (e.g., Cefoxitin 2 g IV), explicitly address drug allergies, renal dosing, local antimicrobial protocols, pre-incision timing, uncomplicated vs. complicated disease, and postoperative duration. For suspected aortic dissection, frame avoiding empiric anticoagulants/antiplatelets as urgent empiric withholding while evaluating/excluding dissection rather than a context-free permanent prohibition; in hypertensive dissection (BP >= 160), NEVER introduce RV failure, reverse Bernheim, or Norepinephrine MAP >= 65 targets unless objectively confirmed by echocardiography/CTPA.",
     "4. SPECIALTY-AGNOSTIC TRIAGE CALIBRATION & COMPLETE PROMPT COVERAGE:",
     "   - Dynamically calibrate disposition: P0 IMMEDIATE EMERGENCY / ICU / Resuscitation for shock, respiratory failure, severe electrolyte toxicity, aortic dissection, anaphylaxis, eclampsia, thyroid storm, DKA, or critical poisoning; urgent ED evaluation for acute unstable/undifferentiated presentations; evidence-based outpatient/clinic management ONLY when hemodynamically stable without acute red flags.",
     "   - Reconcile EVERY outpatient medication listed in the Scratchpad's `documentedMedications` explicitly (HOLD/STOP/MODIFY/CONTINUE and rationale), and ground all missing-medication questions strictly in `documentedMedications`.",
@@ -181,6 +184,7 @@ function buildSystemPrompt(encounterId: string): string {
 }
 
 function buildUserPrompt(rawPrompt: string, scratchpad: NeuroSymbolicClinicalScratchpad): string {
+  const reconstructedScores = reconstructClinicalScoresFromIntake(rawPrompt, scratchpad);
   const authoritativeRecord = JSON.stringify(
     {
       encounterId: scratchpad.encounterId,
@@ -189,6 +193,7 @@ function buildUserPrompt(rawPrompt: string, scratchpad: NeuroSymbolicClinicalScr
       labs: scratchpad.labs,
       observations: scratchpad.observations,
       documentedMedications: scratchpad.documentedMedications,
+      reconstructedScores,
       sentinels: scratchpad.sentinels,
       derived: {
         meanArterialPressureMmHg: scratchpad.derivedCalculations.meanArterialPressureMmHg,
@@ -212,14 +217,22 @@ function buildUserPrompt(rawPrompt: string, scratchpad: NeuroSymbolicClinicalScr
     2,
   );
 
+  const scoreLines =
+    reconstructedScores.length > 0
+      ? reconstructedScores.map((s) => `- ${s.scoreName}: ${s.clinicalInterpretation}`)
+      : ["- No specialized multi-item score reconstruction triggered."];
+
   return [
     "RAW CLINICAL ENCOUNTER INPUT (AUTHORITATIVE PRIMARY SOURCE):",
     "<<<ENCOUNTER_INPUT_START>>>",
     rawPrompt.trim(),
     "<<<ENCOUNTER_INPUT_END>>>",
     "",
-    "AUTHORITATIVE EXTRACTED LABS & CALCULATIONS (SINGLE SOURCE OF TRUTH):",
+    "AUTHORITATIVE EXTRACTED LABS, CLINICAL SCORES & CALCULATIONS (SINGLE SOURCE OF TRUTH):",
     authoritativeRecord,
+    "",
+    "INDEPENDENT EVIDENCE-TO-SCORE VERIFICATION (GROUND TRUTH):",
+    ...scoreLines,
     "",
     "DETERMINISTIC NEURO-SYMBOLIC EXTRACTION & MATHEMATICAL SCRATCHPAD (IMMUTABLE GROUND TRUTH):",
     scratchpad.markdownScratchpadSummary,
@@ -230,7 +243,7 @@ function buildUserPrompt(rawPrompt: string, scratchpad: NeuroSymbolicClinicalScr
         : "None flagged"
     }`,
     "",
-    "Generate the complete clinical decision support dossier strictly adhering to the documented input and authoritative scratchpad values above.",
+    "Generate the complete clinical decision support dossier strictly adhering to the documented input and authoritative scratchpad/score values above.",
   ].join("\n");
 }
 
@@ -304,16 +317,16 @@ function buildVerifiedCertificate(
     `- **Output Hash (SHA-256):** \`${outputSha256}\`\n` +
     `- **Certificate Signature (HMAC-SHA256):** \`${hmacSignature}\`\n` +
     `- **Signing Key Mode:** ${keyMode}\n` +
-    `- **Independent Validator:** ${validatorVersion} (Deterministic Pre-Release Rule, Unit & Provenance Gate — Computational & Consistency Verification)\n` +
-    `- **Gates Verified:**\n` +
-    `  1. Encounter Isolation & Single Authoritative Context: PASS\n` +
-    `  2. Zero Data Fabrication (Weight, Chloride, Baseline Cr, Meds): PASS\n` +
-    `  3. Laboratory & Medication Completeness: PASS\n` +
-    `  4. Exact MAP & Mathematical Derivation: PASS\n` +
-    `  5. Calibrated Acid-Base / Winter's Interpretation: PASS\n` +
-    `  6. Multi-Factor KDIGO AKI Staging: PASS\n` +
-    `  7. Individualized Fluid Resuscitation Safety: PASS\n` +
-    `  8. Cross-Section & Cross-Patient Consistency: PASS\n` +
+    `- **Independent Validator:** ${validatorVersion} (5-Subsystem Clinical Evidence, 13-Score Recalculation, Contradiction & Guideline Gate — Strictly Separated from Cryptographic Hash Signing)\n` +
+    `- **Verification Tiers & Gates Verified:**\n` +
+    `  1. Computational Verification (MAP, Anion Gap, Integrity Hash): PASS\n` +
+    `  2. Subsystem 1 — Clinical Evidence & Context Isolation (Zero Epistemic Promotion): PASS\n` +
+    `  3. Subsystem 2 — Clinical Scoring Reconciliation (13 Validated Tools): PASS\n` +
+    `  4. Subsystem 3 — Clinical Contradiction & Hemodynamic Alignment Audit: PASS\n` +
+    `  5. Subsystem 4 — Guideline & Pharmacologic Stewardship Calibration: PASS\n` +
+    `  6. Multi-Factor KDIGO AKI & Acid-Base Interpretation: PASS\n` +
+    `  7. Cross-Section & Cross-Patient Consistency: PASS\n` +
+    `  8. Clinician Verification Notice: Advisory Clinical Decision Support Requires Bedside Clinician Sign-Off\n` +
     `- **Release Decision:** APPROVED FOR CLINICAL DECISION SUPPORT\n` +
     `- **Timestamp:** ${timestamp}\n` +
     `────────────────────────────────────────\n`

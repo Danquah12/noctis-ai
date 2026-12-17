@@ -522,6 +522,10 @@ function extractDocumentedMedications(norm: string): string[] {
  */
 export function hasDocumentedSevereRvFailureOrMassivePe(rawText: string): boolean {
   const norm = normalizeClinicalTextForExtraction(rawText);
+  // If patient is severely hypertensive or has suspected aortic dissection without explicit echo/CTPA confirmation of PE/RV failure,
+  // differential mentions like "MI, massive PE, Type B dissection" MUST NOT trigger acute RV failure / vasopressor shock paths.
+  const bpMatch = norm.match(/\b(\d{2,3})\s*\/\s*(\d{2,3})\b/);
+  const sysBp = bpMatch ? parseInt(bpMatch[1], 10) : null;
   const rx =
     /\b(?:(?:severe|marked|significant|moderate[- ]to[- ]severe|massive|acute)\s+(?:rv|right\s+ventricular)\s+(?:dilation|dilatation|enlargement|strain|failure|dysfunction)|acute\s+cor\s+pulmonale|cor\s+pulmonale|mcconnell['’]?s?\s+sign|septal\s+flattening|d-shaped\s+(?:lv|left\s+ventricle)|rv\s*[:/]\s*lv\s*(?:ratio\s*)?[>≥]\s*1(?:\.\d+)?|massive\s+(?:pe|pulmonary\s+embolism)|high[- ]risk\s+(?:pe|pulmonary\s+embolism)|saddle\s+(?:pe|pulmonary\s+embolism))\b/gi;
   for (const m of norm.matchAll(rx)) {
@@ -535,7 +539,16 @@ export function hasDocumentedSevereRvFailureOrMassivePe(rawText: string): boolea
     const sentencePre = lastBreak >= 0 ? rawPre.slice(lastBreak + 1) : rawPre;
     const rawPost = norm.slice(idx + m[0].length, Math.min(norm.length, idx + m[0].length + 60));
     const postClause = rawPost.split(/[.\n;]/)[0] || "";
+    const diffOrHypothetical =
+      /\b(?:differential(?:\s+diagnos(?:is|es))?|considerations?|alternative\s+diagnos(?:is|es)|versus|\bvs\.?\b|evaluate\s+for|rule[- ]?out|r\/o|mimic|competing\s+diagnos(?:is|es)|possible|suspect(?:ed)?)\b/i.test(
+        sentencePre
+      ) || /^\s*(?:,|versus|\bvs\.?\b|\bor\b)/i.test(postClause);
+    const hasObjectiveConfirmation = /\b(?:confirmed|echocardiogram\s+(?:shows|demonstrates|reveals)|echo\s+(?:shows|reveals)|ctpa\s+(?:shows|confirms)|bedside\s+tte\s+shows|presents\s+with)\b/i.test(
+      sentencePre
+    );
     if (
+      (diffOrHypothetical && !hasObjectiveConfirmation) ||
+      (sysBp !== null && sysBp >= 160 && !hasObjectiveConfirmation) ||
       /\b(?:no|not|without|absent|absence\s+of|denies|negative\s+for|ruled\s+out|rule\s+out|unlikely|do\s+not\s+(?:introduce|include|assume|assert|diagnose|fabricate|claim)|never\s+introduce|avoid\s+introducing|no\s+evidence\s+of|no\s+documented|free\s+of|exclude|not\s+documented|not\s+supported|only\s+mild)\b/i.test(
         sentencePre
       ) ||
@@ -1502,18 +1515,30 @@ export function buildClinicalScratchpad(
   const standard30mLPerKgContraindicated = highRiskFluidOverload;
 
   const conditionsSummary = highRiskConditions.length > 0 ? highRiskConditions.join("; ") : "Documented clinical risk factors";
+  const isHypertensiveOrAortic =
+    (systolicBp !== null && systolicBp >= 160) ||
+    /\b(?:aortic\s+dissection|stanford\s+type\s+[ab]|type\s+a\s+dissection)\b/i.test(norm);
+  const isSepticShockInInput = /\bseptic\s+shock\b/i.test(norm);
+  const isHypotensiveOrShock =
+    (systolicBp !== null && systolicBp < 100) ||
+    (meanArterialPressureMmHg !== null && meanArterialPressureMmHg < 65) ||
+    isSepticShockInInput;
+
   const individualizedResuscitationGuidance = hasAcuteRvFailure
     ? `STRICTLY AVOID LARGE-VOLUME FLUID BOLUSES (${conditionsSummary}). Volume loading risks acute RV overdistension, reverse Bernheim septal shift into the LV, and cardiac arrest; initiate early Norepinephrine to maintain MAP ≥ 65 mmHg.`
+    : isHypertensiveOrAortic
+    ? "Hypertensive / Suspected Aortic Dissection context: Do NOT administer fluid boluses or vasopressors (Norepinephrine / MAP >= 65 targets are inapplicable in severe hypertension); prioritize emergent anti-impulse IV beta-blockade prior to vasodilators and individualized perioperative hydration only if clinically hypovolemic."
     : highRiskFluidOverload
     ? `Flag high risk of fluid overload (${conditionsSummary}). Do not automatically prohibit or veto fluids solely because of risk factors, but do not administer unmonitored blanket 30 mL/kg crystalloids. Individualize resuscitation using bedside clinical examination, dynamic fluid responsiveness, lung ultrasound (POCUS for pulmonary congestion/B-lines), and early vasopressor consideration (Norepinephrine). Anuria is NOT documented and must not be invented.`
-    : "Standard crystalloid resuscitation permissible with serial hemodynamic and fluid responsiveness monitoring.";
+    : isHypotensiveOrShock
+    ? "Standard crystalloid resuscitation permissible with serial hemodynamic and fluid responsiveness monitoring."
+    : "Normotensive patient without shock — individualize maintenance or perioperative IV fluids based on body weight, hydration status, oral intake, renal function, electrolytes, and urine output rather than automatic blanket infusion rates or large fluid boluses.";
 
   const fluidDecisionId = isArdsDocumented
     ? "ICU-FLUID-ARDS-001"
     : highRiskFluidOverload
     ? "ICU-FLUID-HIGHRISK-001"
     : "ICU-FLUID-STD-001";
-  const isSepticShockInInput = /\bseptic\s+shock\b/i.test(norm);
   const fluidDecisionObject: FluidDecisionObject = {
     decision_id: fluidDecisionId,
     encounter_id: encounterId,

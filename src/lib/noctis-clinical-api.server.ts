@@ -22,6 +22,11 @@
  */
 
 import {
+  auditAndEnforceClinicalDossier,
+} from "./noctis-clinical-preflight-auditor.ts";
+import { buildClinicalScratchpad } from "./noctis-clinical-scratchpad.ts";
+import { runFiveSubsystemClinicalValidation } from "./noctis-clinical-score-validator.ts";
+import {
   checkDrugInteractionsAndContraindications,
   computeAcidBaseAndToxScreen,
   computeParklandBurnResuscitation,
@@ -285,6 +290,33 @@ async function dispatchNoctisClinicalApiRequest(
       skipLlm: body.skipLlm === undefined ? true : Boolean(body.skipLlm),
     });
     return jsonResponse({ status: res.failClosedState === "OK" ? "ok" : "FAIL_CLOSED", ...res });
+  }
+
+  if (method === "POST" && routeKey === "validate-5sub") {
+    const body = await readJsonBody(request);
+    const rawInput = String(body.rawInput || body.prompt || "");
+    const candidateText = String(body.candidateText || "");
+    if (!rawInput.trim() || !candidateText.trim()) {
+      return jsonResponse({ status: "error", error: "rawInput and candidateText are required" }, 400);
+    }
+    const encounterId = String(body.encounterId || "NH-VALIDATE-001");
+    const scratchpad = buildClinicalScratchpad(rawInput, encounterId);
+    const report5Sub = runFiveSubsystemClinicalValidation(candidateText, rawInput, scratchpad);
+    const preflight = auditAndEnforceClinicalDossier(candidateText, rawInput, encounterId, scratchpad);
+    return jsonResponse(
+      {
+        status: preflight.isApproved && report5Sub.isApproved ? "APPROVED" : report5Sub.releaseDecision,
+        computationalCheckPassed: report5Sub.computationalCheckPassed,
+        epistemicRuleEnforced: report5Sub.epistemicRuleEnforced,
+        releaseDecision: report5Sub.releaseDecision,
+        isApproved: preflight.isApproved && report5Sub.isApproved,
+        reconstructedScores: report5Sub.reconstructedScores,
+        violations: preflight.violations,
+        guidelineViolations: report5Sub.violations.filter((v) => v.subsystem === "4_CLINICAL_GUIDELINE"),
+        mandatoryReleaseFailures: preflight.mandatoryReleaseFailures,
+      },
+      preflight.isApproved && report5Sub.isApproved ? 200 : 422,
+    );
   }
 
   if (method === "POST" && routeKey === "charts") {

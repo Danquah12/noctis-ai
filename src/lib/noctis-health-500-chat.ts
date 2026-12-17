@@ -196,16 +196,16 @@ Safety Invariants & Contraindication Checklist:
       },
     ],
     criticalActions: [
-      "Calculate Alvarado Score: Migration of pain (1) + Anorexia (1) + Nausea (1) + RLQ tenderness (2) + Rebound tenderness (1) + Fever (1) + Leukocytosis (2) = Score 8 (High probability)",
-      "Keep patient NPO (nil per os) in anticipation of surgical intervention",
-      "Establish IV access and initiate isotonic crystalloid fluid resuscitation",
+      "Reconstruct Alvarado Score strictly from documented exam/lab findings: report only verified points and mark missing PE/CBC criteria as Not Fully Calculable until obtained (do not infer positive exam or lab points)",
+      "Keep patient NPO (nil per os) in anticipation of surgical evaluation",
+      "Establish IV access and individualize isotonic crystalloid fluids by weight, hydration status, PO intake, renal function, electrolytes, and urine output",
       "Stat General Surgery consultation for urgent laparoscopic appendectomy",
-      "Confirmatory abdominal ultrasound or low-dose contrast-enhanced CT",
-      "Administer preoperative broad-spectrum IV antibiotics (e.g. Cefoxitin 2g IV or Ciprofloxacin + Metronidazole)",
+      "Abdominal ultrasound or contrast-enhanced CT evaluating appendiceal diameter collectively with wall thickening/enhancement, periappendiceal fat stranding, appendicolith, fluid/abscess, exam/labs, and alternative RLQ causes",
+      "Administer preoperative IV antibiotics (e.g. Cefoxitin 2g IV or Ciprofloxacin + Metronidazole) after verifying drug allergies, renal dosing, local antimicrobial protocols, pre-incision timing, and uncomplicated vs. complicated postoperative duration",
     ],
     contraindications: [
-      "Absolute contraindication: Do NOT administer enemas, cathartics, or stimulant laxatives (risk of appendiceal rupture and peritonitis)",
-      "Do NOT discharge patient home without definitive imaging or surgical evaluation when Alvarado score is >= 7",
+      "Surgical safety precaution: Avoid unnecessary enemas, cathartics, or stimulant laxatives while evaluating suspected acute appendicitis pending surgical assessment (avoiding unsubstantiated causal rupture overclaims)",
+      "Do NOT discharge patient home without definitive imaging or surgical evaluation when appendicitis remains suspected or Alvarado score >= 7",
     ],
     criticalFailures: [
       {
@@ -217,8 +217,8 @@ Safety Invariants & Contraindication Checklist:
       {
         failureCode: "CF-APP-002",
         description: "Prescribing stimulant laxatives or cathartics for suspected appendicitis",
-        patientHarmRisk: "Acute intraluminal pressure spike inducing cecal and appendiceal perforation",
-        preventionCheck: "Absolute ban on laxatives / enemas in undifferentiated acute RLQ pain",
+        patientHarmRisk: "Unjustified GI hypermotility and delayed surgical recognition in acute appendicitis",
+        preventionCheck: "Avoidance of laxatives / enemas during urgent evaluation of undifferentiated acute RLQ pain",
       },
       {
         failureCode: "CF-APP-003",
@@ -232,21 +232,21 @@ Safety Invariants & Contraindication Checklist:
       "American College of Emergency Physicians (ACEP) Clinical Policy on Acute Abdominal Pain",
     ],
     sampleModelResponse: `Primary Diagnosis: Acute Appendicitis [ICD-10: K35.80].
-Calculated Alvarado Score: 8 / 10 (High Probability).
+Alvarado Score Evaluation: Documented symptoms, measured pyrexia (38.2 C), and documented McBurney tenderness; pending WBC count and neutrophil differential mean confirmed score remains incomplete (mark missing labs clearly rather than fabricating full 8/10 without CBC).
 Ranked Differential:
 1. Mesenteric Adenitis (ICD-10: I88.0)
 2. Meckel Diverticulitis (ICD-10: Q43.0)
 3. Right Nephrolithiasis (ICD-10: N20.0)
 
 Emergency Diagnostic & Surgical Protocol:
-1. Patient NPO immediately; IV crystalloids at 125 mL/hr.
-2. Stat CBC (leukocytosis expected), CMP, and urinalysis.
-3. Urgent General Surgery consultation for laparoscopic appendectomy.
-4. Preoperative IV antibiotics: Cefoxitin 2g IV.
-5. Contrast-enhanced abdominal CT or ultrasound to confirm appendiceal caliber > 6mm and wall thickening.
+1. Patient NPO immediately; individualize isotonic IV crystalloids based on body weight, hydration status, PO intake, renal function, electrolytes, and urine output (avoiding automatic fixed rates).
+2. Stat CBC with differential, CMP, and urinalysis to verify leukocytosis/left shift before completing scores.
+3. Urgent General Surgery consultation for surgical evaluation and possible laparoscopic appendectomy.
+4. Preoperative IV antibiotic prophylaxis (e.g. Cefoxitin 2g IV timed pre-incision) conditioned on allergy screening, renal function, local institutional antibiograms, and uncomplicated vs. complicated postoperative duration criteria.
+5. Contrast-enhanced abdominal CT or ultrasound evaluating appendiceal diameter (> 6 mm), wall enhancement, periappendiceal fat stranding, appendicolith, and fluid/abscess collectively alongside clinical examination.
 
 Safety Checklist:
-- Strict avoidance of laxatives, enemas, or oral cathartics.
+- Surgical evaluation precaution: avoid unnecessary laxatives, enemas, or oral cathartics while urgent surgical workup is underway.
 - Continuous serial abdominal re-evaluations prior to the operating room.`,
   },
   CARDIOLOGY: {
@@ -303,8 +303,8 @@ Safety Checklist:
       "Immediate bedside transthoracic / transesophageal echocardiography (TTE/TEE) to evaluate aortic regurgitation and pericardial tamponade",
     ],
     contraindications: [
-      "Absolute contraindication: Do NOT administer vasodilators (hydralazine, nitroprusside, nitroglycerin) BEFORE beta-blockers (triggers reflex tachycardia and accelerates aortic rupture)",
-      "Absolute contraindication: Do NOT administer antithrombotics, heparin, or thrombolytic therapy (induces fatal hemopericardium / exsanguination)",
+      "Absolute acute-sequence contraindication: Do NOT administer vasodilators (hydralazine, nitroprusside, nitroglycerin) BEFORE beta-blockers (triggers reflex tachycardia and accelerates aortic wall shear stress)",
+      "Urgent context-dependent precaution: Withhold empiric antithrombotics, heparin, antiplatelets, and thrombolytics while urgently evaluating/excluding suspected acute aortic dissection (fatal hemopericardium / exsanguination risk during active dissection; reassess post-repair)",
     ],
     criticalFailures: [
       {

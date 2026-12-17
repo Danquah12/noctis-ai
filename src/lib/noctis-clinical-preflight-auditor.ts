@@ -20,6 +20,10 @@ import {
   type NeuroSymbolicClinicalScratchpad,
 } from "./noctis-clinical-scratchpad.ts";
 import { validateClinicalEvidenceIntegrity } from "./noctis-clinical-evidence-validator.ts";
+import {
+  runFiveSubsystemClinicalValidation,
+  type FiveSubsystemValidationReport,
+} from "./noctis-clinical-score-validator.ts";
 import { sha256Sync } from "./universal-crypto.ts";
 
 export interface PreflightAuditorResult {
@@ -32,6 +36,7 @@ export interface PreflightAuditorResult {
   }>;
   auditedDossier: string;
   scratchpad: NeuroSymbolicClinicalScratchpad;
+  validation5Sub?: FiveSubsystemValidationReport;
   mandatoryReleasePassed: boolean;
   mandatoryReleaseFailures: string[];
   auditSeal: string;
@@ -106,6 +111,15 @@ export function evaluateMandatoryReleaseRule(
   if (crossSectionViolations.length > 0) {
     const details = crossSectionViolations.map((v) => v.description).join("; ");
     blockingFailures.push(`CLINICAL_VALIDATION_FAILED — ENCOUNTER_CONTEXT_MISMATCH: ${details}`);
+  }
+
+  // 6. Evidence-to-Score Fabrication, Epistemic Promotion, Contradiction & Guideline Hold Gates
+  const scoreAndGuidelineBlockers = violations.filter((v) =>
+    /NH-(?:EM-001|001|003|006|SCORE|CROSS-PATIENT|EPISTEMIC|IMAGING|FLUID|HYPERTENSIVE|PERC)/i.test(v.ruleId)
+  );
+  if (scoreAndGuidelineBlockers.length > 0) {
+    const details = scoreAndGuidelineBlockers.map((v) => `[${v.ruleId}] ${v.description}`).join("; ");
+    blockingFailures.push(`CLINICAL_VALIDATION_HOLD — EVIDENCE_OR_SCORE_OR_GUIDELINE_DEFECT: ${details}`);
   }
 
   return {
@@ -290,6 +304,18 @@ export function auditAndEnforceClinicalDossier(
     });
   }
 
+  // 7B. Independent 5-Subsystem Validation (Epistemic Evidence, 13-Score Recalculation, Contradictions, Guidelines, Release Hold)
+  const validation5Sub = runFiveSubsystemClinicalValidation(text, rawEncounterInput, scratchpad);
+  for (const subV of validation5Sub.violations) {
+    if (subV.severity === "CRITICAL" || subV.severity === "HIGH") {
+      violations.push({
+        ruleId: subV.ruleId,
+        description: subV.description,
+        actionTaken: subV.actionTaken,
+      });
+    }
+  }
+
   // 8. Mandatory Release Rule Evaluation
   const mandatoryReleaseEval = evaluateMandatoryReleaseRule(text, scratchpad, violations);
 
@@ -300,12 +326,13 @@ export function auditAndEnforceClinicalDossier(
   const auditedDossier = text;
 
   return {
-    isApproved: violations.length === 0 && mandatoryReleaseEval.passed,
+    isApproved: violations.length === 0 && mandatoryReleaseEval.passed && validation5Sub.isApproved,
     violationsCount: violations.length,
     violations,
     auditedDossier,
     scratchpad,
-    mandatoryReleasePassed: mandatoryReleaseEval.passed,
+    validation5Sub,
+    mandatoryReleasePassed: mandatoryReleaseEval.passed && validation5Sub.isApproved,
     mandatoryReleaseFailures: mandatoryReleaseEval.blockingFailures,
     auditSeal,
     timestamp,

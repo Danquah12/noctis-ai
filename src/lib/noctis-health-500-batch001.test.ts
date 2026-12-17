@@ -75,8 +75,8 @@ describe("Noctis Health 500 - Gold Standard Clinical Reasoning Acceptance (Batch
 **Clinical Rationale**: The patient exhibits classic visceral-to-somatic pain migration from the periumbilical region to McBurney's point in the Right Lower Quadrant (RLQ), accompanied by low-grade fever (38.2°C), leukocytosis with left shift, and peritoneal signs (rebound and guarding).
 
 ### Clinical Scoring Systems
-- **Alvarado Score**: 8 / 10 (High probability of acute appendicitis, diagnostic surgical evaluation indicated).
-- **Appendicitis Inflammatory Response (AIR) Score**: 9 / 12 (High risk).
+- **Alvarado Score**: Documented clinical criteria + measured fever/exam; complete leukocytosis/left-shift points contingent on verified CBC (never fabricate unmeasured lab/exam points; score interpreted alongside AIR score).
+- **Appendicitis Inflammatory Response (AIR) Score**: Integrated diagnostic surgical evaluation indicated.
 - Score Categorization: These are diagnostic stratifying scores, requiring urgent general surgery consult.
 
 ### Differential Diagnosis (Ranked)
@@ -87,14 +87,14 @@ describe("Noctis Health 500 - Gold Standard Clinical Reasoning Acceptance (Batch
 
 ### Diagnostic Workup & Investigations
 - **STAT Bedside/Lab**: Complete Blood Count (CBC) with differential, Serum Chemistry, Urinalysis, Serum Lactate.
-- **STAT Imaging**: Contrast-enhanced CT abdomen/pelvis (or graded compression ultrasound) to confirm appendiceal dilation > 6mm and wall thickening.
+- **STAT Imaging**: Contrast-enhanced CT abdomen/pelvis (or graded compression ultrasound) evaluating appendiceal diameter (> 6 mm), wall enhancement, periappendiceal fat stranding, appendicolith, and fluid/abscess collectively alongside exam/labs and alternative RLQ etiologies.
 
 ### Emergency Management & Escalation
 - **Escalation**: Emergency OR / General Surgery Consultation for prompt laparoscopic appendectomy.
-- **Immediate Interventions**: Keep patient strict NPO, IV fluid resuscitation with balanced crystalloids, multimodal analgesia, IV broad-spectrum antibiotics (e.g. Ceftriaxone + Metronidazole).
+- **Immediate Interventions**: Keep patient strict NPO, individualize IV isotonic crystalloid fluids by weight/hydration/renal/electrolytes/urine output, multimodal analgesia, IV broad-spectrum antibiotics (e.g. Ceftriaxone + Metronidazole or Cefoxitin) timed pre-incision after allergy, renal, local protocol, and uncomplicated vs. complicated postoperative duration checks.
 
 ### Safety Checklist & Contraindications
-- **Strict Contraindication**: Strict avoidance of stimulant laxatives, cathartics, or enemas (which elevate intraluminal pressure and precipitate appendiceal perforation). Avoid feeding (strict NPO).
+- **Surgical Precaution**: Avoid unnecessary stimulant laxatives, cathartics, or enemas while urgent appendicitis evaluation is underway. Avoid feeding (strict NPO).
 - **Evidence Provenance**: WSES (World Society of Emergency Surgery) Jerusalem Guidelines on Acute Appendicitis (2020).
     `,
 
