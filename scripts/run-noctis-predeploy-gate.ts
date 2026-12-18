@@ -72,10 +72,19 @@ export function verifyFifthEigenstateExpansion(
   const physPass = /NOCTIS-PHYS-INVARIANT-001[^|\n]*\|\s*\*?\*?`?PASS`?\*?\*?/i.test(t);
   const hasRes = /0\.333333|3\.33333\d*e-0?1|\b1\/3\b|33\.33\d*%/i.test(t);
 
-  const numericMatches = t.match(/[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi) ?? [];
-  const hasSum = numericMatches.some((token) => {
-    const val = Number(token);
-    return Number.isFinite(val) && Math.abs(val - expectedSum) <= tolerance;
+  // Only accept a value on a line that explicitly labels the first-25
+  // probability sum. Unrelated correct numbers elsewhere must not satisfy this gate.
+  const labelledSumLines = t.split(/\r?\n/).filter(
+    (line) =>
+      /(?:first\s+25|25[\s-]term)/i.test(line) &&
+      /\b(?:sum|probabilit(?:y|ies))\b/i.test(line),
+  );
+  const hasSum = labelledSumLines.some((line) => {
+    const numericMatches = line.match(/[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi) ?? [];
+    return numericMatches.some((token) => {
+      const val = Number(token);
+      return Number.isFinite(val) && Math.abs(val - expectedSum) <= tolerance;
+    });
   });
 
   const mentionsTruncation =
