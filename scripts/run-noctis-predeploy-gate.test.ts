@@ -50,7 +50,7 @@ describe("GATE-LIVE-05-FIFTH-EIGENSTATE-EXPANSION verifier", () => {
     const misleading = [
       makeBaseResponse("0.995000"),
       "For comparison, the reference value is 0.9954288962011244.",
-    ].join("\\n");
+    ].join("\n");
     const res = verifyFifthEigenstateExpansion(misleading);
     assert.equal(res.ok, false, res.detail);
     assert.match(res.detail, /sum=false/);
