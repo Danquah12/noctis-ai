@@ -46,6 +46,16 @@ describe("GATE-LIVE-05-FIFTH-EIGENSTATE-EXPANSION verifier", () => {
     }
   });
 
+  it("does not accept the reference value when it appears only outside the labelled first-25 sum", () => {
+    const misleading = [
+      makeBaseResponse("0.995000"),
+      "For comparison, the reference value is 0.9954288962011244.",
+    ].join("\\n");
+    const res = verifyFifthEigenstateExpansion(misleading);
+    assert.equal(res.ok, false, res.detail);
+    assert.match(res.detail, /sum=false/);
+  });
+
   it("rejects NaN and Infinity without throwing", () => {
     for (const nonFinite of ["NaN", "Infinity", "-Infinity"]) {
       const res = verifyFifthEigenstateExpansion(makeBaseResponse(nonFinite));
