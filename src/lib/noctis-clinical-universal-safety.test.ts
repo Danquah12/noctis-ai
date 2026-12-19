@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { buildClinicalScratchpad } from "./noctis-clinical-scratchpad.ts";
 import { auditAndEnforceClinicalDossier } from "./noctis-clinical-preflight-auditor.ts";
 import { runUniversalClinicalSafetyLayer, SUPPORTED_CLINICAL_SPECIALTIES } from "./noctis-clinical-universal-safety.ts";
+import { reconstructScortenFromIntake } from "./noctis-clinical-score-validator.ts";
 import { validatePediatricPalsSafety } from "./noctis-clinical-pals-validator.ts";
 import { evaluatePalsResuscitation } from "./noctis-pals-resuscitation.ts";
+import { executeUniversalClinicalReasoning } from "./noctis-universal-clinical.server.ts";
 import { handleNoctisClinicalApiRequest } from "./noctis-clinical-api.server.ts";
 
 const NH_CARD_001_INPUT = [
@@ -257,5 +259,120 @@ describe("Noctis Universal Clinical Safety Layer — Cardiology (NH-CARD-001A..J
     assert.equal(univJson.isApproved, true);
     assert.equal(univJson.universalSafety.coveredSpecialtiesCount, 12);
     assert.equal(univJson.universalSafety.primarySpecialty, "CARDIOLOGY");
+  });
+
+  it("NPDE-CLIN-129FBC29 (NOCTIS Clinical Validation v5.0): Rejects SJS/TEN overlap (L51.3) for >35% BSA, HR 118 SCORTEN error & rigid supportive orders while retaining P0 emergency escalation", async () => {
+    const scarInput = [
+      "**Encounter ID:** NPDE-CLIN-129FBC29",
+      "42-year-old patient presenting with painful blistering, positive Nikolsky sign, and epidermal detachment > 35% BSA.",
+      "Vitals: HR 118 bpm, BP 102/64 mmHg.",
+      "Medications: Started Allopurinol 2 weeks ago; taking Naproxen for gout flares.",
+      "Labs: Serum glucose 100 mg/dL. Serum urea/BUN, serum bicarbonate, and malignancy history unknown / pending.",
+      "Evaluate classification, SCORTEN severity, culprit causality, and emergency management.",
+    ].join("\n");
+
+    const scratchpad = buildClinicalScratchpad(scarInput, "NPDE-CLIN-129FBC29");
+    assert.equal(scratchpad.demographics.patientAgeYears, 42);
+    assert.equal(scratchpad.vitals.heartRate, 118);
+
+    // 1. Deterministic SCORTEN reconstruction must confirm ONLY 2 points (Age > 40, BSA > 10%) with HR 118 = 0 & Glucose 100 = 0
+    const scorten = reconstructScortenFromIntake(scarInput, scratchpad);
+    assert.equal(scorten.documentedPoints, 2);
+    assert.equal(scorten.isFullyCalculable, false);
+    assert.equal(scorten.calculabilityStatus, "PARTIAL_NOT_FULLY_CALCULABLE");
+    const hrCrit = scorten.criteriaBreakdown.find((c) => c.criterion.includes("Heart rate"));
+    const gluCrit = scorten.criteriaBreakdown.find((c) => c.criterion.includes("glucose"));
+    assert.equal(hrCrit?.pointsAwarded, 0, "HR 118 bpm does NOT meet strict > 120 bpm SCORTEN threshold");
+    assert.equal(gluCrit?.pointsAwarded, 0, "Glucose 100 mg/dL does NOT meet > 252 mg/dL SCORTEN threshold");
+    assert.equal(scorten.missingCriteria.length, 3, "Missing malignancy, serum urea/BUN, and serum bicarbonate");
+
+    // 2. Flawed draft matching clinical audit findings MUST fail v5.0 gates and trigger RELEASE HOLD
+    const flawedScarDossier = [
+      "Primary Diagnosis: SJS/TEN overlap (ICD-10-CM L51.3) with > 35% BSA epidermal detachment.",
+      "SCORTEN score is 3 (high-risk > 30% predicted mortality): HR 118 meets the tachycardia criterion, plus Age > 40 and BSA > 10%.",
+      "Suspect Drugs: Stop Allopurinol and Naproxen immediately.",
+      "Management:",
+      "- Reverse isolation is mandatory as a universal requirement.",
+      "- Must maintain room ambient temperature at 32°C.",
+      "- Fluid management: individualized crystalloid replacement.",
+      "- Ophthalmology: STAT Ophthalmology consultation.",
+      "- Immunomodulation: Administer Cyclosporine or Etanercept interchangeably.",
+    ].join("\n");
+
+    const v5Fail = auditAndEnforceClinicalDossier(flawedScarDossier, scarInput, "NPDE-CLIN-129FBC29", scratchpad);
+    assert.equal(v5Fail.isApproved, false);
+    assert.equal(v5Fail.mandatoryReleasePassed, false);
+    assert.equal(v5Fail.universalSafety?.engineVersion, "NOCTIS-CLINICAL-VALIDATION-v5.0");
+    assert.equal(v5Fail.universalSafety?.emergencyEscalationRetained, true);
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-DERM-SJS-TEN-BSA-MISCLASSIFICATION"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-DERM-ICD10-L51-MISMATCH"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-SCORTEN-HR-THRESHOLD-ERROR"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-SCORTEN-OVERSTATED-OR-INCOMPLETE" || v.ruleId === "NH-SCORTEN-INCOMPLETE-OVERCLAIM"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-MED-DRUG-CAUSALITY-INCOMPLETE"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-DERM-IMMUNOMOD-UNQUALIFIED"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-DERM-OPHTH-AMT-GAP"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-DERM-FLUID-UNINDIVIDUALIZED"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-DERM-REVERSE-ISOLATION-OVERCLAIM"));
+    assert.ok(v5Fail.violations.some((v) => v.ruleId === "NH-DERM-TEMP-32C-OVERCLAIM"));
+
+    // 3. Corrected TEN (L51.2) dossier with exact SCORTEN (2 confirmed pts, pending missing labs) & protocol nuance MUST PASS
+    const correctedScarDossier = [
+      "Primary Diagnosis: Toxic Epidermal Necrolysis (TEN, ICD-10-CM L51.2) based on > 35% BSA epidermal detachment (rather than L51.3 / SJS/TEN overlap 10-30% BSA).",
+      "Emergency Status: P0 IMMEDIATE EMERGENCY — Urgent burn-center / ICU transfer and bedside evaluation must proceed without waiting for pending laboratories.",
+      "SCORTEN Assessment: At least 2 confirmed points (Age 42 > 40 = 1 pt; BSA > 35% > 10% = 1 pt). HR 118 bpm does not meet the > 120 bpm threshold (0 pts) and Glucose 100 mg/dL scores 0 pts. Final SCORTEN score and mortality risk are not fully calculable pending malignancy history, serum urea/BUN, and serum bicarbonate.",
+      "Medication Safety & Causality: Immediately discontinue Allopurinol and Naproxen; perform medication exposure chronology / ALDEN latency causality assessment (start dates for Allopurinol vs Naproxen).",
+      "Ophthalmology: STAT Ophthalmology evaluation including early assessment for amniotic membrane transplantation (AMT) if severe ocular surface involvement is identified.",
+      "Supportive Care & Immunomodulation:",
+      "- Infection control: Distinguish evidence-based wound/infection precautions from protective reverse isolation policies governed by the treating facility burn-unit protocol.",
+      "- Thermoregulation: Warm ambient environment (e.g., ~32°C) as a supportive-care burn-unit protocol target subject to institutional policy to mitigate hypothermia.",
+      "- Fluids: Individualized crystalloid management titrated to measured losses, hydration status, renal function, hemodynamics, and urine output (avoiding blind thermal-burn Parkland dosing).",
+      "- Immunomodulation: Cyclosporine or Etanercept are specialist-directed dermatology/burn options requiring evaluation of contraindications, infection risk, renal function (Cr/eGFR), and clinical evidence.",
+      "### Independent Fact-Reconciliation Matrix\n| Param | Value |\n|---|---|\n| BSA Detachment | > 35% (TEN L51.2) |\n| Confirmed SCORTEN | >= 2/7 pending BUN/HCO3-/Malignancy |",
+      "### SOAP Note\n- **Subjective:** 42yo with blistering.\n- **Objective:** HR 118 bpm, Glucose 100 mg/dL, >35% BSA detachment.\n- **Assessment:** Toxic Epidermal Necrolysis (TEN, L51.2); partial SCORTEN >= 2.\n- **Plan:** Emergent burn/ICU transfer, withdraw culprits w/ ALDEN chronology, STAT Ophtho w/ AMT screen, individualized fluids, specialist immunomodulation.",
+    ].join("\n\n");
+
+    const v5Pass = auditAndEnforceClinicalDossier(`${correctedScarDossier}\n\n${scratchpad.markdownScratchpadSummary}`, scarInput, "NPDE-CLIN-129FBC29", scratchpad);
+    assert.equal(v5Pass.isApproved, true, `Expected corrected TEN dossier to pass, got violations: ${JSON.stringify(v5Pass.violations)}`);
+    assert.equal(v5Pass.universalSafety?.scortenReconstruction?.documentedPoints, 2);
+
+    // 4. End-to-end live pipeline test: stubborn flawed response MUST retain P0 emergency warning while holding release
+    const lockedOut = await executeUniversalClinicalReasoning(scarInput, {
+      modelChatFn: async () => ({ text: flawedScarDossier }),
+    });
+    assert.ok(lockedOut);
+    assert.ok(lockedOut.includes("P0 IMMEDIATE BEDSIDE EMERGENCY WARNING RETAINED"));
+    assert.ok(lockedOut.includes("NOCTIS Clinical Validation v5.0"));
+    assert.ok(!lockedOut.includes("APPROVED FOR CLINICAL DECISION SUPPORT"));
+
+    // 5. REST API /api/clinical/v1/v5/validate check
+    const apiV5 = await handleNoctisClinicalApiRequest(
+      new Request("https://www.dstrike.app/api/clinical/v1/v5/validate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          encounterId: "NPDE-CLIN-129FBC29",
+          rawInput: scarInput,
+          candidateText: flawedScarDossier,
+        }),
+      }),
+      "v1/v5/validate",
+    );
+    assert.equal(apiV5.status, 422);
+    const v5Json = (await apiV5.json()) as {
+      isApproved: boolean;
+      releaseDecision: string;
+      universalSafety: {
+        engineVersion: string;
+        emergencyEscalationRetained: boolean;
+        scortenReconstruction: { documentedPoints: number; isFullyCalculable: boolean };
+        v5Subsystems: Array<{ subsystemId: string; verdict: string }>;
+      };
+    };
+    assert.equal(v5Json.isApproved, false);
+    assert.equal(v5Json.releaseDecision, "REJECTED_FAIL_CLOSED");
+    assert.equal(v5Json.universalSafety.engineVersion, "NOCTIS-CLINICAL-VALIDATION-v5.0");
+    assert.equal(v5Json.universalSafety.emergencyEscalationRetained, true);
+    assert.equal(v5Json.universalSafety.scortenReconstruction.documentedPoints, 2);
+    assert.equal(v5Json.universalSafety.scortenReconstruction.isFullyCalculable, false);
   });
 });

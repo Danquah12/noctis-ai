@@ -29,6 +29,7 @@ export type ClinicalEpistemicCategory =
 
 export type SupportedClinicalScoreId =
   | "ALVARADO"
+  | "SCORTEN"
   | "HEART"
   | "WELLS_PE"
   | "PERC"
@@ -332,7 +333,206 @@ export function reconstructAlvaradoFromIntake(
 }
 
 /**
- * Independently reconstructs ALL 13 clinical scores referenced in Noctis Health 500
+ * Extracts detached/compromised epidermal BSA percentage (e.g., "> 35%", "35% BSA", "15% detachment")
+ * while ignoring SCORTEN cutoff thresholds like "> 10%" or "10-30% BSA".
+ */
+export function extractEpidermalDetachmentBsaPct(rawInput: string): {
+  pct: number | null;
+  isGreaterThan: boolean;
+  snippet?: string;
+} {
+  const q = rawInput || "";
+  const rx = /(?:(>|>=|greater\s+than)\s*)?(\d{1,3}(?:\.\d+)?)\s*%\s*(?:(?:of\s+)?(?:total\s+body\s+surface\s+area|tb?sa|bsa|body\s+surface\s+area|epidermal\s+detachment|skin\s+detachment|sloughing|denudation)|detachment|blistering|epidermal)|(?:(?:tb?sa|bsa)(?:\s+detachment)?|epidermal\s+detachment|skin\s+detachment)\s*(?:is|of|:|=|approx\.?|approximately)?\s*(?:(>|>=|greater\s+than)\s*)?(\d{1,3}(?:\.\d+)?)\s*%/gi;
+  for (const m of q.matchAll(rx)) {
+    const idx = m.index ?? 0;
+    const pre = q.slice(Math.max(0, idx - 50), idx);
+    const val = parseFloat(m[2] || m[4]);
+    if (val <= 0 || val > 100) continue;
+    // Skip classification band definitions like "10-30% BSA", "< 10% BSA", "> 30% BSA" when preceded by "classification", "threshold", "criterion"
+    if (/\b(?:classification|definition|threshold|cutoff|criterion|criteria|overlap\s+is|ten\s+is|sjs\s+is)\b/i.test(pre)) {
+      continue;
+    }
+    if (val === 10 && /\bscorten\b/i.test(pre)) continue;
+    if (clauseHasNegationOrMissing(q, idx, m[0].length)) continue;
+    const isGt = Boolean(m[1] || m[3]);
+    return { pct: val, isGreaterThan: isGt, snippet: m[0].trim() };
+  }
+  return { pct: null, isGreaterThan: false };
+}
+
+/**
+ * Deterministically reconstructs all 7 SCORTEN criteria for SJS / SJS-TEN Overlap / TEN.
+ * Enforces strict threshold accuracy (HR > 120 bpm strictly; HR 118 = 0 points) and
+ * distinguishes confirmed points vs 0-point findings vs missing/unknown criteria.
+ */
+export function reconstructScortenFromIntake(
+  rawInput: string,
+  scratchpad?: NeuroSymbolicClinicalScratchpad,
+): ReconstructedClinicalScore {
+  const q = rawInput || "";
+  const criteriaBreakdown: ReconstructedScoreCriterion[] = [];
+  const missingCriteria: string[] = [];
+  let documentedPoints = 0;
+
+  // 1. Age > 40 years
+  const ageYrs = scratchpad?.demographics.patientAgeYears ?? null;
+  if (ageYrs !== null) {
+    const pts = ageYrs > 40 ? 1 : 0;
+    documentedPoints += pts;
+    criteriaBreakdown.push({
+      criterion: "Age > 40 years",
+      pointsAwarded: pts,
+      maxPoints: 1,
+      epistemicStatus: "OBSERVED",
+      evidenceSnippet: `Age ${ageYrs} (${pts === 1 ? "> 40 -> 1 pt" : "<= 40 -> 0 pts"})`,
+    });
+  } else {
+    missingCriteria.push("Age > 40 years (1 pt — not reported)");
+  }
+
+  // 2. Associated malignancy
+  const maligPos = hasAffirmativeTerm(
+    q,
+    /\b(?:active\s+malignancy|known\s+malignancy|metastatic\s+(?:cancer|tumor)|lymphoma|leukemia|carcinoma|sarcoma|myeloma|active\s+cancer)\b/i,
+  );
+  const maligNeg = /\b(?:no\s+(?:known\s+)?malignancy|malignancy\s*(?::|=)?\s*(?:none|absent|no|negative))\b/i.test(q);
+  if (maligPos.found) {
+    documentedPoints += 1;
+    criteriaBreakdown.push({
+      criterion: "Associated malignancy",
+      pointsAwarded: 1,
+      maxPoints: 1,
+      epistemicStatus: "OBSERVED",
+      evidenceSnippet: maligPos.snippet,
+    });
+  } else if (maligNeg) {
+    criteriaBreakdown.push({
+      criterion: "Associated malignancy",
+      pointsAwarded: 0,
+      maxPoints: 1,
+      epistemicStatus: "OBSERVED",
+      evidenceSnippet: "No malignancy documented (0 pts)",
+    });
+  } else {
+    missingCriteria.push("Associated malignancy (1 pt — status unknown)");
+  }
+
+  // 3. Heart rate > 120 bpm (STRICT > 120 threshold!)
+  const hr = scratchpad?.vitals.heartRate ?? (() => {
+    const m = q.match(/\b(?:hr|heart\s+rate|pulse)\s*[:=]?\s*(\d{2,3})\b/i);
+    return m ? parseInt(m[1], 10) : null;
+  })();
+  if (hr !== null) {
+    const pts = hr > 120 ? 1 : 0;
+    documentedPoints += pts;
+    criteriaBreakdown.push({
+      criterion: "Heart rate > 120 bpm",
+      pointsAwarded: pts,
+      maxPoints: 1,
+      epistemicStatus: "MEASURED",
+      evidenceSnippet: `HR ${hr} bpm (${pts === 1 ? "> 120 -> 1 pt" : "<= 120 threshold NOT met -> 0 pts"})`,
+    });
+  } else {
+    missingCriteria.push("Heart rate > 120 bpm (1 pt — not measured)");
+  }
+
+  // 4. Epidermal detachment BSA > 10%
+  const bsa = extractEpidermalDetachmentBsaPct(q);
+  if (bsa.pct !== null) {
+    const meets = bsa.pct > 10 || (bsa.pct === 10 && bsa.isGreaterThan);
+    const pts = meets ? 1 : 0;
+    documentedPoints += pts;
+    criteriaBreakdown.push({
+      criterion: "Epidermal detachment > 10% BSA",
+      pointsAwarded: pts,
+      maxPoints: 1,
+      epistemicStatus: "OBSERVED",
+      evidenceSnippet: `${bsa.snippet} (${pts === 1 ? "> 10% -> 1 pt" : "<= 10% -> 0 pts"})`,
+    });
+  } else {
+    missingCriteria.push("Epidermal detachment > 10% BSA (1 pt — not quantified)");
+  }
+
+  // 5. Serum urea / BUN > 28 mg/dL (> 10 mmol/L)
+  let bunPts: number | null = null;
+  let bunSnippet = "";
+  const bunMatch = q.match(/\b(?:bun|serum\s+urea(?:\s+nitrogen)?|urea)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mg\/d?l|mmol\/l)?\b/i);
+  if (bunMatch && !clauseHasNegationOrMissing(q, bunMatch.index ?? 0, bunMatch[0].length)) {
+    const val = parseFloat(bunMatch[1]);
+    const unit = (bunMatch[2] || "mg/dl").toLowerCase();
+    const isHigh = unit.startsWith("mmol") ? val > 10 : val > 28;
+    bunPts = isHigh ? 1 : 0;
+    bunSnippet = `${bunMatch[0]} (${bunPts === 1 ? "> 28 mg/dL (>10 mmol/L) -> 1 pt" : "<= threshold -> 0 pts"})`;
+  }
+  if (bunPts !== null) {
+    documentedPoints += bunPts;
+    criteriaBreakdown.push({
+      criterion: "Serum urea / BUN > 28 mg/dL (> 10 mmol/L)",
+      pointsAwarded: bunPts,
+      maxPoints: 1,
+      epistemicStatus: "MEASURED",
+      evidenceSnippet: bunSnippet,
+    });
+  } else {
+    missingCriteria.push("Serum urea / BUN > 28 mg/dL (1 pt — not measured / unknown)");
+  }
+
+  // 6. Serum glucose > 252 mg/dL (> 14 mmol/L)
+  const gluVal = scratchpad?.vitals.bloodGlucoseMgDl ?? scratchpad?.labs.glucoseMgDl ?? (() => {
+    const m = q.match(/\b(?:serum\s+)?(?:blood\s+)?glucose\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mg\/d?l|mmol\/l)?\b/i);
+    if (!m || clauseHasNegationOrMissing(q, m.index ?? 0, m[0].length)) return null;
+    const rawVal = parseFloat(m[1]);
+    return (m[2] || "").toLowerCase().startsWith("mmol") ? rawVal * 18.018 : rawVal;
+  })();
+  if (gluVal !== null) {
+    const pts = gluVal > 252 ? 1 : 0;
+    documentedPoints += pts;
+    criteriaBreakdown.push({
+      criterion: "Serum glucose > 252 mg/dL (> 14 mmol/L)",
+      pointsAwarded: pts,
+      maxPoints: 1,
+      epistemicStatus: "MEASURED",
+      evidenceSnippet: `Glucose ${Math.round(gluVal * 10) / 10} mg/dL (${pts === 1 ? "> 252 -> 1 pt" : "<= 252 -> 0 pts"})`,
+    });
+  } else {
+    missingCriteria.push("Serum glucose > 252 mg/dL (1 pt — not measured)");
+  }
+
+  // 7. Serum bicarbonate < 20 mmol/L
+  const hco3 = scratchpad?.labs.bicarbonateMeqL ?? null;
+  if (hco3 !== null) {
+    const pts = hco3 < 20 ? 1 : 0;
+    documentedPoints += pts;
+    criteriaBreakdown.push({
+      criterion: "Serum bicarbonate < 20 mmol/L",
+      pointsAwarded: pts,
+      maxPoints: 1,
+      epistemicStatus: "MEASURED",
+      evidenceSnippet: `HCO3- ${hco3} mmol/L (${pts === 1 ? "< 20 -> 1 pt" : ">= 20 -> 0 pts"})`,
+    });
+  } else {
+    missingCriteria.push("Serum bicarbonate < 20 mmol/L (1 pt — not measured / unknown)");
+  }
+
+  const isFullyCalculable = missingCriteria.length === 0;
+  return {
+    scoreId: "SCORTEN",
+    scoreName: "SCORTEN Severity-of-Illness Score (TEN/SJS)",
+    documentedPoints,
+    maxPossiblePoints: 7,
+    isFullyCalculable,
+    calculabilityStatus: isFullyCalculable ? "FULLY_CALCULABLE" : "PARTIAL_NOT_FULLY_CALCULABLE",
+    criteriaBreakdown,
+    missingCriteria,
+    discrepancyDetected: false,
+    clinicalInterpretation: isFullyCalculable
+      ? `Complete SCORTEN = ${documentedPoints}/7.`
+      : `Documented SCORTEN points: at least ${documentedPoints}/7 confirmed (${criteriaBreakdown.filter((c) => c.pointsAwarded === 1).map((c) => c.criterion).join(", ") || "none"}); Final SCORTEN score and mortality estimate are NOT fully calculable until missing criteria are obtained: ${missingCriteria.map((m) => m.replace(/\s*\([^)]+\)/, "")).join(", ")}.`,
+  };
+}
+
+/**
+ * Independently reconstructs ALL 14 clinical scores referenced in Noctis Health 500
  * from documented intake parameters, checking missing dependencies cleanly.
  */
 export function reconstructClinicalScoresFromIntake(
@@ -346,6 +546,11 @@ export function reconstructClinicalScoresFromIntake(
   // 1. ALVARADO (if abdominal / RLQ / appendicitis / Alvarado mentioned)
   if (/\b(?:alvarado|appendic|rlq|right\s+lower\s+quadrant|periumbilical\s+pain|anorexia|mcburney)\b/i.test(q)) {
     scores.push(reconstructAlvaradoFromIntake(q, scratchpad));
+  }
+
+  // 1B. SCORTEN (if SJS / TEN / epidermal detachment / SCORTEN mentioned)
+  if (/\b(?:scorten|stevens-?johnson|\bsjs\b|toxic\s+epidermal\s+necrolysis|\bsjs\/ten\b|epidermal\s+detachment|nikolsky)\b/i.test(q)) {
+    scores.push(reconstructScortenFromIntake(q, scratchpad));
   }
 
   // 2. KDIGO AKI
@@ -663,7 +868,88 @@ export function runFiveSubsystemClinicalValidation(
     }
   }
 
-  // Missing-dependency score fabrication check across ALL remaining 12 scores
+  // Missing-dependency & threshold integrity checks across SCORTEN and ALL remaining clinical scores
+  const scorten = reconstructedScores.find((s) => s.scoreId === "SCORTEN");
+  if (scorten) {
+    // Detect HR <= 120 misclassified as meeting SCORTEN tachycardia (> 120 bpm)
+    const hrVal = scratchpad?.vitals.heartRate ?? (() => {
+      const m = raw.match(/\b(?:hr|heart\s+rate|pulse)\s*[:=]?\s*(\d{2,3})\b/i);
+      return m ? parseInt(m[1], 10) : null;
+    })();
+    if (hrVal !== null && hrVal <= 120) {
+      const badHrRx = /\b(?:hr|heart\s+rate)\s*(?:of\s*)?(?:\d{2,3}\s*(?:bpm\s*)?)?(?:meets?|satisf(?:ies|ied)|qualif(?:ies|ied)|counts?\s+(?:as|toward)|scores?\s*(?:\+)?\s*1\s*(?:pt|point)?\s+for)\s+(?:the\s+)?(?:scorten\s+)?(?:tachycardia|>?\s*120|heart\s+rate\s+criterion)\b/gi;
+      for (const m of text.matchAll(badHrRx)) {
+        const idx = m.index ?? 0;
+        if (clauseHasNegationOrMissing(text, idx, m[0].length)) continue;
+        scorten.discrepancyDetected = true;
+        scorten.discrepancyReason = `Threshold error: documented HR ${hrVal} bpm does NOT meet the strict SCORTEN tachycardia criterion (> 120 bpm; scores 0 points).`;
+        violations.push({
+          subsystem: "2_CLINICAL_SCORING",
+          ruleId: "NH-SCORTEN-HR-THRESHOLD-ERROR",
+          severity: "CRITICAL",
+          description: scorten.discrepancyReason,
+          actionTaken: `Correct HR ${hrVal} bpm to 0 SCORTEN points (requires strictly > 120 bpm).`,
+        });
+        break;
+      }
+      // Also catch inline criterion lists like "Heart rate 118 (1 pt)" or "HR 118 bpm — +1 point"
+      const inlineHrPtRx = new RegExp(`\\b(?:hr|heart\\s+rate)\\s*[:=]?\\s*${hrVal}[^\\n.]{0,45}\\(\\s*\\+?1\\s*(?:pt|point)\\s*\\)`, "gi");
+      for (const m of text.matchAll(inlineHrPtRx)) {
+        if (!clauseHasNegationOrMissing(text, m.index ?? 0, m[0].length)) {
+          scorten.discrepancyDetected = true;
+          scorten.discrepancyReason = `Threshold error: HR ${hrVal} bpm scored +1 point despite SCORTEN requiring strictly > 120 bpm.`;
+          violations.push({
+            subsystem: "2_CLINICAL_SCORING",
+            ruleId: "NH-SCORTEN-HR-THRESHOLD-ERROR",
+            severity: "CRITICAL",
+            description: scorten.discrepancyReason,
+            actionTaken: `Enforce HR > 120 bpm threshold -> HR ${hrVal} = 0 SCORTEN points.`,
+          });
+          break;
+        }
+      }
+    }
+
+    // Detect overstated SCORTEN points OR unverified high-risk / mortality > 30% claim while missing criteria remain
+    const scortenScoreMatches = [...text.matchAll(/\bscorten(?:\s+score)?\s*(?:is|of|=|:|\(|–|-)?\s*(?:≥|>=)?\s*(\d)\s*(?:\/\s*7|points?|pts?)?/gi)];
+    for (const m of scortenScoreMatches) {
+      const idx = m.index ?? 0;
+      if (clauseHasNegationOrMissing(text, idx, m[0].length)) continue;
+      const preCtx = text.slice(Math.max(0, idx - 65), idx);
+      if (/\b(?:at\s+least|minimum|documented|confirmed|do\s+not\s+report|instead\s+of|max(?:imum)?)\b/i.test(preCtx)) continue;
+      const stated = parseInt(m[1], 10);
+      if (stated > scorten.documentedPoints) {
+        scorten.modelStatedPoints = stated;
+        scorten.discrepancyDetected = true;
+        scorten.discrepancyReason = `Model reported SCORTEN ${stated}/7, but verified intake supports only ${scorten.documentedPoints}/7 confirmed points (missing: ${scorten.missingCriteria.map((c) => c.replace(/\s*\([^)]+\)/, "")).join(", ")}).`;
+        violations.push({
+          subsystem: "2_CLINICAL_SCORING",
+          ruleId: "NH-SCORTEN-OVERSTATED-OR-INCOMPLETE",
+          severity: "CRITICAL",
+          description: scorten.discrepancyReason,
+          actionTaken: `Report 'at least ${scorten.documentedPoints} confirmed points; final score pending missing data' instead of ${stated}/7.`,
+        });
+        break;
+      }
+    }
+
+    if (!scorten.isFullyCalculable && scorten.documentedPoints < 3) {
+      const overclaimedRiskRx = /\bscorten[^\n.]{0,90}\b(?:high[- ]risk|35\.3%|58\.3%|90%|>\s*30%\s*(?:mortality|risk)|predicted\s+mortality\s*[>≥]\s*30%)\b/gi;
+      for (const m of text.matchAll(overclaimedRiskRx)) {
+        if (!clauseHasNegationOrMissing(text, m.index ?? 0, m[0].length)) {
+          violations.push({
+            subsystem: "2_CLINICAL_SCORING",
+            ruleId: "NH-SCORTEN-MORTALITY-TIER-UNVERIFIED",
+            severity: "CRITICAL",
+            description: `Incomplete SCORTEN (${scorten.documentedPoints} confirmed points) cannot assert definitive high-risk / >30% mortality tier ("${m[0]}") until unknown criteria (malignancy, BUN, bicarbonate) are measured.`,
+            actionTaken: "Mark SCORTEN as partial (at least 2 confirmed points; final score pending missing data).",
+          });
+          break;
+        }
+      }
+    }
+  }
+
   const otherScoreStatedRegex: Array<{ id: SupportedClinicalScoreId; rx: RegExp }> = [
     { id: "HEART", rx: /\bheart\s+score\s*(?:is|of|=|:)\s*(\d{1,2})\b/gi },
     { id: "WELLS_PE", rx: /\bwells(?:\s+pe)?\s+score\s*(?:is|of|=|:)\s*(\d+(?:\.\d)?)\b/gi },

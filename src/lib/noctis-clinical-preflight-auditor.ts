@@ -118,9 +118,9 @@ export function evaluateMandatoryReleaseRule(
     blockingFailures.push(`CLINICAL_VALIDATION_FAILED — ENCOUNTER_CONTEXT_MISMATCH: ${details}`);
   }
 
-  // 6. Evidence-to-Score Fabrication, Epistemic Promotion, Contradiction, Guideline, Cardiology & PALS Universal Safety Gates
+  // 6. Evidence-to-Score Fabrication, Epistemic Promotion, Contradiction, Guideline, Cardiology, PALS & NOCTIS v5.0 SCAR/SCORTEN Safety Gates
   const scoreAndGuidelineBlockers = violations.filter((v) =>
-    /NH-(?:EM-001|CARD-001|PALS-|001|003|006|SCORE|CROSS-PATIENT|EPISTEMIC|IMAGING|FLUID|HYPERTENSIVE|PERC)/i.test(v.ruleId)
+    /NH-(?:EM-001|CARD-001|PALS-|DERM-|SCORTEN-|MED-|001|003|006|SCORE|CROSS-PATIENT|EPISTEMIC|IMAGING|FLUID|HYPERTENSIVE|PERC)/i.test(v.ruleId)
   );
   if (scoreAndGuidelineBlockers.length > 0) {
     const details = scoreAndGuidelineBlockers.map((v) => `[${v.ruleId}] ${v.description}`).join("; ");

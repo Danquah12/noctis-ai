@@ -295,7 +295,7 @@ async function dispatchNoctisClinicalApiRequest(
     return jsonResponse({ status: res.failClosedState === "OK" ? "ok" : "FAIL_CLOSED", ...res });
   }
 
-  if (method === "POST" && (routeKey === "validate-5sub" || routeKey === "universal-validate")) {
+  if (method === "POST" && (routeKey === "validate-5sub" || routeKey === "universal-validate" || routeKey === "v5/validate")) {
     const body = await readJsonBody(request);
     const rawInput = String(body.rawInput || body.prompt || "");
     const candidateText = String(body.candidateText || "");

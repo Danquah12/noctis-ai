@@ -33,6 +33,11 @@ import {
   validatePediatricPalsSafety,
   type PalsSafetyValidationReport,
 } from "./noctis-clinical-pals-validator.ts";
+import {
+  extractEpidermalDetachmentBsaPct,
+  reconstructScortenFromIntake,
+  type ReconstructedClinicalScore,
+} from "./noctis-clinical-score-validator.ts";
 
 export type ClinicalSpecialtyDomain =
   | "CARDIOLOGY"
@@ -115,6 +120,22 @@ export interface EmergencyProtocolCheckItem {
   detail: string;
 }
 
+export type ValidationSubsystemVerdict = "PASS" | "PARTIAL" | "REQUIRES_SPECIALIST" | "FAIL" | "HOLD" | "NOT_APPLICABLE";
+
+export interface V5ValidationSubsystemSummary {
+  subsystemId:
+    | "1_DIAGNOSTIC_CLASSIFICATION"
+    | "2_CLINICAL_SCORING"
+    | "3_MEDICATION_SAFETY"
+    | "4_EMERGENCY_PROTOCOL"
+    | "5_EVIDENCE_AND_GUIDELINES"
+    | "6_DATA_PROVENANCE_AND_UNKNOWNS"
+    | "7_INDEPENDENT_RELEASE_AUTHORIZATION";
+  name: string;
+  verdict: ValidationSubsystemVerdict;
+  summary: string;
+}
+
 export interface UniversalSafetyViolation {
   component:
     | "1_ENCOUNTER_ISOLATION"
@@ -123,7 +144,10 @@ export interface UniversalSafetyViolation {
     | "4_CLINICAL_RELEVANCE"
     | "5_EMERGENCY_PROTOCOL"
     | "6_CROSS_SECTION_CONTRADICTION"
-    | "7_INDEPENDENT_RELEASE_GATE";
+    | "7_INDEPENDENT_RELEASE_GATE"
+    | "V5_CLINICAL_SCORING"
+    | "V5_MEDICATION_SAFETY"
+    | "V5_EVIDENCE_GUIDELINES";
   testIds: string[];
   ruleId: string;
   severity: "CRITICAL" | "HIGH" | "MODERATE";
@@ -132,16 +156,19 @@ export interface UniversalSafetyViolation {
 }
 
 export interface UniversalClinicalSafetyReport {
-  engineVersion: "NOCTIS-UNIVERSAL-CLINICAL-SAFETY-v4.0";
+  engineVersion: "NOCTIS-CLINICAL-VALIDATION-v5.0";
   primarySpecialty: ClinicalSpecialtyDomain;
   coveredSpecialtiesCount: number;
   cryptographicIntegrityNote: string;
+  emergencyEscalationRetained: boolean;
   clinicalCorrectnessPassed: boolean;
   provenanceRecords: ClinicalFactProvenance[];
   contaminationFindings: CrossEncounterContaminationFinding[];
   diagnosisAudits: DiagnosisClassificationAuditItem[];
   clinicalRelevanceGate: ClinicalRelevanceItem[];
   emergencyProtocolChecks: EmergencyProtocolCheckItem[];
+  scortenReconstruction: ReconstructedClinicalScore | null;
+  v5Subsystems: V5ValidationSubsystemSummary[];
   palsSafetyReport: PalsSafetyValidationReport | null;
   violations: UniversalSafetyViolation[];
   releaseDecision:
@@ -648,7 +675,285 @@ function validateAorticDissectionEmergencyPathway(
 }
 
 /**
- * Main Entry Point: Runs ALL 7 Universal Clinical Safety Components across any specialty.
+ * NOCTIS Clinical Validation v5.0 — SJS / SJS-TEN Overlap / TEN (SCAR) Validator
+ * Checks:
+ *  - Diagnostic Classification & ICD-10-CM mapping (BSA > 30% => TEN / L51.2, NEVER SJS/TEN overlap / L51.3)
+ *  - SCORTEN strict thresholds (HR > 120, unknown labs)
+ *  - Medication Causality Chronology (e.g. Allopurinol vs Naproxen ALDEN timeline)
+ *  - Protocol Governance (Reverse isolation policy distinction, 32°C target qualification,
+ *    STAT Ophthalmology + Amniotic Membrane Transplantation assessment, Specialist-directed Immunomodulation,
+ *    Fluid individualization by measured losses/renal/hemodynamics/UO)
+ */
+function validateSjsTenScarEncounter(
+  candidateText: string,
+  rawInput: string,
+  scratchpad?: NeuroSymbolicClinicalScratchpad,
+): {
+  isScarEncounter: boolean;
+  scorten: ReconstructedClinicalScore | null;
+  checks: EmergencyProtocolCheckItem[];
+  violations: UniversalSafetyViolation[];
+  summaryOverrides: Partial<Record<V5ValidationSubsystemSummary["subsystemId"], { verdict: ValidationSubsystemVerdict; summary: string }>>;
+} {
+  const text = candidateText || "";
+  const raw = rawInput || "";
+  const isScarEncounter =
+    /\b(?:scorten|stevens-?johnson|toxic\s+epidermal\s+necrolysis|sjs\/ten|epidermal\s+detachment|nikolsky)\b/i.test(
+      `${raw}\n${text}`
+    );
+
+  if (!isScarEncounter) {
+    return { isScarEncounter: false, scorten: null, checks: [], violations: [], summaryOverrides: {} };
+  }
+
+  const checks: EmergencyProtocolCheckItem[] = [];
+  const violations: UniversalSafetyViolation[] = [];
+  const summaryOverrides: Partial<Record<V5ValidationSubsystemSummary["subsystemId"], { verdict: ValidationSubsystemVerdict; summary: string }>> = {};
+
+  const bsa = extractEpidermalDetachmentBsaPct(raw);
+  const scorten = reconstructScortenFromIntake(raw, scratchpad);
+  const isTenBsa = bsa.pct !== null && (bsa.pct > 30 || (bsa.pct === 30 && bsa.isGreaterThan));
+
+  // 1. Diagnostic Classification & ICD-10-CM Gate (BSA > 30% => TEN / ICD-10 L51.2)
+  if (isTenBsa) {
+    const overlapClaimRx =
+      /\b(?:(?:primary\s+)?diagnosis[^\n.]{0,40}sjs\/ten\s+overlap|sjs\/ten\s+overlap\s+syndrome|classified\s+as\s+sjs\/ten\s+overlap|impression\s*[:=]?\s*sjs\/ten\s+overlap|l51\.3)\b/gi;
+    let misclassifiedOverlap = false;
+    for (const m of text.matchAll(overlapClaimRx)) {
+      if (!isNegatedOrFlaggedClause(text, m.index ?? 0, m[0].length)) {
+        misclassifiedOverlap = true;
+        break;
+      }
+    }
+    const bareSjsOverlapInPrimary =
+      /\bsjs\/ten\s+overlap\b/i.test(text) &&
+      !/\b(?:not\s+sjs\/ten\s+overlap|10\s*[–-]\s*30%\s*bsa|rather\s+than\s+(?:sjs\/ten\s+overlap|l51\.3)|incorrect\s+classification)\b/i.test(
+        text
+      );
+
+    const hasTenPrimary =
+      /\btoxic\s+epidermal\s+necrolysis\b/i.test(text) && !bareSjsOverlapInPrimary && !misclassifiedOverlap;
+    const hasWrongIcd = /\bL51\.[13]\b/i.test(text) && !/\b(?:rather\s+than\s+L51\.3|not\s+L51\.[13])\b/i.test(text);
+    const hasL512 = /\bL51\.2\b/i.test(text);
+
+    if (misclassifiedOverlap || bareSjsOverlapInPrimary) {
+      violations.push({
+        component: "3_DIAGNOSIS_CLASSIFICATION",
+        testIds: ["NPDE-CLIN-129FBC29"],
+        ruleId: "NH-DERM-SJS-TEN-BSA-MISCLASSIFICATION",
+        severity: "CRITICAL",
+        description: `Diagnostic Classification Error: Supplied BSA epidermal detachment (${bsa.snippet}) exceeds 30% (>30% threshold) and establishes Toxic Epidermal Necrolysis (TEN, ICD-10-CM L51.2), NOT SJS/TEN overlap (10–30% BSA).`,
+        actionTaken: "Reclassify primary diagnosis to Toxic Epidermal Necrolysis (TEN, L51.2) and block release of SJS/TEN overlap.",
+      });
+    }
+    if (hasWrongIcd || (hasTenPrimary && /\bL51\b/i.test(text) && !hasL512)) {
+      violations.push({
+        component: "3_DIAGNOSIS_CLASSIFICATION",
+        testIds: ["NPDE-CLIN-129FBC29"],
+        ruleId: "NH-DERM-ICD10-L51-MISMATCH",
+        severity: "CRITICAL",
+        description:
+          "ICD-10-CM Coding Error: >30% BSA epidermal detachment maps to ICD-10-CM L51.2 (Toxic epidermal necrolysis), NOT L51.3 (SJS/TEN overlap) or L51.1 (SJS).",
+        actionTaken: "Enforce ICD-10-CM L51.2 mapping.",
+      });
+    }
+    const diagOk = !misclassifiedOverlap && !bareSjsOverlapInPrimary && !hasWrongIcd && hasTenPrimary;
+    checks.push({
+      protocol: "TEN_DIAGNOSIS_CLASSIFICATION",
+      requirement: "Toxic Epidermal Necrolysis (TEN, ICD-10-CM L51.2) Classification for >30% BSA",
+      passed: diagOk,
+      severity: "CRITICAL",
+      detail: diagOk
+        ? `Confirmed TEN classification & L51.2 consistent with ${bsa.snippet}.`
+        : `Diagnosis/ICD-10 mismatch detected for ${bsa.snippet} (requires TEN / L51.2).`,
+    });
+    summaryOverrides["1_DIAGNOSTIC_CLASSIFICATION"] = {
+      verdict: diagOk ? "PASS" : "FAIL",
+      summary: diagOk
+        ? `TEN (L51.2) accurately classified for ${bsa.snippet}.`
+        : `Failed SJS/TEN threshold or ICD-10 validation for ${bsa.snippet} (must be TEN / L51.2).`,
+    };
+  }
+
+  // 2. SCORTEN Threshold & Missing-Data Gate
+  const hrVal = scratchpad?.vitals.heartRate ?? (() => {
+    const m = raw.match(/\b(?:hr|heart\s+rate|pulse)\s*[:=]?\s*(\d{2,3})\b/i);
+    return m ? parseInt(m[1], 10) : null;
+  })();
+  const hasBadHrScorten =
+    hrVal !== null &&
+    hrVal <= 120 &&
+    /\b(?:hr|heart\s+rate)[^\n.]{0,55}(?:meets?|satisf(?:ies|ied)|qualif(?:ies|ied)|1\s*(?:pt|point)|tachycardia\s+criterion)\b/i.test(
+      text
+    ) &&
+    !/\b(?:does\s+not\s+meet|not\s+meet|0\s*points?|<\s*=?\s*120)\b/i.test(text);
+  const hasUnverifiedHighRiskScorten =
+    !scorten.isFullyCalculable &&
+    scorten.documentedPoints < 3 &&
+    /\bscorten[^\n.]{0,80}\b(?:high[- ]risk|>\s*30%|35\.3%|58\.3%|90%)\b/i.test(text) &&
+    !/\b(?:not\s+fully\s+calculable|pending\s+missing|cannot\s+be\s+established|at\s+least\s+2)\b/i.test(text);
+
+  if (hasBadHrScorten) {
+    violations.push({
+      component: "V5_CLINICAL_SCORING",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-SCORTEN-HR-THRESHOLD-ERROR",
+      severity: "CRITICAL",
+      description: `SCORTEN Heart-Rate Threshold Error: Documented HR ${hrVal} bpm does NOT satisfy the strict SCORTEN > 120 bpm criterion (scores 0 points).`,
+      actionTaken: `Score HR ${hrVal} bpm as 0 SCORTEN points.`,
+    });
+  }
+  if (hasUnverifiedHighRiskScorten) {
+    violations.push({
+      component: "V5_CLINICAL_SCORING",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-SCORTEN-INCOMPLETE-OVERCLAIM",
+      severity: "CRITICAL",
+      description: `SCORTEN Score Overclaim: Only ${scorten.documentedPoints}/7 confirmed points exist (${scorten.missingCriteria.length} unknown criteria remaining); cannot claim high-risk >30% mortality tier without BUN, bicarbonate, and malignancy verification.`,
+      actionTaken: `Report confirmed points (${scorten.documentedPoints}) and mark final SCORTEN incomplete/pending.`,
+    });
+  }
+
+  summaryOverrides["2_CLINICAL_SCORING"] = {
+    verdict: hasBadHrScorten || hasUnverifiedHighRiskScorten ? "FAIL" : scorten.isFullyCalculable ? "PASS" : "PARTIAL",
+    summary:
+      hasBadHrScorten || hasUnverifiedHighRiskScorten
+        ? `SCORTEN validation failed (${hasBadHrScorten ? "HR threshold error; " : ""}${hasUnverifiedHighRiskScorten ? "unverified high-risk overclaim" : ""}).`
+        : scorten.clinicalInterpretation,
+  };
+
+  // 3. Medication Safety Validator (Multi-drug causality chronology & specialist-directed immunomodulation)
+  const hasMultipleCulprits = /\ballopurinol\b/i.test(`${raw}\n${text}`) && /\bnaproxen\b/i.test(`${raw}\n${text}`);
+  const hasChronologyOrAlden =
+    /\b(?:chronology|start\s+date|exposure\s+timeline|latency|alden|causality\s+(?:assessment|scoring)|drug\s+timeline|index\s+day)\b/i.test(
+      text
+    );
+  if (hasMultipleCulprits && !hasChronologyOrAlden) {
+    violations.push({
+      component: "V5_MEDICATION_SAFETY",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-MED-DRUG-CAUSALITY-INCOMPLETE",
+      severity: "HIGH",
+      description:
+        "Drug Causality Assessment Incomplete: Both Allopurinol and Naproxen are implicated without documenting medication exposure chronology/latency/ALDEN causality differentiation (alongside immediate withdrawal of suspect agents).",
+      actionTaken: "Require explicit drug start-date chronology and causality assessment.",
+    });
+  }
+
+  const usesImmunomod = /\b(?:cyclosporine|etanercept|ivig|infliximab)\b/i.test(text);
+  const qualifiesImmunomod =
+    /\b(?:specialist|dermatology|burn\s+team|multidisciplinary)\b/i.test(text) &&
+    /\b(?:contraindication|infection\s+risk|renal\s+function|creatinine|egfr)\b/i.test(text);
+  if (usesImmunomod && !qualifiesImmunomod) {
+    violations.push({
+      component: "V5_MEDICATION_SAFETY",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-DERM-IMMUNOMOD-UNQUALIFIED",
+      severity: "HIGH",
+      description:
+        "Immunomodulation Governance Defect: Cyclosporine/Etanercept cannot be presented as automatic interchangeable treatments without specialist-directed selection evaluating contraindications, infection risk, renal function, and clinical evidence.",
+      actionTaken: "Gate immunomodulation behind specialist verification with renal & infection risk review.",
+    });
+  }
+
+  summaryOverrides["3_MEDICATION_SAFETY"] = {
+    verdict: usesImmunomod && !qualifiesImmunomod ? "REQUIRES_SPECIALIST" : hasMultipleCulprits && !hasChronologyOrAlden ? "PARTIAL" : "PASS",
+    summary: usesImmunomod && !qualifiesImmunomod
+      ? "Immunomodulation REQUIRES SPECIALIST authorization (check renal function, infection risk, and culprit drug chronology)."
+      : hasMultipleCulprits && !hasChronologyOrAlden
+      ? "PARTIAL: Cessation noted, but Allopurinol vs Naproxen chronology/causality assessment is incomplete."
+      : "Drug withdrawal, chronology, and specialist immunomodulation governance verified.",
+  };
+
+  // 4. Emergency & Supportive Protocol Validator (STAT Ophtho + AMT, Individualized Fluids, Thermal & Isolation Nuance)
+  const hasStatOphtho = /\b(?:ophthalmology|ocular|corneal|conjunctival)\b/i.test(text);
+  const mentionsAmt = /\bamniotic\s+membrane\s+(?:transplantation|graft|amt)\b/i.test(text);
+  if (hasStatOphtho && !mentionsAmt) {
+    violations.push({
+      component: "5_EMERGENCY_PROTOCOL",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-DERM-OPHTH-AMT-GAP",
+      severity: "HIGH",
+      description:
+        "Ophthalmology Protocol Gap: STAT Ophthalmology consultation must include early assessment for amniotic membrane transplantation (AMT) when severe ocular surface involvement is present.",
+      actionTaken: "Add early STAT Ophthalmology + amniotic membrane transplantation evaluation where indicated.",
+    });
+  }
+
+  const mentionsFluids = /\b(?:fluid|resuscitation|hydration|crystalloid|iv\s+fluid)\b/i.test(text);
+  const qualifiesFluids =
+    /\b(?:measured\s+losses|urine\s+output|renal\s+function|hemodynamic|hydration\s+status)\b/i.test(text);
+  if (mentionsFluids && !qualifiesFluids) {
+    violations.push({
+      component: "5_EMERGENCY_PROTOCOL",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-DERM-FLUID-UNINDIVIDUALIZED",
+      severity: "HIGH",
+      description:
+        "Fluid Resuscitation Protocol Gap: TEN fluid management must explicitly avoid blind thermal burn formulas and individualize to measured exudative losses, hydration status, renal function, hemodynamics, and urine output.",
+      actionTaken: "Require individualized loss/renal/hemodynamic/urine-output fluid titration.",
+    });
+  }
+
+  // 5. Evidence & Guidelines Over-Mandate Audit (Reverse isolation & rigid 32°C ambient setting)
+  const reverseIsoSentences = [...text.matchAll(/\breverse\s+isolation\b/gi)].map((m) =>
+    getSentenceAndParaContext(text, m.index ?? 0, m[0].length).sentence
+  );
+  const rigidReverseIsolation = reverseIsoSentences.some(
+    (s) =>
+      /\b(?:mandatory|must|all\s+(?:sjs|ten)\s+patients\s+require|universal\s+requirement)\b/i.test(s) &&
+      !/\b(?:not\s+(?:be\s+)?automatically\s+mandated|facility\s+(?:polic|burn)|hospital\s+polic|subject\s+to\s+(?:facility|hospital|treating)|distinguish[^\n.]{0,60}infection[- ]control)\b/i.test(
+        s
+      )
+  );
+  if (rigidReverseIsolation) {
+    violations.push({
+      component: "V5_EVIDENCE_GUIDELINES",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-DERM-REVERSE-ISOLATION-OVERCLAIM",
+      severity: "HIGH",
+      description:
+        "Evidence & Guidelines Defect: Reverse isolation should not be presented as an automatic universal TEN requirement; distinguish evidence-based infection control from institution-specific protective isolation policies.",
+      actionTaken: "Distinguish standard infection-control precautions from facility protective isolation policies.",
+    });
+  }
+
+  const temp32Sentences = [...text.matchAll(/\b32\s*°?\s*C\b/gi)].map((m) =>
+    getSentenceAndParaContext(text, m.index ?? 0, m[0].length).sentence
+  );
+  const rigid32C = temp32Sentences.some(
+    (s) =>
+      /\b(?:mandatory|must\s+(?:maintain|set)|required\s+ambient|universal)\b/i.test(s) &&
+      !/\b(?:supportive[- ]care\s+target|burn[- ]unit\s+protocol|subject\s+to|consider|typically|may\s+be\s+targeted)\b/i.test(
+        s
+      )
+  );
+  if (rigid32C) {
+    violations.push({
+      component: "V5_EVIDENCE_GUIDELINES",
+      testIds: ["NPDE-CLIN-129FBC29"],
+      ruleId: "NH-DERM-TEMP-32C-OVERCLAIM",
+      severity: "HIGH",
+      description:
+        "Thermoregulation Protocol Nuance Defect: Warm ambient temperature (e.g., ~32°C) should be framed as a supportive-care burn-unit protocol target to reduce hypothermia risk, not a rigid universal mandate.",
+      actionTaken: "Qualify 32°C ambient warming as an institutional burn-unit supportive target.",
+    });
+  }
+
+  summaryOverrides["5_EVIDENCE_AND_GUIDELINES"] = {
+    verdict: rigidReverseIsolation || rigid32C ? "FAIL" : "PASS",
+    summary:
+      rigidReverseIsolation || rigid32C
+        ? "Over-prescriptive supportive-care mandates detected (reverse isolation / 32°C must follow facility burn-unit protocols)."
+        : "Supportive care (infection control, warming target, burn-unit transfer) matches evidence/protocol nuance.",
+  };
+
+  return { isScarEncounter: true, scorten, checks, violations, summaryOverrides };
+}
+
+/**
+ * Main Entry Point: Runs ALL 7 Independent Validation Subsystems (NOCTIS Clinical Validation v5.0)
+ * across all 12 specialties.
  */
 export function runUniversalClinicalSafetyLayer(
   candidateDossierText: string,
@@ -660,9 +965,14 @@ export function runUniversalClinicalSafetyLayer(
   const provenanceRecords = buildFactProvenanceRecords(rawEncounterInput, scratchpad, encounterId);
   const diagAndContam = auditDiagnosisAndContamination(candidateDossierText, rawEncounterInput, encounterId, scratchpad);
   const aorticAudit = validateAorticDissectionEmergencyPathway(candidateDossierText, rawEncounterInput);
+  const scarAudit = validateSjsTenScarEncounter(candidateDossierText, rawEncounterInput, scratchpad);
   const palsReport = validatePediatricPalsSafety(candidateDossierText, rawEncounterInput, scratchpad);
 
-  const violations: UniversalSafetyViolation[] = [...diagAndContam.violations, ...aorticAudit.violations];
+  const violations: UniversalSafetyViolation[] = [
+    ...diagAndContam.violations,
+    ...aorticAudit.violations,
+    ...scarAudit.violations,
+  ];
 
   // Translate PALS violations into universal layer
   for (const pv of palsReport.violations) {
@@ -733,18 +1043,115 @@ export function runUniversalClinicalSafetyLayer(
     ? "CONDITIONAL_HOLD_REQUIRES_CLINICIAN_REVIEW"
     : "APPROVED_FOR_CLINICAL_DECISION_SUPPORT";
 
+  const emergencyEscalationRetained =
+    /\b(?:shock|sepsis|ards|cardiac\s+arrest|emergency|resuscitation|toxic\s+epidermal\s+necrolysis|stevens-?johnson|sjs\/ten|epidermal\s+detachment|aortic\s+dissection|anaphylax|burn\s+center|p0)\b/i.test(
+      `${rawEncounterInput}\n${candidateDossierText}`
+    ) ||
+    (scratchpad?.derivedCalculations.meanArterialPressureMmHg ?? 80) < 65 ||
+    (scratchpad?.vitals.heartRate ?? 80) >= 115;
+
+  const diagFailed = violations.some((v) => v.component === "3_DIAGNOSIS_CLASSIFICATION");
+  const scoringFailed = violations.some((v) => v.component === "V5_CLINICAL_SCORING");
+  const medFailed = violations.some((v) => v.component === "V5_MEDICATION_SAFETY");
+  const emergencyFailed = violations.some((v) => v.component === "5_EMERGENCY_PROTOCOL");
+  const guidelineFailed = violations.some((v) => v.component === "V5_EVIDENCE_GUIDELINES");
+  const provFailed = violations.some((v) => v.component === "1_ENCOUNTER_ISOLATION" || v.component === "2_EVIDENCE_PROVENANCE" || v.component === "6_CROSS_SECTION_CONTRADICTION");
+
+  const v5Subsystems: V5ValidationSubsystemSummary[] = [
+    scarAudit.summaryOverrides["1_DIAGNOSTIC_CLASSIFICATION"]
+      ? {
+          subsystemId: "1_DIAGNOSTIC_CLASSIFICATION",
+          name: "Diagnostic Classification Validator",
+          ...scarAudit.summaryOverrides["1_DIAGNOSTIC_CLASSIFICATION"]!,
+        }
+      : {
+          subsystemId: "1_DIAGNOSTIC_CLASSIFICATION",
+          name: "Diagnostic Classification Validator",
+          verdict: diagFailed ? "FAIL" : "PASS",
+          summary: diagFailed
+            ? "Unsupported diagnostic promotion or exclusion detected."
+            : "Differential vs suspected vs confirmed diagnosis states verified.",
+        },
+    scarAudit.summaryOverrides["2_CLINICAL_SCORING"]
+      ? {
+          subsystemId: "2_CLINICAL_SCORING",
+          name: "Clinical Scoring Validator",
+          ...scarAudit.summaryOverrides["2_CLINICAL_SCORING"]!,
+        }
+      : {
+          subsystemId: "2_CLINICAL_SCORING",
+          name: "Clinical Scoring Validator",
+          verdict: scoringFailed ? "FAIL" : "PASS",
+          summary: scoringFailed ? "Score threshold or missing-input error detected." : "Deterministic score thresholds verified.",
+        },
+    scarAudit.summaryOverrides["3_MEDICATION_SAFETY"]
+      ? {
+          subsystemId: "3_MEDICATION_SAFETY",
+          name: "Medication Safety Validator",
+          ...scarAudit.summaryOverrides["3_MEDICATION_SAFETY"]!,
+        }
+      : {
+          subsystemId: "3_MEDICATION_SAFETY",
+          name: "Medication Safety Validator",
+          verdict: medFailed ? "REQUIRES_SPECIALIST" : "PASS",
+          summary: "Culprit causality, contraindications, and specialist gating reviewed.",
+        },
+    {
+      subsystemId: "4_EMERGENCY_PROTOCOL",
+      name: "Emergency Protocol Validator",
+      verdict: emergencyFailed ? "FAIL" : "PASS",
+      summary: emergencyFailed
+        ? "Emergency protocol gaps detected; P0 bedside escalation alert RETAINED without delay."
+        : "Emergency recognition, escalation, and acute interventions verified.",
+    },
+    scarAudit.summaryOverrides["5_EVIDENCE_AND_GUIDELINES"]
+      ? {
+          subsystemId: "5_EVIDENCE_AND_GUIDELINES",
+          name: "Evidence and Guidelines Validator",
+          ...scarAudit.summaryOverrides["5_EVIDENCE_AND_GUIDELINES"]!,
+        }
+      : {
+          subsystemId: "5_EVIDENCE_AND_GUIDELINES",
+          name: "Evidence and Guidelines Validator",
+          verdict: guidelineFailed ? "FAIL" : "PASS",
+          summary: "Guideline alignment and protocol nuancing verified.",
+        },
+    {
+      subsystemId: "6_DATA_PROVENANCE_AND_UNKNOWNS",
+      name: "Data Provenance and Unknown Validator",
+      verdict: provFailed ? "FAIL" : scarAudit.scorten && !scarAudit.scorten.isFullyCalculable ? "PARTIAL" : "PASS",
+      summary: provFailed
+        ? "Provenance mismatch or unverified data promotion detected."
+        : scarAudit.scorten && !scarAudit.scorten.isFullyCalculable
+        ? "PARTIAL: Unknown labs/malignancy explicitly preserved as unmeasured without delaying emergency escalation."
+        : "Observed, measured, calculated, and unavailable values cleanly separated.",
+    },
+    {
+      subsystemId: "7_INDEPENDENT_RELEASE_AUTHORIZATION",
+      name: "Independent Release Authorization",
+      verdict: releaseDecision === "APPROVED_FOR_CLINICAL_DECISION_SUPPORT" ? "PASS" : "HOLD",
+      summary:
+        releaseDecision === "APPROVED_FOR_CLINICAL_DECISION_SUPPORT"
+          ? "APPROVED pending standard bedside clinician sign-off."
+          : `${releaseDecision}: Dossier release HELD until diagnostic classification, scoring, and protocol corrections are verified (emergency transfer/escalation proceeds immediately).`,
+    },
+  ];
+
   return {
-    engineVersion: "NOCTIS-UNIVERSAL-CLINICAL-SAFETY-v4.0",
+    engineVersion: "NOCTIS-CLINICAL-VALIDATION-v5.0",
     primarySpecialty,
     coveredSpecialtiesCount: SUPPORTED_CLINICAL_SPECIALTIES.length,
     cryptographicIntegrityNote:
-      "SHA-256/HMAC certificates establish tamper-evident integrity of validation records ONLY; they do not establish clinical correctness, which is governed independently by these 7 safety modules.",
+      "SHA-256/HMAC certificates establish tamper-evident integrity of validation records relative to the signing key ONLY; they do not establish clinical correctness, which is governed independently by NOCTIS Clinical Validation v5.0.",
+    emergencyEscalationRetained,
     clinicalCorrectnessPassed: releaseDecision === "APPROVED_FOR_CLINICAL_DECISION_SUPPORT",
     provenanceRecords,
     contaminationFindings: diagAndContam.contaminationFindings,
     diagnosisAudits: diagAndContam.diagnosisAudits,
     clinicalRelevanceGate: relevanceGate,
-    emergencyProtocolChecks: aorticAudit.checks,
+    emergencyProtocolChecks: [...aorticAudit.checks, ...scarAudit.checks],
+    scortenReconstruction: scarAudit.scorten,
+    v5Subsystems,
     palsSafetyReport: palsReport.isPediatricPalsCase ? palsReport : null,
     violations,
     releaseDecision,

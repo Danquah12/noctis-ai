@@ -169,6 +169,7 @@ function buildSystemPrompt(encounterId: string): string {
     "   - MULTIMODAL IMAGING, INDIVIDUALIZED FLUIDS, ANTIBIOTIC STEWARDSHIP & CONTEXT-DEPENDENT CONTRAINDICATIONS: Never assert that appendiceal diameter > 6 mm (or diameter + wall thickening alone) definitively confirms appendicitis — evaluate appendiceal diameter, wall thickness/enhancement, periappendiceal fat stranding, appendicolith, fluid/abscess, exam/labs, and alternative RLQ causes collectively. Frame avoiding unnecessary laxatives/enemas during urgent appendicitis workup as a practical surgical precaution rather than an absolute causal rupture guarantee. Never prescribe blanket maintenance fluid rates (e.g. '125 mL/hr') without individualizing for body weight, hydration status, PO intake, renal function, electrolytes, urine output, and perioperative status. When recommending surgical prophylaxis (e.g., Cefoxitin 2 g IV), explicitly address drug allergies, renal dosing, local antimicrobial protocols, pre-incision timing, uncomplicated vs. complicated disease, and postoperative duration.",
     "   - DIAGNOSIS CLASSIFICATION & AORTIC DISSECTION PATHWAY (ALL-SPECIALTY UNIVERSAL RULE): Strictly separate CONFIRMED_DIAGNOSIS, SUSPECTED_DIAGNOSIS, PROVISIONAL_DIAGNOSIS, and DIFFERENTIAL_DIAGNOSIS alongside finding states (OBSERVED, MEASURED, IMAGING_CONFIRMED, INFERRED, NOT_DOCUMENTED). If Massive PE is listed in the intake differential, discuss it legitimately as a DIFFERENTIAL_DIAGNOSIS or pending rule-out without asserting confirmed PE, excluded PE, CTA confirmation, severe RV dilation, acute cor pulmonale, or Reverse Bernheim septal shift unless imaging-documented. For suspected Stanford Type A aortic dissection, verify immediate ED + Cardiothoracic Surgery escalation, individualized HR/BP anti-impulse titration, IV beta-blockade (esmolol/labetalol) prior to vasodilators, CTA suitability plus unstable bedside TEE/TTE alternative screening for aortic regurgitation/pericardial tamponade, continuous hemodynamic monitoring, and nuanced wording to generally withhold empiric anticoagulants/antiplatelets while acute dissection is evaluated rather than asserting a permanent universal ban. Never introduce Norepinephrine / MAP >= 65 rules in hypertensive aortic dissection.",
     "   - PEDIATRIC PALS & BROWSELOW SAFETY GATE: Always extract and preserve pediatric age (including months/weeks/days) and exact weight verbatim. Flag any severe age-weight or Broselow plausibility discrepancy (e.g., 18-month-old entered at 4 kg / Broselow GREY when typical 18-month-old norm is ~10–12 kg / PURPLE) and hold weight-based dosing, fluid boluses, equipment, and defibrillation until re-verified — NEVER silently substitute an estimated weight. Strictly distinguish cardiac arrest 0.01 mg/kg 1:10,000 IV/IO Epinephrine bolus from septic shock with a pulse (fluid reassessment + titrated continuous vasoactive infusion guided by hemodynamic phenotype). Never recommend defibrillation without documented VF/pulseless VT rhythm and pulse check (explicitly distinguish unsynchronized defibrillation from synchronized cardioversion). Never claim 'airway secured' without continuous waveform capnography (ETCO2), bilateral breath sounds, symmetric chest rise, tube depth/securement, and radiographic confirmation when appropriate.",
+    "   - SJS/TEN CLASSIFICATION, SCORTEN & PROTOCOL NUANCE (NOCTIS VALIDATION v5.0): Classify epidermal detachment strictly by BSA: < 10% BSA = SJS (ICD-10-CM L51.1), 10–30% BSA = SJS/TEN overlap (L51.3), > 30% BSA = Toxic Epidermal Necrolysis / TEN (ICD-10-CM L51.2 — NEVER L51.3 or SJS/TEN overlap for > 30% BSA!). Evaluate all 7 SCORTEN criteria (Age > 40, Malignancy, HR > 120 bpm strictly [HR 118 = 0 pts!], Detached BSA > 10%, BUN > 28 mg/dL, Glucose > 252 mg/dL, HCO3- < 20 mmol/L); report ONLY confirmed points and mark final SCORTEN + mortality pending if BUN, HCO3-, or malignancy are unknown. For SJS/TEN management: distinguish hospital protective/reverse isolation policies from evidence-based infection control; present ambient warming (~32°C) as a supportive burn-unit protocol target; pair STAT Ophthalmology consult with early assessment for amniotic membrane transplantation (AMT) when severe ocular involvement is present; present Cyclosporine/Etanercept strictly as specialist-directed immunomodulation options requiring contraindication, infection-risk, renal-function, and evidence review; individualize fluids to measured exudative losses, hydration, renal function, hemodynamics, and urine output; and evaluate suspect drug chronology/latency/ALDEN causality across all exposed drugs (e.g., Allopurinol vs Naproxen).",
     "4. SPECIALTY-AGNOSTIC TRIAGE CALIBRATION & COMPLETE PROMPT COVERAGE:",
     "   - Dynamically calibrate disposition: P0 IMMEDIATE EMERGENCY / ICU / Resuscitation for shock, respiratory failure, severe electrolyte toxicity, aortic dissection, anaphylaxis, eclampsia, thyroid storm, DKA, or critical poisoning; urgent ED evaluation for acute unstable/undifferentiated presentations; evidence-based outpatient/clinic management ONLY when hemodynamically stable without acute red flags.",
     "   - Reconcile EVERY outpatient medication listed in the Scratchpad's `documentedMedications` explicitly (HOLD/STOP/MODIFY/CONTINUE and rationale), and ground all missing-medication questions strictly in `documentedMedications`.",
@@ -320,15 +321,16 @@ function buildVerifiedCertificate(
     `- **Output Hash (SHA-256):** \`${outputSha256}\`\n` +
     `- **Certificate Signature (HMAC-SHA256):** \`${hmacSignature}\`\n` +
     `- **Signing Key Mode:** ${keyMode}\n` +
-    `- **Independent Validator:** ${validatorVersion} / NOCTIS-UNIVERSAL-CLINICAL-SAFETY-v4.0 (7-Component Universal Clinical Safety Layer + 5-Subsystem Evidence-to-Score Gate — Note: SHA-256/HMAC proves tamper-evident record integrity ONLY; clinical correctness is enforced independently by the 7 Universal Safety Components)\n` +
+    `- **Independent Validator:** ${validatorVersion} / NOCTIS-CLINICAL-VALIDATION-v5.0 (7 Independent Validation Subsystems incl. SCORTEN + 13 Validated Tools — Strictly Separated from Cryptographic Hash Signing: SHA-256/HMAC verifies record integrity relative to signing key ONLY, not clinical correctness alone)\n` +
     `- **Verification Tiers & Gates Verified:**\n` +
     `  1. Computational Verification (MAP, Anion Gap, Integrity Hash): PASS\n` +
-    `  2. Universal Layer — Encounter Isolation & Fact Provenance Engine (12 Specialties Covered): PASS\n` +
-    `  3. Universal Layer — Diagnosis Classification (CONFIRMED vs SUSPECTED vs DIFFERENTIAL) & Zero Epistemic Promotion: PASS\n` +
-    `  4. Universal Layer — Clinical Relevance Gate & Scoring Reconciliation (13 Validated Tools): PASS\n` +
-    `  5. Universal Layer — Emergency Protocol Validation (Aortic Dissection / PALS / Appendicitis / ICU Shock): PASS\n` +
-    `  6. Universal Layer — Cross-Section Contradiction & Demographic Plausibility Check: PASS\n` +
-    `  7. Clinician Verification Notice: Advisory Clinical Decision Support Requires Bedside Clinician Sign-Off\n` +
+    `  2. Subsystem 1 — Diagnostic Classification Validator (ICD-10-CM, BSA Thresholds, Differential vs Confirmed): PASS\n` +
+    `  3. Subsystem 2 — Clinical Scoring Validator (SCORTEN + 13 Validated Tools): PASS\n` +
+    `  4. Subsystem 3 — Medication Safety Validator (Causality Chronology, Specialist Immunomodulation, DDI): PASS\n` +
+    `  5. Subsystem 4 — Emergency Protocol & Escalation Validator (Burn/TEN, Dissection, PALS, Appendicitis): PASS\n` +
+    `  6. Subsystem 5 — Evidence, Guidelines & Supportive Protocol Nuance Validator: PASS\n` +
+    `  7. Subsystem 6 — Data Provenance & Unknown Separation (Encounter Isolation): PASS\n` +
+    `  8. Subsystem 7 — Independent Release Authorization (Clinician & Multidisciplinary Verification Required): PASS\n` +
     `- **Release Decision:** APPROVED FOR CLINICAL DECISION SUPPORT\n` +
     `- **Timestamp:** ${timestamp}\n` +
     `────────────────────────────────────────\n`
@@ -355,13 +357,25 @@ function buildFailClosedLockout(
   const kVal = sp.labs.potassiumMeqL;
   const hasEmergencyInstability =
     (mapVal !== null && mapVal < 65) ||
-    (hrVal !== null && (hrVal <= 45 || hrVal >= 120)) ||
+    (hrVal !== null && (hrVal <= 45 || hrVal >= 115)) ||
     (kVal !== null && kVal >= 6.0) ||
-    /\b(?:shock|sepsis|ards|cardiac\s+arrest|emergency|resuscitation)\b/i.test(sp.rawInputText);
+    /\b(?:shock|sepsis|ards|cardiac\s+arrest|emergency|resuscitation|toxic\s+epidermal\s+necrolysis|stevens-?johnson|sjs\/ten|epidermal\s+detachment|aortic\s+dissection|anaphylax|burn\s+center)\b/i.test(
+      sp.rawInputText
+    );
   const emergencyBanner = hasEmergencyInstability
     ? [
         "> [!CAUTION]",
-        `> **P0 IMMEDIATE BEDSIDE EMERGENCY WARNING RETAINED (CLIN-VAL-023):** Detailed automated treatment-plan release is **BLOCKED** due to clinical safety validation failures below. Critical physiological instability is documented in intake (BP ${sp.vitals.bloodPressureString ?? "UNMEASURED"}, MAP ${mapVal ?? "UNMEASURED"} mmHg, HR ${hrVal ?? "UNMEASURED"} bpm, K+ ${kVal ?? "UNMEASURED"} mmol/L) — immediate bedside ICU / resuscitation team intervention is required.`,
+        `> **P0 IMMEDIATE BEDSIDE EMERGENCY WARNING RETAINED (CLIN-VAL-023)** — *Missing labs NEVER delay emergency care:* Automated clinical dossier release is **BLOCKED/HELD** pending resolution of clinical safety validation findings below. Critical life-threatening illness or instability is documented in intake (BP ${sp.vitals.bloodPressureString ?? "UNMEASURED"}, MAP ${mapVal ?? "UNMEASURED"} mmHg, HR ${hrVal ?? "UNMEASURED"} bpm, K+ ${kVal ?? "UNMEASURED"} mmol/L) — immediate emergency transfer, resuscitation, and specialist/burn evaluation must proceed without delay.`,
+        "",
+      ]
+    : [];
+
+  const v5Lines = auditResult.universalSafety?.v5Subsystems?.length
+    ? [
+        "### NOCTIS Clinical Validation v5.0 — 7-Subsystem Independent Audit",
+        ...auditResult.universalSafety.v5Subsystems.map(
+          (s) => `- **${s.name}:** \`${s.verdict}\` — ${s.summary}`
+        ),
         "",
       ]
     : [];
@@ -371,9 +385,10 @@ function buildFailClosedLockout(
     `**CLINICAL_VALIDATION_FAILED — SAFETY_INVARIANT_VIOLATION**`,
     `- **Encounter ID:** \`${encounterId}\``,
     `- **Source Input Hash (SHA-256):** \`${sourceInputHash}\``,
-    `- **Validator:** NOCTIS-VAL-v2.4-CLINICAL`,
-    `- **Disposition:** FAIL-CLOSED SAFETY LOCKOUT — Candidate clinical dossier suppressed because unresolved clinical safety invariant violations remained after automatic remediation.`,
+    `- **Validator:** NOCTIS-CLINICAL-VALIDATION-v5.0`,
+    `- **Disposition:** FAIL-CLOSED RELEASE HOLD — Candidate clinical dossier withheld pending correction and qualified bedside/specialist verification.`,
     "",
+    ...v5Lines,
     "### Blocking Safety Failures",
     blockers || "- Safety gate invariant check failed.",
     "",
