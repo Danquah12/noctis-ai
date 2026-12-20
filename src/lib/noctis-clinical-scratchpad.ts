@@ -9,6 +9,8 @@
  * ============================================================================
  */
 
+import { extractClinicalIntakeSchema } from "./noctis-clinical-rule-engine.ts";
+
 export interface ClinicalVitalsExtracted {
   systolicBp: number | null;
   diastolicBp: number | null;
@@ -771,6 +773,12 @@ export function buildClinicalScratchpad(
     }
   }
 
+  // Fallback unit-normalized extraction from Schema-First Intake Extractor (lbs->kg, °F->°C, mmol->mg/dL)
+  const intakeSchema = extractClinicalIntakeSchema(q);
+  if (patientWeightKg === null && !isWeightExplicitlyMissing && intakeSchema.demographics.weightKg.value !== null) {
+    patientWeightKg = intakeSchema.demographics.weightKg.value;
+  }
+
   const broselowMatch = norm.match(/\bbroselow(?:\s+(?:color|tape))?(?:\s+zone)?\s*[:=]?\s*(GREY|GRAY|PINK|RED|PURPLE|YELLOW|WHITE|BLUE|ORANGE|GREEN|ADOLESCENT)\b/i);
   const broselowZoneClaimed = broselowMatch ? (broselowMatch[1].toUpperCase() === "GRAY" ? "GREY" : broselowMatch[1].toUpperCase()) : null;
 
@@ -881,13 +889,18 @@ export function buildClinicalScratchpad(
 
   const tempMatch = norm.match(/\b(?:temp(?:erature)?)\s*[:=]?\s*(\d{2}\.?\d?)\s*°?C\b/i) ||
     norm.match(/\b(\d{2}\.\d)\s*°?C\b/i);
-  const temperatureCelsius = tempMatch ? parseFloat(tempMatch[1]) : null;
+  const temperatureCelsius = tempMatch
+    ? parseFloat(tempMatch[1])
+    : intakeSchema.measurements.temp_c.value;
 
   const glucMatch = norm.match(
     /\b(?:blood\s+|serum\s+|plasma\s+|fingerstick\s+|poc\s+|point-of-care\s+|random\s+|fasting\s+)?(?:glucose|blood\s*sugar|bg|glu)(?:\s*\([^)\n]{1,35}\))?\s*(?:[:=]\s*|\s+(?:(?:is|was|of)\s+)?)\s*(\d{2,4}(?:\.\d+)?)\s*(?:mg\/dl)?\b/i
   );
   const glucParsed = glucMatch ? parseFloat(glucMatch[1]) : null;
-  const bloodGlucoseMgDl = glucParsed !== null && glucParsed >= 20 && glucParsed <= 2000 ? glucParsed : null;
+  const bloodGlucoseMgDl =
+    glucParsed !== null && glucParsed >= 20 && glucParsed <= 2000
+      ? glucParsed
+      : intakeSchema.measurements.glucose_mg_dl.value;
   const glucoseMgDl = bloodGlucoseMgDl;
 
   const observations: ClinicalLabObservation[] = [];

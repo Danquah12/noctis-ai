@@ -38,6 +38,10 @@ import {
   reconstructScortenFromIntake,
   type ReconstructedClinicalScore,
 } from "./noctis-clinical-score-validator.ts";
+import {
+  evaluateClassificationRuleTable,
+  extractClinicalIntakeSchema,
+} from "./noctis-clinical-rule-engine.ts";
 
 export type ClinicalSpecialtyDomain =
   | "CARDIOLOGY"
@@ -968,11 +972,31 @@ export function runUniversalClinicalSafetyLayer(
   const scarAudit = validateSjsTenScarEncounter(candidateDossierText, rawEncounterInput, scratchpad);
   const palsReport = validatePediatricPalsSafety(candidateDossierText, rawEncounterInput, scratchpad);
 
+  const intakeSchema = extractClinicalIntakeSchema(rawEncounterInput);
+  const genericClassResults = evaluateClassificationRuleTable(intakeSchema, candidateDossierText);
+
   const violations: UniversalSafetyViolation[] = [
     ...diagAndContam.violations,
     ...aorticAudit.violations,
     ...scarAudit.violations,
   ];
+
+  // Enforce Data-Driven Rule Table classifications cleanly without duplicate violation IDs
+  for (const cr of genericClassResults) {
+    if (cr.conflictDetected) {
+      const alreadyCaughtDerm = cr.domain === "DERMATOLOGY_SCAR" && violations.some((v) => v.ruleId.startsWith("NH-DERM-"));
+      if (!alreadyCaughtDerm) {
+        violations.push({
+          component: "3_DIAGNOSIS_CLASSIFICATION",
+          testIds: [cr.ruleId],
+          ruleId: `NH-RULE-TABLE-${cr.ruleId}`,
+          severity: "CRITICAL",
+          description: cr.conflictDetails || `Classification rule conflict for ${cr.expectedLabel}`,
+          actionTaken: `Enforce ${cr.expectedLabel}${cr.expectedIcd10 ? ` (ICD-10-CM ${cr.expectedIcd10})` : ""}.`,
+        });
+      }
+    }
+  }
 
   // Translate PALS violations into universal layer
   for (const pv of palsReport.violations) {

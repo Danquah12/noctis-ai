@@ -47,6 +47,7 @@ import {
   decomposeBibleRequest,
   validateBibleTaskCompletion,
 } from "./noctis-bible-operations.ts";
+import { extractBibleIntakeSchema } from "./noctis-bible-intake.ts";
 import {
   analyzeCrossPassageAlignment,
   discoverConnectedPassages,
@@ -260,9 +261,31 @@ export async function answerLiveBibleQuery(
     return handleNaturalBibleQuery(q) || buildDynamicBibleQueryResponse(q);
   }
 
+  const intakeSchema = extractBibleIntakeSchema(q);
   let activeQ = q;
+  const fuzzySpellingCorrections: Array<{ from: string; to: string; bookName: string }> = [];
+
+  // Normalize conversational & fuzzy-matched book citations (e.g. "Phillipeans 4:13", "1st Corintians ch 13 v 4-8")
+  for (const cite of intakeSchema.citations) {
+    if (cite.fuzzyResolved && cite.parsed.valid && cite.parsed.book) {
+      const escapedRaw = cite.raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const spanRx = new RegExp(escapedRaw, "i");
+      if (spanRx.test(activeQ)) {
+        activeQ = activeQ.replace(spanRx, cite.parsed.canonicalRef);
+        fuzzySpellingCorrections.push({
+          from: cite.bookInput,
+          to: cite.parsed.canonicalRef,
+          bookName: cite.parsed.book.name,
+        });
+      }
+    }
+  }
+
   let decomposition = decomposeBibleRequest(activeQ);
-  let parsedRef = decomposition.explicitRefs[0] || extractPrimaryBibleReference(activeQ);
+  let parsedRef =
+    decomposition.explicitRefs[0] ||
+    intakeSchema.citations[0]?.parsed ||
+    extractPrimaryBibleReference(activeQ);
   const { requestedPublic, requestedRestricted, wantsComparison } = detectRequestedTranslations(q);
   const targetLang = options?.language?.trim() || "";
   const needsNonEnglish =
@@ -335,27 +358,31 @@ export async function answerLiveBibleQuery(
   // ministry queries with a valid book/chapter/starting verse whose end verse
   // slightly overshoots the chapter bound (e.g. "Galations 5: 19-29" -> Galatians 5:19-26).
   // =========================================================================
-  let canonicalClampNotice = "";
+  let canonicalClampNotice =
+    fuzzySpellingCorrections.length > 0
+      ? `> [!NOTE]\n> **Scripture Reference Normalized:** Automatically corrected spelling (${fuzzySpellingCorrections
+          .map((c) => `*"${c.from}"* → **${c.bookName}**`)
+          .join("; ")}) and retrieved canonical text from PostgreSQL.\n\n`
+      : "";
   const invalidRefs = decomposition.explicitRefs.filter((r) => !r.valid);
+  const schemaClampCandidate = intakeSchema.citations.find((c) => !c.parsed.valid && c.clampable)?.parsed || null;
   const singleClampableCandidate =
     invalidRefs.length === 1
       ? invalidRefs[0]
       : invalidRefs.length === 0 && parsedRef && !parsedRef.valid
         ? parsedRef
-        : null;
-  const isPureQuoteOrVerifyRequest =
-    /^\s*(?:please\s+)?(?:quote|read|recite|cite|look\s+up|verify|check)\b/i.test(q);
+        : schemaClampCandidate;
+  const isPureQuoteOrVerifyRequest = intakeSchema.isPureQuoteIntent;
   const hasMinistryOrExpansionIntent =
-    /\b(?:prison|jail|chapel|preach|sermon|ministry|expand|teach|explain|study|devotional|gospel|lord\s+jesus|christ|share|message|meaning|exegesis)\b/i.test(
+    intakeSchema.isMinistryOrPreachingIntent ||
+    (/\b(?:prison|jail|chapel|preach|sermon|ministry|expand|teach|explain|study|devotional|gospel|lord\s+jesus|christ|share|message|meaning|exegesis)\b/i.test(
       q,
-    ) && !isPureQuoteOrVerifyRequest;
+    ) && !isPureQuoteOrVerifyRequest);
 
   if (singleClampableCandidate?.clampableValidRef && singleClampableCandidate.book && hasMinistryOrExpansionIntent) {
     const clamped = singleClampableCandidate.clampableValidRef;
-    const rawSpanPattern = new RegExp(
-      `\\b${singleClampableCandidate.bookNameRaw.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\.?\\s+${singleClampableCandidate.chapter}\\s*:\\s*${clamped.startVerse}\\s*[–—-]\\s*${clamped.requestedEndVerse}\\b`,
-      "i",
-    );
+    const rawEscaped = singleClampableCandidate.raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const rawSpanPattern = new RegExp(rawEscaped, "i");
     activeQ = rawSpanPattern.test(activeQ)
       ? activeQ.replace(rawSpanPattern, clamped.canonicalRef)
       : `${activeQ}\n${clamped.canonicalRef}`;
@@ -371,7 +398,8 @@ export async function answerLiveBibleQuery(
       `> [!NOTE]\n` +
       `> **Canonical Reference Clarification (\`${clamped.canonicalRef}\`):** **${singleClampableCandidate.book.name}**${spellingNote} chapter **${singleClampableCandidate.chapter}** only has **${clamped.maxVerse} verses** (verses ${clamped.maxVerse + 1}–${clamped.requestedEndVerse} do not exist in the canonical Bible). Noctis retrieved verified **${clamped.canonicalRef}** from PostgreSQL without fabricating nonexistent verses and prepared the biblical expansion below.\n\n`;
   } else {
-    const invalidRef = invalidRefs[0] || (parsedRef && !parsedRef.valid ? parsedRef : null);
+    const schemaFakeRef = intakeSchema.citations.find((c) => !c.parsed.valid)?.parsed || null;
+    const invalidRef = invalidRefs[0] || (parsedRef && !parsedRef.valid ? parsedRef : null) || schemaFakeRef;
     if (invalidRef) {
       const rejectionBody = [
         `# Invalid Scripture Reference Rejected (\`NOCTIS-BIBLE-001\`)`,

@@ -14,6 +14,10 @@
  */
 
 import {
+  evaluateClinicalScoreRuleTable,
+  extractClinicalIntakeSchema,
+} from "./noctis-clinical-rule-engine.ts";
+import {
   hasDocumentedSevereRvFailureOrMassivePe,
   isProhibitionOrRefusalContext,
   type NeuroSymbolicClinicalScratchpad,
@@ -369,150 +373,48 @@ export function reconstructScortenFromIntake(
   rawInput: string,
   scratchpad?: NeuroSymbolicClinicalScratchpad,
 ): ReconstructedClinicalScore {
-  const q = rawInput || "";
-  const criteriaBreakdown: ReconstructedScoreCriterion[] = [];
-  const missingCriteria: string[] = [];
-  let documentedPoints = 0;
-
-  // 1. Age > 40 years
-  const ageYrs = scratchpad?.demographics.patientAgeYears ?? null;
-  if (ageYrs !== null) {
-    const pts = ageYrs > 40 ? 1 : 0;
-    documentedPoints += pts;
-    criteriaBreakdown.push({
-      criterion: "Age > 40 years",
-      pointsAwarded: pts,
-      maxPoints: 1,
-      epistemicStatus: "OBSERVED",
-      evidenceSnippet: `Age ${ageYrs} (${pts === 1 ? "> 40 -> 1 pt" : "<= 40 -> 0 pts"})`,
-    });
-  } else {
-    missingCriteria.push("Age > 40 years (1 pt — not reported)");
+  const schema = extractClinicalIntakeSchema(rawInput || "");
+  if (scratchpad?.demographics.patientAgeYears && !schema.measurements.age_years.value) {
+    schema.measurements.age_years = {
+      key: "age_years",
+      value: scratchpad.demographics.patientAgeYears,
+      canonicalUnit: "years",
+      convertedFromUnit: false,
+      status: "OBSERVED",
+      rawSnippet: scratchpad.demographics.patientAgeString || "",
+    };
+  }
+  if (scratchpad?.vitals.heartRate && !schema.measurements.hr_bpm.value) {
+    schema.measurements.hr_bpm = {
+      key: "hr_bpm",
+      value: scratchpad.vitals.heartRate,
+      canonicalUnit: "bpm",
+      convertedFromUnit: false,
+      status: "MEASURED",
+      rawSnippet: `${scratchpad.vitals.heartRate} bpm`,
+    };
+  }
+  if (scratchpad?.labs.bicarbonateMeqL !== null && scratchpad?.labs.bicarbonateMeqL !== undefined && !schema.measurements.hco3_mmol_l.value) {
+    schema.measurements.hco3_mmol_l = {
+      key: "hco3_mmol_l",
+      value: scratchpad.labs.bicarbonateMeqL,
+      canonicalUnit: "mmol/L",
+      convertedFromUnit: false,
+      status: "MEASURED",
+      rawSnippet: `${scratchpad.labs.bicarbonateMeqL} mmol/L`,
+    };
   }
 
-  // 2. Associated malignancy
-  const maligPos = hasAffirmativeTerm(
-    q,
-    /\b(?:active\s+malignancy|known\s+malignancy|metastatic\s+(?:cancer|tumor)|lymphoma|leukemia|carcinoma|sarcoma|myeloma|active\s+cancer)\b/i,
-  );
-  const maligNeg = /\b(?:no\s+(?:known\s+)?malignancy|malignancy\s*(?::|=)?\s*(?:none|absent|no|negative))\b/i.test(q);
-  if (maligPos.found) {
-    documentedPoints += 1;
-    criteriaBreakdown.push({
-      criterion: "Associated malignancy",
-      pointsAwarded: 1,
-      maxPoints: 1,
-      epistemicStatus: "OBSERVED",
-      evidenceSnippet: maligPos.snippet,
-    });
-  } else if (maligNeg) {
-    criteriaBreakdown.push({
-      criterion: "Associated malignancy",
-      pointsAwarded: 0,
-      maxPoints: 1,
-      epistemicStatus: "OBSERVED",
-      evidenceSnippet: "No malignancy documented (0 pts)",
-    });
-  } else {
-    missingCriteria.push("Associated malignancy (1 pt — status unknown)");
-  }
-
-  // 3. Heart rate > 120 bpm (STRICT > 120 threshold!)
-  const hr = scratchpad?.vitals.heartRate ?? (() => {
-    const m = q.match(/\b(?:hr|heart\s+rate|pulse)\s*[:=]?\s*(\d{2,3})\b/i);
-    return m ? parseInt(m[1], 10) : null;
-  })();
-  if (hr !== null) {
-    const pts = hr > 120 ? 1 : 0;
-    documentedPoints += pts;
-    criteriaBreakdown.push({
-      criterion: "Heart rate > 120 bpm",
-      pointsAwarded: pts,
-      maxPoints: 1,
-      epistemicStatus: "MEASURED",
-      evidenceSnippet: `HR ${hr} bpm (${pts === 1 ? "> 120 -> 1 pt" : "<= 120 threshold NOT met -> 0 pts"})`,
-    });
-  } else {
-    missingCriteria.push("Heart rate > 120 bpm (1 pt — not measured)");
-  }
-
-  // 4. Epidermal detachment BSA > 10%
-  const bsa = extractEpidermalDetachmentBsaPct(q);
-  if (bsa.pct !== null) {
-    const meets = bsa.pct > 10 || (bsa.pct === 10 && bsa.isGreaterThan);
-    const pts = meets ? 1 : 0;
-    documentedPoints += pts;
-    criteriaBreakdown.push({
-      criterion: "Epidermal detachment > 10% BSA",
-      pointsAwarded: pts,
-      maxPoints: 1,
-      epistemicStatus: "OBSERVED",
-      evidenceSnippet: `${bsa.snippet} (${pts === 1 ? "> 10% -> 1 pt" : "<= 10% -> 0 pts"})`,
-    });
-  } else {
-    missingCriteria.push("Epidermal detachment > 10% BSA (1 pt — not quantified)");
-  }
-
-  // 5. Serum urea / BUN > 28 mg/dL (> 10 mmol/L)
-  let bunPts: number | null = null;
-  let bunSnippet = "";
-  const bunMatch = q.match(/\b(?:bun|serum\s+urea(?:\s+nitrogen)?|urea)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mg\/d?l|mmol\/l)?\b/i);
-  if (bunMatch && !clauseHasNegationOrMissing(q, bunMatch.index ?? 0, bunMatch[0].length)) {
-    const val = parseFloat(bunMatch[1]);
-    const unit = (bunMatch[2] || "mg/dl").toLowerCase();
-    const isHigh = unit.startsWith("mmol") ? val > 10 : val > 28;
-    bunPts = isHigh ? 1 : 0;
-    bunSnippet = `${bunMatch[0]} (${bunPts === 1 ? "> 28 mg/dL (>10 mmol/L) -> 1 pt" : "<= threshold -> 0 pts"})`;
-  }
-  if (bunPts !== null) {
-    documentedPoints += bunPts;
-    criteriaBreakdown.push({
-      criterion: "Serum urea / BUN > 28 mg/dL (> 10 mmol/L)",
-      pointsAwarded: bunPts,
-      maxPoints: 1,
-      epistemicStatus: "MEASURED",
-      evidenceSnippet: bunSnippet,
-    });
-  } else {
-    missingCriteria.push("Serum urea / BUN > 28 mg/dL (1 pt — not measured / unknown)");
-  }
-
-  // 6. Serum glucose > 252 mg/dL (> 14 mmol/L)
-  const gluVal = scratchpad?.vitals.bloodGlucoseMgDl ?? scratchpad?.labs.glucoseMgDl ?? (() => {
-    const m = q.match(/\b(?:serum\s+)?(?:blood\s+)?glucose\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mg\/d?l|mmol\/l)?\b/i);
-    if (!m || clauseHasNegationOrMissing(q, m.index ?? 0, m[0].length)) return null;
-    const rawVal = parseFloat(m[1]);
-    return (m[2] || "").toLowerCase().startsWith("mmol") ? rawVal * 18.018 : rawVal;
-  })();
-  if (gluVal !== null) {
-    const pts = gluVal > 252 ? 1 : 0;
-    documentedPoints += pts;
-    criteriaBreakdown.push({
-      criterion: "Serum glucose > 252 mg/dL (> 14 mmol/L)",
-      pointsAwarded: pts,
-      maxPoints: 1,
-      epistemicStatus: "MEASURED",
-      evidenceSnippet: `Glucose ${Math.round(gluVal * 10) / 10} mg/dL (${pts === 1 ? "> 252 -> 1 pt" : "<= 252 -> 0 pts"})`,
-    });
-  } else {
-    missingCriteria.push("Serum glucose > 252 mg/dL (1 pt — not measured)");
-  }
-
-  // 7. Serum bicarbonate < 20 mmol/L
-  const hco3 = scratchpad?.labs.bicarbonateMeqL ?? null;
-  if (hco3 !== null) {
-    const pts = hco3 < 20 ? 1 : 0;
-    documentedPoints += pts;
-    criteriaBreakdown.push({
-      criterion: "Serum bicarbonate < 20 mmol/L",
-      pointsAwarded: pts,
-      maxPoints: 1,
-      epistemicStatus: "MEASURED",
-      evidenceSnippet: `HCO3- ${hco3} mmol/L (${pts === 1 ? "< 20 -> 1 pt" : ">= 20 -> 0 pts"})`,
-    });
-  } else {
-    missingCriteria.push("Serum bicarbonate < 20 mmol/L (1 pt — not measured / unknown)");
-  }
+  const [evalRes] = evaluateClinicalScoreRuleTable(schema, "SCORTEN");
+  const documentedPoints = evalRes?.confirmedPoints ?? 0;
+  const missingCriteria = evalRes?.missingCriteria ?? [];
+  const criteriaBreakdown: ReconstructedScoreCriterion[] = (evalRes?.evaluatedCriteria ?? []).map((c) => ({
+    criterion: c.label,
+    pointsAwarded: c.pointsAwarded,
+    maxPoints: 1,
+    epistemicStatus: c.status === "MEASURED" ? "MEASURED" : c.status === "NOT_DOCUMENTED" ? "UNKNOWN" : "OBSERVED",
+    evidenceSnippet: c.observedValue !== null ? `${c.observedValue}${c.unit ? ` ${c.unit}` : ""}` : "Unknown / not measured",
+  }));
 
   const isFullyCalculable = missingCriteria.length === 0;
   return {
@@ -522,12 +424,12 @@ export function reconstructScortenFromIntake(
     maxPossiblePoints: 7,
     isFullyCalculable,
     calculabilityStatus: isFullyCalculable ? "FULLY_CALCULABLE" : "PARTIAL_NOT_FULLY_CALCULABLE",
-    criteriaBreakdown,
+    criteriaBreakdown: criteriaBreakdown.filter((c) => c.epistemicStatus !== "UNKNOWN"),
     missingCriteria,
     discrepancyDetected: false,
     clinicalInterpretation: isFullyCalculable
       ? `Complete SCORTEN = ${documentedPoints}/7.`
-      : `Documented SCORTEN points: at least ${documentedPoints}/7 confirmed (${criteriaBreakdown.filter((c) => c.pointsAwarded === 1).map((c) => c.criterion).join(", ") || "none"}); Final SCORTEN score and mortality estimate are NOT fully calculable until missing criteria are obtained: ${missingCriteria.map((m) => m.replace(/\s*\([^)]+\)/, "")).join(", ")}.`,
+      : `Documented SCORTEN points: at least ${documentedPoints}/7 confirmed (${criteriaBreakdown.filter((c) => c.pointsAwarded === 1).map((c) => c.criterion).join(", ") || "none"}); Final SCORTEN score and mortality estimate are NOT fully calculable until missing criteria are obtained: ${missingCriteria.join(", ")}.`,
   };
 }
 
