@@ -207,7 +207,7 @@ export async function executeVerifiedSweQuery(
   if (!options?.skipLlm && codeRes.findings.length === 0 && !sqlRes && !diffRes && q.length > 30) {
     try {
       const llm = await callNoctisActiveLlm("You are NOCTIS-SWE, an institutional software architecture & code verification assistant. Never claim unexecuted tests passed.", q, { tier: "reasoning", temperature: 0.1, maxTokens: 1600, timeoutMs: 12000 });
-      if (llm?.text && llm.text.trim().length > 160) sections.push(sanitizeLeakedInternalDiagnostics(llm.text.trim()));
+      if (llm?.content && llm.content.trim().length > 160) sections.push(sanitizeLeakedInternalDiagnostics(llm.content.trim()));
     } catch {
       /* fallback preserved */
     }

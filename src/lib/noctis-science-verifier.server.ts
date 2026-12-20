@@ -40,6 +40,7 @@ import {
 } from "./noctis-universal-science-engine.ts";
 import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
 import { sanitizeLeakedInternalDiagnostics } from "./noctis-response-completeness.server.ts";
+import { extractScienceIntakeSchema } from "./noctis-universal-schema.ts";
 
 // ============================================================================
 // 1. ADVERSARIAL TRAPS & PHYSICAL LAW SAFETY GATES
@@ -331,13 +332,12 @@ export function runDeterministicScienceSuite(prompt: string): DeterministicScien
   let fluidResult: FluidReynoldsResult | undefined;
   let beamResult: StructuralBeamResult | undefined;
 
-  // 1. Check Carnot / Heat Engine Thermodynamic Limit in prompt (e.g. "between 600 K and 300 K achieves 62% thermal efficiency")
-  const kelvinMatches = [...prompt.matchAll(/(\d+(?:\.\d+)?)\s*k(?:elvin)?\b/gi)].map((m) => parseFloat(m[1]!));
-  if (/\b(carnot|heat\s+engine|thermal\s+efficiency)\b/i.test(prompt) && kelvinMatches.length >= 2) {
-    const tHigh = Math.max(kelvinMatches[0]!, kelvinMatches[1]!);
-    const tLow = Math.min(kelvinMatches[0]!, kelvinMatches[1]!);
-    const claimedPct = prompt.match(/(\d+(?:\.\d+)?)\s*%\s*(?:thermal\s+)?efficiency|achieves\s*(\d+(?:\.\d+)?)\s*%/i);
-    const claimedNum = claimedPct ? parseFloat(claimedPct[1] || claimedPct[2]!) : undefined;
+  // 1. Check Carnot / Heat Engine Thermodynamic Limit in prompt (handles K, °C, °F & word-numbers via schema extractor)
+  const scienceIntake = extractScienceIntakeSchema(prompt);
+  if (scienceIntake.carnotPair) {
+    const tHigh = scienceIntake.carnotPair.tHotKelvin;
+    const tLow = scienceIntake.carnotPair.tColdKelvin;
+    const claimedNum = scienceIntake.carnotPair.claimedEfficiencyPct;
     carnotResult = computeCarnotAndThermodynamics({
       hotTempKelvin: tHigh,
       coldTempKelvin: tLow,
@@ -372,8 +372,12 @@ export function runDeterministicScienceSuite(prompt: string): DeterministicScien
     );
   }
 
-  // 2. Existing NSC-UNIV-002 universal science solver
-  const univ = solveScienceQuestion(prompt);
+  // 2. Existing NSC-UNIV-002 universal science solver (run on unit/number-normalized prompt as fallback too)
+  const univRaw = solveScienceQuestion(prompt);
+  const univ =
+    univRaw.numericalValue !== null || scienceIntake.normalizedPrompt === prompt
+      ? univRaw
+      : solveScienceQuestion(scienceIntake.normalizedPrompt);
   if (univ.numericalValue !== null) {
     lines.push(`${univ.topic}: ${univ.finalResultFormatted} (${univ.governingEquationLatex})`);
   }
@@ -520,15 +524,18 @@ export async function executeVerifiedScienceQuery(
   const live = options?.fetchLiveSources ? await queryLiveScienceLiteratureSources(q) : null;
   let body = formatScienceResponse(suite.universalSolveResult);
 
-  if (!options?.skipLlm && q.length >= 25 && suite.universalSolveResult.numericalValue === null) {
+  const hasExactDeterministicSolve = Boolean(
+    suite.universalSolveResult.numericalValue !== null || suite.carnotResult || suite.fluidResult || suite.beamResult,
+  );
+  if (!options?.skipLlm && q.length >= 25 && !hasExactDeterministicSolve) {
     try {
       const llm = await callNoctisActiveLlm(
-        `You are NOCTIS-SCIENCE. Provide rigorous physics, chemistry, biology, or engineering reasoning respecting SI units, CODATA constants, and thermodynamic limits. Never fabricate arXiv IDs or DOIs.`,
+        `You are NOCTIS-SCIENCE. Provide rigorous physics, chemistry, biology, or engineering reasoning respecting SI units, CODATA constants, and thermodynamic limits. Never fabricate arXiv IDs or DOIs.${suite.computationalSummaryLines.length > 0 ? `\n\nDeterministic Anchors:\n${suite.computationalSummaryLines.join("\n")}` : ""}`,
         q,
-        { tier: "reasoning", temperature: 0.1, maxTokens: 1800, timeoutMs: 12_000 },
+        { tier: "reasoning", temperature: 0.1, maxTokens: 2000, timeoutMs: 16_000 },
       );
-      if (llm?.text && llm.text.trim().length > 180) {
-        body = sanitizeLeakedInternalDiagnostics(llm.text.trim());
+      if (llm?.content && llm.content.trim().length > 160) {
+        body = sanitizeLeakedInternalDiagnostics(llm.content.trim());
       }
     } catch {
       /* keep deterministic synthesis */

@@ -747,8 +747,8 @@ export async function executeVerifiedClinicalQuery(
           `${q}\n\nVerified Calcs:\n${suite.computationalSummaryLines.join("\n")}`,
           { tier: "reasoning", temperature: 0.1, maxTokens: 1800, timeoutMs: 12_000 },
         );
-        if (llm?.text && llm.text.trim().length > 180) {
-          body = sanitizeLeakedInternalDiagnostics(llm.text.trim());
+        if (llm?.content && llm.content.trim().length > 180) {
+          body = sanitizeLeakedInternalDiagnostics(llm.content.trim());
         }
       }
     } catch {

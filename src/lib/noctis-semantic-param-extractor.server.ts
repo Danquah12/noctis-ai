@@ -42,7 +42,7 @@ export interface SemanticFallbackResult {
 }
 
 const SEMANTIC_DOMAIN_HINT_RE =
-  /\b(?:black[- ]?scholes|european\s+(?:call|put)|call\s+option|put\s+option|opci[oó]n\s+europea|dcf|wacc|cockcroft|creatinine\s+clearance|creatinina|crcl|parkland|quemadura|burn\s+fluid|tbsa|dopamine|norepinephrine|dobutamine|anion\s+gap|winter'?s?\s+formula|corrected\s+(?:sodium|calcium)|carnot|heat\s+engine|m[aá]quina\s+t[eé]rmica|thermal\s+efficiency|eficiencia\s+t[eé]rmica|tsiolkovsky|delta[- ]?v|rlc\s+circuit|reynolds\s+number|vram|kv[- ]?cache|raft\s+cluster|pbft|byzantine|dynamo\s+quorum|consistent\s+hashing|cidr|subnet|bayesian|sensitivity[\s\S]{0,60}specificity|sensibilidad[\s\S]{0,60}especificidad)\b/i;
+  /\b(?:black[- ]?scholes|european\s+(?:call|put)|call\s+option|put\s+option|opci[oó]n\s+europea|dcf|wacc|bond\s+yield|ytm|mortgage|amortization|cockcroft|creatinine\s+clearance|creatinina|crcl|parkland|quemadura|burn\s+fluid|tbsa|dopamine|norepinephrine|dobutamine|anion\s+gap|winter'?s?\s+formula|corrected\s+(?:sodium|calcium)|carnot|heat\s+engine|m[aá]quina\s+t[eé]rmica|thermal\s+efficiency|eficiencia\s+t[eé]rmica|tsiolkovsky|delta[- ]?v|rlc\s+circuit|reynolds\s+number|beam\s+deflection|snell'?s?\s+law|vram|kv[- ]?cache|raft\s+cluster|pbft|byzantine|dynamo\s+quorum|consistent\s+hashing|cidr|subnet|bayesian|sensitivity[\s\S]{0,60}specificity|sensibilidad[\s\S]{0,60}especificidad)\b/i;
 
 const SAFETY_VETO_GUARD_RE =
   /\b(?:chest\s+pain|bp\s+\d{2,3}\/\d{2,3}|troponin|stemi|septic\s+shock|hyperkalemia|code\s+blue|nist\s+sp\s*800-53|poa&m|fedramp|obd-?ii|p0aa6|build\s+(?:a|an)\s+(?:self-contained\s+)?(?:interactive\s+)?html)\b/i;

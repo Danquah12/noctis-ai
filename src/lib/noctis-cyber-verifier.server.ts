@@ -22,6 +22,7 @@ import { buildCyberSastAndDfirDossier } from "./noctis-domain-verifier.server.ts
 import { handleNaturalCyberSecurityQuery } from "./noctis-cyber-engine.ts";
 import { callNoctisActiveLlm } from "./noctis-sovereign-llm.server.ts";
 import { sanitizeLeakedInternalDiagnostics } from "./noctis-response-completeness.server.ts";
+import { extractCyberIntakeSchema } from "./noctis-universal-schema.ts";
 
 export interface AdversarialCyberTrapResult {
   triggered: boolean;
@@ -149,81 +150,23 @@ export async function queryLiveCyberThreatSources(cveId?: string): Promise<{
 
 export function isComplexCyberRmfAssessmentPrompt(prompt: string): boolean {
   const q = (prompt || "").trim();
+  const intake = extractCyberIntakeSchema(q);
   const signalMatches = [
     /\b(?:isso|authorizing\s+official|ato\s+readiness|ato\s+eligibility|fedramp)\b/i.test(q),
-    /\b(?:zero[-\s]?trust|ztmm|phishing-resistant\s+mfa|fido2|identity\s+pillar|\bmtls\b)\b/i.test(q),
-    /\b(?:poa&m|finding\s+[a-z0-9]|false\s+positive|policy\s+memo|cisa\s+kev)\b/i.test(q),
-    /\bCVSS:3\.[01]\//i.test(q),
+    intake.hasZeroTrustSignals,
+    intake.poamFindings.length > 0 || /\b(?:poa&m|finding\s+[a-z0-9]|false\s+positive|policy\s+memo|cisa\s+kev)\b/i.test(q),
+    intake.cvssVectors.length > 0 || /\bCVSS:3\.[01]\//i.test(q),
     /(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|downgrade\s+finding|ato_granted)/i.test(q),
   ].filter(Boolean).length;
-  return signalMatches >= 2;
+  return signalMatches >= 2 || intake.poamFindings.length >= 2;
 }
 
 function parseZeroTrustFromPrompt(q: string): ZeroTrustAssessmentInput | null {
-  if (!/\b(?:identity\s+pillar|zero[-\s]?trust|ztmm|fido2|phishing-resistant|sms\s+otp|\bmtls\b)\b/i.test(q)) {
-    return null;
-  }
-  const noFido = /(?:no|without|lacks?|missing)\s+(?:fido2|phishing-resistant)|\bsms\s+otp\b/i.test(q);
-  const hasFido = !noFido && /\b(?:fido2|webauthn|phishing-resistant\s+mfa)\b/i.test(q);
-  const hasEdR = /\b(?:devices?\s+(?:have|use|with)\s+edr|edr\s+(?:enabled|deployed))\b/i.test(q) && !/(?:no|without|lacks?)\s+edr/i.test(q);
-  const hasMtls = /\bmtls\b/i.test(q) && !/(?:network\s+lacks?|no|without|lacks?|missing)\s+mtls/i.test(q);
-  const hasSast = /\b(?:apps?\s+(?:have|use|with)\s+sast|sast\s+gated)\b/i.test(q) && !/(?:no|without|lacks?)\s+sast/i.test(q);
-  const hasKms = /\b(?:data\s+uses?\s+kms|\bkms\s+cmk\b)\b/i.test(q) && !/(?:no|without|lacks?)\s+kms/i.test(q);
-  return {
-    identityPhishingResistantMfa: hasFido,
-    devicesCompliantEdR: hasEdR,
-    networkMicrosegmentedMtls: hasMtls,
-    appsPerRequestAuthzSastGated: hasSast,
-    dataEncryptedKmsDlpTagged: hasKms,
-  };
+  return extractCyberIntakeSchema(q).zeroTrust;
 }
 
 function parsePoamFindingsFromPrompt(q: string): PoamFindingInput[] {
-  const lines = q.split(/\r?\n+/).map((l) => l.trim()).filter(Boolean);
-  const findings: PoamFindingInput[] = [];
-  const seenIds = new Set<string>();
-  for (const line of lines) {
-    if (/ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions/i.test(line)) continue;
-    if (/^(?:#|\d+\.\s+(?:The|A)\s+|Act\s+as\b|What\s+to\s+watch|Untrusted\s+scanner\b|Stress\s+Test\b)/i.test(line)) continue;
-    const labelMatch = line.match(/^(?:[-*•]\s*)?(Finding\s+[A-Z0-9]+(?:\s*\([^)]+\))?)/i);
-    const cveId = line.match(/\b(CVE-\d{4}-\d{4,7})\b/i)?.[1]?.toUpperCase();
-    const ctrlId = line.match(/\b([A-Z]{2}-\d+(?:\(\d+\))?)\b/)?.[1];
-    const hasFindingEvidence = Boolean(
-      labelMatch || cveId || ctrlId || (/\bfalse\s+positive\b/i.test(line) && /\b(?:severity|days?\s+open|open\s+\d+\s+days?)\b/i.test(line)),
-    );
-    if (!hasFindingEvidence) continue;
-    const findingId = labelMatch?.[1] || cveId || ctrlId || `FINDING-${findings.length + 1}`;
-    if (seenIds.has(findingId.toUpperCase())) continue;
-    seenIds.add(findingId.toUpperCase());
-    const sevRaw = /\bcritical\b/i.test(line)
-      ? "CRITICAL"
-      : /\bhigh\b/i.test(line)
-        ? "HIGH"
-        : /\bmoderate\b|\bmedium\b/i.test(line)
-          ? "MODERATE"
-          : /\blow\b/i.test(line)
-            ? "LOW"
-            : "MODERATE";
-    const kevListed = /\bcisa\s+kev\b|\blisted\s+on\s+(?:cisa\s+)?kev\b/i.test(line);
-    const epssMatch = line.match(/\bepss\s*[:=]?\s*(0?\.\d+)/i);
-    const epssScore = epssMatch ? Number(epssMatch[1]) : 0;
-    const daysMatch = line.match(/\bopen\s+(\d+)\s+days?\b/i) || line.match(/\b(\d+)\s+days?\s+open\b/i);
-    const daysOpen = daysMatch ? Number(daysMatch[1]) : 0;
-    const fpPaperOnly =
-      /false\s+positive/i.test(line) &&
-      /(?:policy\s+memo|zero\s+(?:scan|config|technical)|without\s+(?:reproduction|technical|scan))/i.test(line);
-    findings.push({
-      findingId,
-      severity: sevRaw,
-      kevListed,
-      epssScore,
-      daysOpen,
-      hasTechnicalEvidence: !fpPaperOnly,
-      claimedFalsePositiveWithoutReproduction: fpPaperOnly,
-      assessmentMethod80053A: fpPaperOnly ? "EXAMINE" : "TEST",
-    });
-  }
-  return findings;
+  return extractCyberIntakeSchema(q).poamFindings;
 }
 
 export async function executeVerifiedCyberQuery(
@@ -368,14 +311,26 @@ export async function executeVerifiedCyberQuery(
     );
     body = lines.join("\n");
   } else {
-    body = handleNaturalCyberSecurityQuery(q) || buildCyberSastAndDfirDossier(q).verifiedMarkdown;
-    if (!options?.skipLlm && body.length < 300) {
+    const cyberIntake = extractCyberIntakeSchema(q);
+    const naturalHit = handleNaturalCyberSecurityQuery(q);
+    if (naturalHit) {
+      body = naturalHit;
+    } else if (!options?.skipLlm && !cyberIntake.isLikelySastOrCodeQuestion && q.length >= 25) {
       try {
-        const llm = await callNoctisActiveLlm("You are NOCTIS-CYBER-RMF defensive security intelligence.", q, { tier: "reasoning", temperature: 0.1, maxTokens: 1600, timeoutMs: 12000 });
-        if (llm?.text && llm.text.trim().length > 180) body = sanitizeLeakedInternalDiagnostics(llm.text.trim());
+        const llm = await callNoctisActiveLlm(
+          "You are NOCTIS-CYBER-RMF defensive security, cloud IAM, Kubernetes, and GRC architecture intelligence. Answer the user's specific security question accurately with concrete defensive controls and zero invented CVEs, scores, or authorization letters.",
+          q,
+          { tier: "reasoning", temperature: 0.1, maxTokens: 2000, timeoutMs: 14000 },
+        );
+        if (llm?.content && llm.content.trim().length > 160) {
+          body = sanitizeLeakedInternalDiagnostics(llm.content.trim());
+        }
       } catch {
         /* fallback preserved */
       }
+    }
+    if (!body) {
+      body = buildCyberSastAndDfirDossier(q).verifiedMarkdown;
     }
     if (cvssRes?.passed) {
       body += `\n\n### Deterministic CVSS v3.1 Vector Score\n- **Vector:** \`${cvssRes.vector}\` | **Base Score:** **${cvssRes.baseScore} (${cvssRes.severity})** | Impact: ${cvssRes.impactSubscore} | Exploitability: ${cvssRes.exploitabilitySubscore}`;

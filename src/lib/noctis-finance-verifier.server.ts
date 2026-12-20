@@ -1088,7 +1088,7 @@ export async function executeVerifiedFinanceQuery(
         maxTokens: 2200,
         timeoutMs: 14_000,
       });
-      const candidate = (llmRes?.text || "").trim();
+      const candidate = (llmRes?.content || "").trim();
       if (candidate.length > 260 && !/\bNOCTIS_ERROR\b/i.test(candidate)) {
         workingBody = candidate;
       }

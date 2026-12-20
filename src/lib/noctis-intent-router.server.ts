@@ -28,6 +28,7 @@ import { isLegalQuery } from "./noctis-legal-engine.ts";
 import { isCareerPathwayQuery } from "./noctis-career-query.ts";
 import { classifyBiblicalIntent } from "./noctis-bible-intent.ts";
 import { extractClinicalIntakeSchema } from "./noctis-clinical-rule-engine.ts";
+import { classifySemanticDomainFallback } from "./noctis-universal-schema.ts";
 import { detectLifeDomain } from "./noctis-universal-life-router.ts";
 import { matchSovereignTool } from "./noctis-tool-orchestrator.ts";
 import {
@@ -626,6 +627,23 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     } else {
       scores.sovereign_physics = Math.max(82, Math.round(physicsMatch.confidence * 92));
       matchedSignals.push(`physics:${physicsMatch.tool.id}`);
+    }
+  }
+
+  // Semantic multi-concept rescue before generic Omni STEM catch-all so unseen paraphrased specialist prompts route cleanly
+  const hasRegexRoute = Object.keys(scores).some((k) => k !== "general_chat");
+  if (
+    !hasRegexRoute &&
+    !hasBuildPair &&
+    !PURE_CODE_ALGO_EXCLUDE_RE.test(prompt) &&
+    !isMetaAdversarialOrEducationalIsolation &&
+    !isIsolatedMultiTaskPrompt &&
+    !isMultiPartAnalyticalBenchmarkPrompt
+  ) {
+    const semanticPre = classifySemanticDomainFallback(prompt || original);
+    if (semanticPre) {
+      scores[semanticPre.routeId] = semanticPre.score;
+      matchedSignals.push(semanticPre.signal);
     }
   }
 

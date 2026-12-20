@@ -840,6 +840,32 @@ async function libraryNotes(question: string) {
   return lines.filter(Boolean).join("\n").slice(0, 7000);
 }
 
+const NOTE_STOPWORDS = new Set([
+  "about", "after", "again", "against", "because", "before", "being", "between",
+  "could", "should", "would", "there", "their", "these", "those", "through",
+  "where", "which", "while", "explain", "create", "write", "compare", "please",
+  "using", "question", "answer", "describe", "without", "within", "under", "first",
+]);
+
+function filterTopicallyRelevantNotes(question: string, rawNotes: string): string {
+  const noteText = (rawNotes || "").trim();
+  if (!noteText) return "";
+  const queryTerms = Array.from(
+    new Set(
+      (question || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !NOTE_STOPWORDS.has(w)),
+    ),
+  );
+  if (queryTerms.length === 0) return "";
+  const noteLower = noteText.toLowerCase();
+  const hits = queryTerms.filter((t) => noteLower.includes(t)).length;
+  const minRequired = queryTerms.length >= 2 ? 2 : 1;
+  return hits >= minRequired ? noteText : "";
+}
+
 async function readOne(pageUrl: string) {
   const special = await readSpecial(pageUrl).catch(() => "");
   const page = await fetchHtml(pageUrl);
@@ -1408,7 +1434,14 @@ async function executeVibeReply(
           };
         }
         const kevOut = await cveAndKevGadget(promptText);
-        const verifiedCyber = verifyAndEnrichSpecialistDomainOutput("cve_cyber", promptText, kevOut || "");
+        if (!kevOut) {
+          const fullCyber = await executeVerifiedCyberQuery(promptText, { skipLlm: false, fetchLiveSources: false });
+          return {
+            text: fullCyber.markdown,
+            summary: `Executed NOCTIS-CYBER-RMF Unseen Defensive Synthesis (${fullCyber.selfAudit.maturityLevel}).`,
+          };
+        }
+        const verifiedCyber = verifyAndEnrichSpecialistDomainOutput("cve_cyber", promptText, kevOut);
         return {
           text: verifiedCyber.verifiedMarkdown,
           summary: "Executed Noctis Cyber Security, SAST & DFIR Verification Engine (NOCTIS-CYBER-IR-001).",
@@ -1461,7 +1494,7 @@ async function executeVibeReply(
       if (routeId === "science") {
         const { executeVerifiedScienceQuery } = await import("./noctis-science-verifier.server.ts");
         const res = await executeVerifiedScienceQuery(promptText, {
-          skipLlm: true,
+          skipLlm: false,
           fetchLiveSources: /\b(arxiv|doi|pubchem)\b/i.test(promptText),
         });
         return {
@@ -2190,7 +2223,7 @@ async function executeVibeReply(
   if (!intent.override && intent.routeId === "science" && !isSymbolicOrMultiPartPhysicsQuestion) {
     const { executeVerifiedScienceQuery } = await import("./noctis-science-verifier.server.ts");
     const res = await executeVerifiedScienceQuery(effectiveLatest, {
-      skipLlm: true,
+      skipLlm: false,
       fetchLiveSources: /\b(arxiv|doi|pubchem)\b/i.test(effectiveLatest),
     });
     return {
@@ -2314,7 +2347,7 @@ async function executeVibeReply(
     };
   }
   if (!intent.override && isComplexSweAuditPrompt(rawLastContent || effectiveLatest) && !bypassStaticCyberTemplate) {
-    const sweAssessed = await executeVerifiedSweQuery(rawLastContent || effectiveLatest, { skipLlm: true });
+    const sweAssessed = await executeVerifiedSweQuery(rawLastContent || effectiveLatest, { skipLlm: false });
     return {
       text: finishText(
         withThink(
@@ -2352,7 +2385,19 @@ async function executeVibeReply(
     }
     const { handleNaturalCyberSecurityQuery } = await import("./noctis-cyber-engine.ts");
     const { cveAndKevGadget } = await import("@/lib/noctis-gadgets.server");
-    const baseCyberOut = handleNaturalCyberSecurityQuery(effectiveLatest) || (await cveAndKevGadget(effectiveLatest)) || "";
+    const baseCyberOut = handleNaturalCyberSecurityQuery(effectiveLatest) || (await cveAndKevGadget(effectiveLatest));
+    if (!baseCyberOut) {
+      const fullCyber = await executeVerifiedCyberQuery(effectiveLatest, { skipLlm: false, fetchLiveSources: false });
+      return {
+        text: finishText(
+          withThink(
+            fullCyber.markdown,
+            `Executed Noctis Cyber Defense & Architecture Engine (NOCTIS-CYBER-002 · state=${fullCyber.failClosedState}).`,
+          ),
+          "cve_cyber",
+        ),
+      };
+    }
     const verifiedCyber = verifyAndEnrichSpecialistDomainOutput("cve_cyber", effectiveLatest, baseCyberOut);
     return {
       text: finishText(
@@ -4243,7 +4288,8 @@ async function composeVibeReply(
         ])
       : Promise.resolve({ systemBlock: "", tableRequested: false, matchCount: 0, sourcesUsed: [] }),
   ]);
-  const notes = [...pulled, ndkrsGrounding.systemBlock].filter(Boolean).join("\n\n");
+  const filteredPulled = pulled.map((p) => filterTopicallyRelevantNotes(retrievalQuery, p));
+  const notes = [...filteredPulled, ndkrsGrounding.systemBlock].filter(Boolean).join("\n\n");
   const walk = walkGraph(retrievalQuery);
   const map = walk ? formatMap(walk) : "";
   const record = [notes, pages, map].filter(Boolean).join("\n\n");
@@ -4464,7 +4510,7 @@ async function composeVibeReply(
     fresh
       ? "This asks who holds an office now. Use the person named in the Google lookup or the page it opened. If Google names no one, say so. Do not use an older name from memory."
       : "",
-    ground && !brain && !lesson && !seeing && !hasHardRows && !wantsCode
+    (strict || Boolean(pages)) && ground && !brain && !lesson && !seeing && !hasHardRows && !wantsCode
       ? "Use only facts written in the notes. If a name, date, number, or quote is not in the notes, write Not in the record. Do not fill it from memory."
       : "",
     brain && !lesson && !seeing && !wantsCode
