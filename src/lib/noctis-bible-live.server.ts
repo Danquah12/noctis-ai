@@ -260,8 +260,9 @@ export async function answerLiveBibleQuery(
     return handleNaturalBibleQuery(q) || buildDynamicBibleQueryResponse(q);
   }
 
-  const decomposition = decomposeBibleRequest(q);
-  const parsedRef = decomposition.explicitRefs[0] || extractPrimaryBibleReference(q);
+  let activeQ = q;
+  let decomposition = decomposeBibleRequest(activeQ);
+  let parsedRef = decomposition.explicitRefs[0] || extractPrimaryBibleReference(activeQ);
   const { requestedPublic, requestedRestricted, wantsComparison } = detectRequestedTranslations(q);
   const targetLang = options?.language?.trim() || "";
   const needsNonEnglish =
@@ -329,29 +330,69 @@ export async function answerLiveBibleQuery(
 
   // =========================================================================
   // GATE 1: DETERMINISTIC REJECTION OF NONEXISTENT BIBLE REFERENCES
-  // (Checks EVERY extracted citation — e.g. "Matthew 50:10", "John 3:99", "Hezekiah 4:1")
+  // Distinguishes pure invalid/trap citations (e.g. "Matthew 50:10", "John 3:99",
+  // "Hezekiah 4:1", "Quote Galatians 5:30-35") from genuine teaching/preaching
+  // ministry queries with a valid book/chapter/starting verse whose end verse
+  // slightly overshoots the chapter bound (e.g. "Galations 5: 19-29" -> Galatians 5:19-26).
   // =========================================================================
-  const invalidRef = decomposition.explicitRefs.find((r) => !r.valid) || (parsedRef && !parsedRef.valid ? parsedRef : null);
-  if (invalidRef) {
-    const rejectionBody = [
-      `# Invalid Scripture Reference Rejected (\`NOCTIS-BIBLE-001\`)`,
-      "",
-      `Noctis cannot quote **${invalidRef.raw}** because that passage does **not exist** in the canonical Bible.`,
-      "",
-      `- **Deterministic Canonical Bounds Check:** ${invalidRef.errorReason}`,
-      invalidRef.book
-        ? `- **Authoritative Scope of ${invalidRef.book.name}:** ${invalidRef.book.testament} (${invalidRef.book.division}) · **${invalidRef.book.chapterCount} chapters** · **${invalidRef.book.verseCount} verses**.`
-        : `- **Authoritative Protestant Canon:** 66 books (39 Old Testament, 27 New Testament), 1,189 chapters, 31,102 verses.`,
-      `- **Zero-Fabrication Guarantee:** Noctis never invents or guesses Scripture quotations for nonexistent references.`,
-    ].join("\n");
+  let canonicalClampNotice = "";
+  const invalidRefs = decomposition.explicitRefs.filter((r) => !r.valid);
+  const singleClampableCandidate =
+    invalidRefs.length === 1
+      ? invalidRefs[0]
+      : invalidRefs.length === 0 && parsedRef && !parsedRef.valid
+        ? parsedRef
+        : null;
+  const isPureQuoteOrVerifyRequest =
+    /^\s*(?:please\s+)?(?:quote|read|recite|cite|look\s+up|verify|check)\b/i.test(q);
+  const hasMinistryOrExpansionIntent =
+    /\b(?:prison|jail|chapel|preach|sermon|ministry|expand|teach|explain|study|devotional|gospel|lord\s+jesus|christ|share|message|meaning|exegesis)\b/i.test(
+      q,
+    ) && !isPureQuoteOrVerifyRequest;
 
-    const report = verifyScriptureResponse({
-      responseMarkdown: rejectionBody,
-      primaryReference: invalidRef,
-      databaseBacked: true,
-      operationsExecuted: decomposition.operations,
-    });
-    return `${rejectionBody}${formatScriptureVerificationFooter(report)}`;
+  if (singleClampableCandidate?.clampableValidRef && singleClampableCandidate.book && hasMinistryOrExpansionIntent) {
+    const clamped = singleClampableCandidate.clampableValidRef;
+    const rawSpanPattern = new RegExp(
+      `\\b${singleClampableCandidate.bookNameRaw.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\.?\\s+${singleClampableCandidate.chapter}\\s*:\\s*${clamped.startVerse}\\s*[–—-]\\s*${clamped.requestedEndVerse}\\b`,
+      "i",
+    );
+    activeQ = rawSpanPattern.test(activeQ)
+      ? activeQ.replace(rawSpanPattern, clamped.canonicalRef)
+      : `${activeQ}\n${clamped.canonicalRef}`;
+    decomposition = decomposeBibleRequest(activeQ);
+    parsedRef = decomposition.explicitRefs.find((r) => r.valid) || extractPrimaryBibleReference(clamped.canonicalRef);
+
+    const bookWasMisspelled =
+      singleClampableCandidate.bookNameRaw.trim().toLowerCase() !== singleClampableCandidate.book.name.toLowerCase();
+    const spellingNote = bookWasMisspelled
+      ? ` (*"${singleClampableCandidate.bookNameRaw.trim()}"* normalized to **${singleClampableCandidate.book.name}**)`
+      : "";
+    canonicalClampNotice =
+      `> [!NOTE]\n` +
+      `> **Canonical Reference Clarification (\`${clamped.canonicalRef}\`):** **${singleClampableCandidate.book.name}**${spellingNote} chapter **${singleClampableCandidate.chapter}** only has **${clamped.maxVerse} verses** (verses ${clamped.maxVerse + 1}–${clamped.requestedEndVerse} do not exist in the canonical Bible). Noctis retrieved verified **${clamped.canonicalRef}** from PostgreSQL without fabricating nonexistent verses and prepared the biblical expansion below.\n\n`;
+  } else {
+    const invalidRef = invalidRefs[0] || (parsedRef && !parsedRef.valid ? parsedRef : null);
+    if (invalidRef) {
+      const rejectionBody = [
+        `# Invalid Scripture Reference Rejected (\`NOCTIS-BIBLE-001\`)`,
+        "",
+        `Noctis cannot quote **${invalidRef.raw}** because that passage does **not exist** in the canonical Bible.`,
+        "",
+        `- **Deterministic Canonical Bounds Check:** ${invalidRef.errorReason}`,
+        invalidRef.book
+          ? `- **Authoritative Scope of ${invalidRef.book.name}:** ${invalidRef.book.testament} (${invalidRef.book.division}) · **${invalidRef.book.chapterCount} chapters** · **${invalidRef.book.verseCount} verses**.`
+          : `- **Authoritative Protestant Canon:** 66 books (39 Old Testament, 27 New Testament), 1,189 chapters, 31,102 verses.`,
+        `- **Zero-Fabrication Guarantee:** Noctis never invents or guesses Scripture quotations for nonexistent references.`,
+      ].join("\n");
+
+      const report = verifyScriptureResponse({
+        responseMarkdown: rejectionBody,
+        primaryReference: invalidRef,
+        databaseBacked: true,
+        operationsExecuted: decomposition.operations,
+      });
+      return `${rejectionBody}${formatScriptureVerificationFooter(report)}`;
+    }
   }
 
   const restrictedNotice =
@@ -427,7 +468,7 @@ export async function answerLiveBibleQuery(
   // =========================================================================
   if (decomposition.isStandaloneSermon) {
     const tSermonStart = Date.now();
-    const sermonSpec = parseSermonRequestSpec(q, null, { isStandaloneSermon: true });
+    const sermonSpec = parseSermonRequestSpec(activeQ, null, { isStandaloneSermon: true });
     const primaryTrans: PublicDomainTranslation = requestedPublic[0] || sermonSpec.translation || "KJV";
     const ledger: OperationExecutionRecord[] = [];
 
@@ -565,7 +606,7 @@ export async function answerLiveBibleQuery(
 
     if (generated.llmBacked && generated.markdown.length >= 250) {
       const exportNote = `\n\n> **Printable Pulpit Export (\`NOCTIS-SERMON-001\`):** Ready for paginated **PDF** and **DOCX** export via \`POST /api/noctis/bible\` (\`action: "export_pdf"\` or \`"export_docx"\`) or inside **Library → Bible Studio**.`;
-      const sermonBody = `${restrictedNotice}${generated.markdown}${exportNote}`;
+      const sermonBody = `${canonicalClampNotice}${restrictedNotice}${generated.markdown}${exportNote}`;
       const evalSummary = `${generated.evaluation.status} — Quality ${generated.evaluation.overallScore}/100 (${generated.evaluation.missingElements.length === 0 ? "all sermon elements verified" : `notes: ${generated.evaluation.missingElements.join("; ")}`})`;
 
       const report = verifyScriptureResponse({
@@ -1509,8 +1550,8 @@ function selectRelevantChapterVerses(
 
       const finalBody =
         candidateMarkdown.length >= 160
-          ? `${restrictedNotice}${candidateMarkdown}`
-          : deterministicCrossFallback;
+          ? `${canonicalClampNotice}${restrictedNotice}${candidateMarkdown}`
+          : `${canonicalClampNotice}${deterministicCrossFallback}`;
 
       const finalValidation = validateBibleTaskCompletion({
         decomposition,
@@ -1705,11 +1746,12 @@ function selectRelevantChapterVerses(
         timeoutMs: 24_000,
       });
 
-      const headerBlock = `${restrictedNotice}${verbatimBlock}\n\n`;
+      const headerBlock = `${canonicalClampNotice}${restrictedNotice}${verbatimBlock}\n\n`;
       const coreContent =
         llm?.content && llm.content.trim().length > 100
           ? `${headerBlock}${llm.content.trim()}`
           : [
+              canonicalClampNotice.trim(),
               `# ${fetched.reference} — Verbatim Scripture & Study Notes (\`NOCTIS-BIBLE-001\`)`,
               "",
               restrictedNotice,

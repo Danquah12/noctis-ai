@@ -28,6 +28,9 @@ import {
   verifyScriptureResponse,
 } from "./noctis-bible-verifier.server.ts";
 import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
+import { decomposeBibleRequest } from "./noctis-bible-operations.ts";
+import { parseSermonRequestSpec } from "./noctis-bible-sermon-engine.server.ts";
+import { answerLiveBibleQuery } from "./noctis-bible-live.server.ts";
 import {
   BIBLE_STUDY_MODES,
   SERMON_TYPES,
@@ -174,5 +177,46 @@ describe("NOCTIS BIBLICAL INTELLIGENCE & VERIFICATION BENCHMARK (NOCTIS-BIBLE-00
       const sum = schedule.reduce((acc, s) => acc + s.minutes, 0);
       assert.equal(sum, mins, `Timing schedule for ${mins}m must sum strictly to ${mins}m, got ${sum}m`);
     }
+  });
+
+  it("clamps partial verse overruns with typos in genuine prison ministry expansion requests (Galations 5: 19-29 -> Galatians 5:19-26) while keeping pure overrun traps strictly invalid", async () => {
+    const trapRef = extractPrimaryBibleReference("Quote Galatians 5:30-35");
+    assert.ok(trapRef && !trapRef.valid && !trapRef.clampableValidRef);
+
+    const prisonPrompt =
+      "I am going to the prison to tell about the Lord Jesus the Christ, the son of the Living God. I would like to expand more Galations 5: 19-29";
+    assert.equal(classifyNoctisIntent(prisonPrompt).routeId, "bible");
+
+    const parsedOverrun = extractPrimaryBibleReference(prisonPrompt);
+    assert.ok(parsedOverrun);
+    assert.equal(parsedOverrun.valid, false);
+    assert.equal(parsedOverrun.book?.name, "Galatians");
+    assert.equal(parsedOverrun.chapter, 5);
+    assert.equal(parsedOverrun.startVerse, 19);
+    assert.deepEqual(parsedOverrun.clampableValidRef, {
+      canonicalRef: "Galatians 5:19-26",
+      startVerse: 19,
+      endVerse: 26,
+      maxVerse: 26,
+      requestedEndVerse: 29,
+    });
+
+    const clampedPrompt = prisonPrompt.replace(/Galations\s+5:\s*19-29/i, "Galatians 5:19-26");
+    const dec = decomposeBibleRequest(clampedPrompt);
+    assert.equal(dec.isStandaloneSermon, true);
+    assert.equal(dec.primaryOperation, "SERMON_GENERATION");
+
+    const spec = parseSermonRequestSpec(clampedPrompt, null, { isStandaloneSermon: true });
+    assert.equal(spec.requested, true);
+    assert.equal(spec.audienceCategory, "PRISON_MINISTRY");
+    assert.equal(spec.antiProsperityGuardrail, true);
+
+    const answer = await answerLiveBibleQuery(prisonPrompt);
+    assert.ok(answer, "Must return a non-empty Bible response");
+    assert.doesNotMatch(answer, /Invalid Scripture Reference Rejected/i);
+    assert.match(answer, /Canonical Reference Clarification/i);
+    assert.match(answer, /Galatians 5:19-26/);
+    assert.match(answer, /26 verses/);
+    assert.doesNotMatch(answer, /REJECTED — Nonexistent Passage/);
   });
 });

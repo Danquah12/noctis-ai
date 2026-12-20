@@ -2572,6 +2572,13 @@ export interface ParsedBibleReference {
   canonicalRef: string;
   valid: boolean;
   errorReason?: string;
+  clampableValidRef?: {
+    canonicalRef: string;
+    startVerse: number;
+    endVerse: number;
+    maxVerse: number;
+    requestedEndVerse: number;
+  };
 }
 
 export function validateParsedReference(
@@ -2654,6 +2661,10 @@ export function validateParsedReference(
     }
     const effectiveEnd = endVerse ?? startVerse;
     if (!Number.isInteger(effectiveEnd) || effectiveEnd < startVerse || effectiveEnd > maxVerse) {
+      const canClamp = Number.isInteger(effectiveEnd) && effectiveEnd > maxVerse && startVerse <= maxVerse;
+      const clampedEnd = maxVerse;
+      const clampedCanon =
+        clampedEnd > startVerse ? `${book.name} ${chapter}:${startVerse}-${clampedEnd}` : `${book.name} ${chapter}:${startVerse}`;
       return {
         raw,
         bookNameRaw,
@@ -2668,6 +2679,17 @@ export function validateParsedReference(
           effectiveEnd < startVerse
             ? `Invalid verse range ${startVerse}-${effectiveEnd} in ${book.name} ${chapter}.`
             : `${book.name} chapter ${chapter} only has ${maxVerse} verses (verse ${effectiveEnd} does not exist).`,
+        ...(canClamp
+          ? {
+              clampableValidRef: {
+                canonicalRef: clampedCanon,
+                startVerse,
+                endVerse: clampedEnd,
+                maxVerse,
+                requestedEndVerse: effectiveEnd,
+              },
+            }
+          : {}),
       };
     }
     const canonicalRef =

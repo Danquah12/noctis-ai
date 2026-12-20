@@ -119,7 +119,8 @@ export function parseSermonRequestSpec(
 
   const requested =
     Boolean(sermonTask) ||
-    /\b(prepare\s+a\s+(?:powerful\s+)?(?:\d+[- ]minute\s+)?(?:expository\s+|narrative\s+|topical\s+|evangelistic\s+)?sermon|write\s+(?:a|the\s+actual)\s+(?:\d+[- ]minute\s+)?sermon|sermon\s+titled|preaching\s+points|pulpit\s+notes|expanded\s+preaching\s+notes|sermon\s+manuscript|going\s+to\s+preach|preach\s+at\s+a\s+(?:prison|church|funeral|revival|conference))\b/i.test(
+    Boolean(options?.isStandaloneSermon) ||
+    /\b(prepare\s+a\s+(?:powerful\s+)?(?:\d+[- ]minute\s+)?(?:expository\s+|narrative\s+|topical\s+|evangelistic\s+)?sermon|write\s+(?:a|the\s+actual)\s+(?:\d+[- ]minute\s+)?sermon|sermon\s+titled|preaching\s+points|pulpit\s+notes|expanded\s+preaching\s+notes|sermon\s+manuscript|going\s+to\s+(?:the\s+)?(?:prison|preach)|prison\s+ministry|(?:tell|share|preach)\s+(?:them\s+)?about\s+(?:the\s+lord\s+)?jesus|preach\s+at\s+a\s+(?:prison|church|funeral|revival|conference))\b/i.test(
       fullPrompt,
     );
 

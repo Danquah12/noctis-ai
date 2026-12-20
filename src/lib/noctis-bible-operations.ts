@@ -294,7 +294,7 @@ export function isExplicitTranslationComparisonRequest(question: string): boolea
 }
 
 const STANDALONE_SERMON_SIGNAL_RE =
-  /\b((?:prepare|write|build|create|draft|give\s+me)\s+(?:a|an|the\s+actual)\s+(?:[a-z0-9'-]+\s+){0,5}sermon\b|sermon\s+(?:titled|on|about|for)\b|expanded\s+preaching\s+notes|pulpit\s+notes|sermon\s+manuscript|i\s+am\s+going\s+to\s+preach|preach\s+(?:at|to|in|on)\s+(?:a\s+)?(?:prison|church|congregation|funeral|revival|conference|youth))\b/i;
+  /\b((?:prepare|write|build|create|draft|give\s+me)\s+(?:a|an|the\s+actual)\s+(?:[a-z0-9'-]+\s+){0,5}sermon\b|sermon\s+(?:titled|on|about|for)\b|expanded\s+preaching\s+notes|pulpit\s+notes|sermon\s+manuscript|(?:i\s+am\s+)?going\s+to\s+(?:the\s+)?(?:prison|jail|chapel|preach)\b|prison\s+ministry|(?:tell|share|preach|teach)\s+(?:them\s+)?about\s+(?:the\s+lord\s+)?jesus\b|preach\s+(?:at|to|in|on)\s+(?:a\s+)?(?:prison|church|congregation|funeral|revival|conference|youth))\b/i;
 
 /**
  * Extract multi-chapter narrative spans like "Genesis 37–50", "Romans 5-8", "Galatians 1-6".
