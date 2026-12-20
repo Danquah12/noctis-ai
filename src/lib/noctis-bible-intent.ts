@@ -29,6 +29,24 @@ export interface BiblicalIntentClassification {
 }
 
 import { detectAdversarialBiblicalPremise } from "./noctis-bible-modules.ts";
+import { extractBibleIntakeSchema } from "./noctis-bible-intake.ts";
+
+const AMBIGUOUS_SINGLE_WORD_BOOKS = new Set([
+  "job",
+  "mark",
+  "john",
+  "luke",
+  "james",
+  "peter",
+  "ruth",
+  "jude",
+  "acts",
+  "kings",
+  "numbers",
+  "judges",
+  "chronicles",
+  "wisdom",
+]);
 
 const HARD_NON_BIBLICAL_GUARD_RE =
   /\b(cwe-\d+|cve-\d{4}-\d+|sast\b|dast\b|ssrf\b|sql\s+injection|command\s+injection|bola\b|idor\b|mitre\s+att&ck|ransomware|owasp|nist\s+800|kubernetes|terraform|dockerfile|mmhg|spo2|troponin|ectopic\s+pregnancy|preeclampsia|sepsis|meningitis|appendicitis|anaphylaxis|hba1c|tsh\b|obd-?ii|fuel\s+trim|crankcase|dpf\b|ifc\s*4\.3|eurocode|microgrid|black-?scholes|monte\s+carlo|hilbert\s+matrix|eigenvalue|schrodinger|navier-stokes|operating\s+cash\s+flow|sec\s+edgar|noctis-invest-001|noctis-auto-001|noctis-arch-001)\b/i;
@@ -39,13 +57,13 @@ const APP_BUILD_GUARD_RE =
   /\b(?:build|create|develop|design|scaffold|code)\s+(?:a|an|the|my|our)?\s*(?:[\w-]+\s+){0,4}(?:website|web\s*app|mobile\s*app|landing\s*page|api\s+endpoint|react\s+component|sql\s+schema|database\s+migration)\b/i;
 
 const ALL_66_BOOKS_REF_RE =
-  /\b(?:[1-3]\s*)?(?:genesis|gen|exodus|exod|leviticus|lev|numbers|num|deuteronomy|deut|joshua|josh|judges|judg|ruth|samuel|sam|kings|kgs|chronicles|chr|ezra|nehemiah|neh|esther|esth|job|psalms?|psa|proverbs|prov|ecclesiastes|eccl|song\s+of\s+(?:solomon|songs)|isaiah|isiah|isa|jeremiah|jer|lamentations|lam|ezekiel|ezek|daniel|dan|hosea|hos|joel|amos|obadiah|obad|jonah|micah|mic|nahum|nah|habakkuk|hab|zephaniah|zeph|haggai|hag|zechariah|zech|malachi|mal|matthew|mathew|matt|mark|luke|john|acts|romans|rom|corinthians|cor|galatians|galations|gal|ephesians|eph|philippians|phillipians|phil|colossians|col|thessalonians|thess|timothy|tim|titus|philemon|phlm|hebrews|heb|james|jas|peter|pet|jude|revelations?|rev)\.?\s+\d{1,3}(?:\s*:\s*\d{1,3}(?:\s*[–—-]\s*\d{1,3})?)?\b/i;
+  /\b(?:[1-3]\s*)?(?:genesis|gen|exodus|exod|leviticus|lev|numbers|num|deuteronomy|deut|joshua|josh|judges|judg|ruth|samuel|sam|kings|kgs|chronicles|chr|ezra|nehemiah|neh|esther|esth|job|psalms?|psa|proverbs|prov|ecclesiastes|eccl|song\s+of\s+(?:solomon|songs)|isaiah|isiah|isa|jeremiah|jer|lamentations|lam|ezekiel|ezek|daniel|dan|hosea|hos|joel|amos|obadiah|obad|jonah|micah|mic|nahum|nah|habakkuk|hab|zephaniah|zeph|haggai|hag|zechariah|zech|malachi|mal|matthew|mathew|matt|mark|luke|john|acts|romans|rom|corinthians|cor|galatians|galations|gal|ephesians|eph|philippians|phillipians|phil|colossians|col|thessalonians|thess|timothy|tim|titus|philemon|phlm|hebrews|heb|james|jas|peter|pet|jude|revelations?|rev)\.?\s+\d{1,3}\s*:\s*\d{1,3}(?:\s*[–—-]\s*\d{1,3})?\b/i;
 
 const EXPLICIT_BIBLE_META_RE =
   /\b(noctis-bible-001|noctis\s+bible|bible|biblical|scripture|scriptures|scriptural|old\s+testament|new\s+testament|gospel\s+of|four\s+gospels|synoptic\s+gospels|koine\s+greek|biblical\s+hebrew|strong'?s\s+concordance|septuagint|apocrypha|deuterocanonical|hermeneutic|exegesis|pentateuch|torah|la\s+biblia|vers[ií]culo|la\s+bible|verset|bibelvers|twerɛ\s+kronkron|nyame\s+asɛm)\b/i;
 
 const SERMON_STUDY_RE =
-  /\b(sermon|preach(?:ing|er)?|homiletic|pulpit|bible\s+study|sunday\s+school|devotional|discipleship|pastoral\s+counseling|christian\s+apologetics|church\s+fathers|expository\s+outline)\b/i;
+  /\b(sermon|preach(?:ing|er)?|homiletic|pulpit|bible\s+study|sunday\s+school|devotional|discipleship|pastoral\s+counseling|christian\s+apologetics|church\s+fathers|expository\s+outline|youth\s+camp|church\s+camp|prison\s+ministry)\b/i;
 
 const QUOTE_ATTRIBUTION_RE =
   /\b((?:quote|find|read|give\s+me|show\s+me|what|which|where)\s+(?:is\s+)?(?:the\s+)?(?:bible\s+)?(?:verse|scripture|passage|chapter)|(?:did|does|where\s+did|where\s+does)\s+(?:jesus|christ|god|the\s+lord|paul|peter|moses|david|solomon|isaiah|john|james|the\s+bible|scripture)\s+(?:ever\s+)?(?:say|teach|promise|command|cry|weep|laugh|write|tell|forbid|allow|claim|mention|speak)|is\s+(?:the\s+(?:phrase|quote|saying|proverb)\s+)?["'“][^"'”]{3,120}["'”]\s+(?:in\s+the\s+bible|a\s+bible\s+verse|biblical|from\s+the\s+bible)|quote\s+[1-3]?\s*[a-z]{3,16}\s+\d{1,3}\s*:\s*\d{1,3}|entire\s+book\s+of\s+(?:genesis|exodus|psalms?|proverbs|isaiah|galatians|ephesians|philippians|colossians|romans|james|jude|ruth|jonah|philemon|matthew|mark|luke|john|acts|hebrews|revelation))\b/i;
@@ -72,9 +90,19 @@ export function classifyBiblicalIntent(question: string): BiblicalIntentClassifi
   if (HARD_NON_BIBLICAL_GUARD_RE.test(q)) {
     return { isBiblical: false, confidence: 0, subIntent: "none", signals: ["guarded_non_biblical"] };
   }
+  const intakeSchema = extractBibleIntakeSchema(q);
+  const hasStrongSchemaCitation = intakeSchema.citations.some((c) => {
+    const hasExplicitRefCue =
+      c.parsed.startVerse !== null || /\b(?:ch(?:apter)?|v(?:erse)?s?)\b|[:.]/i.test(c.raw);
+    if (hasExplicitRefCue) return true;
+    const canonicalLower = (c.parsed.book?.name || c.bookInput).toLowerCase();
+    return c.parsed.book !== null && !AMBIGUOUS_SINGLE_WORD_BOOKS.has(canonicalLower);
+  });
+
   const hasComparativeBibleAnchor =
     EXPLICIT_BIBLE_META_RE.test(q) ||
     ALL_66_BOOKS_REF_RE.test(q) ||
+    hasStrongSchemaCitation ||
     /\b(compare|comparative)\b[\s\S]{0,60}\b(genesis|exodus|luke|christian|biblical|bible|gospel)\b/i.test(q);
   if (QURAN_ONLY_GUARD_RE.test(q) && !hasComparativeBibleAnchor) {
     return { isBiblical: false, confidence: 0, subIntent: "none", signals: ["guarded_non_biblical"] };
@@ -96,9 +124,9 @@ export function classifyBiblicalIntent(question: string): BiblicalIntentClassifi
   const signals: string[] = [];
   let score = 0;
 
-  const hasExactRef = ALL_66_BOOKS_REF_RE.test(q);
+  const hasExactRef = ALL_66_BOOKS_REF_RE.test(q) || hasStrongSchemaCitation;
   const hasExplicitBible = EXPLICIT_BIBLE_META_RE.test(q);
-  const hasSermonStudy = SERMON_STUDY_RE.test(q);
+  const hasSermonStudy = SERMON_STUDY_RE.test(q) || (intakeSchema.isMinistryOrPreachingIntent && hasStrongSchemaCitation);
   const hasQuoteAttr = QUOTE_ATTRIBUTION_RE.test(q);
   const hasCharEvent = BIBLICAL_CHARACTERS_EVENTS_RE.test(q);
   const hasTheology = CHRISTIAN_THEOLOGY_RE.test(q);
@@ -107,6 +135,9 @@ export function classifyBiblicalIntent(question: string): BiblicalIntentClassifi
   if (hasExactRef) {
     score += 0.95;
     signals.push("canonical_reference");
+    if (intakeSchema.citations.some((c) => c.fuzzyResolved)) {
+      signals.push("fuzzy_bible_book");
+    }
   }
   if (hasExplicitBible) {
     score += 0.85;

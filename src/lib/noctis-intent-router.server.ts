@@ -27,6 +27,7 @@ import { matchesAnyArchitect40BenchmarkPrompt } from "./noctis-architect-benchma
 import { isLegalQuery } from "./noctis-legal-engine.ts";
 import { isCareerPathwayQuery } from "./noctis-career-query.ts";
 import { classifyBiblicalIntent } from "./noctis-bible-intent.ts";
+import { extractClinicalIntakeSchema } from "./noctis-clinical-rule-engine.ts";
 import { detectLifeDomain } from "./noctis-universal-life-router.ts";
 import { matchSovereignTool } from "./noctis-tool-orchestrator.ts";
 import {
@@ -289,8 +290,30 @@ export function classifyNoctisIntent(rawPrompt: string): NoctisIntentDecision {
     /\b(?:relative\s+input\s+perturbation|independent\s+counterexample\s+or\s+boundary\s+test|independently\s+derived\s+alternative|test\s+a\s+deliberately\s+violated\s+precondition|reproducible\s+verification\s+plan|use\s+reproducibility\s+seed\s+\d+\s+for\s+any\s+generated\s+fixtures)\b/i.test(
       prompt,
     );
+  const isExplicitNdkrsRulePrompt = NDKRS_EXPLICIT_RE.test(prompt);
+  const clinicalSchema =
+    !isMetaAdversarialOrEducationalIsolation && !isExplicitNdkrsRulePrompt
+      ? extractClinicalIntakeSchema(prompt)
+      : null;
+  const hasClinicalSchemaBiomarker = Boolean(
+    clinicalSchema &&
+      [
+        "bun_mg_dl",
+        "hco3_mmol_l",
+        "potassium_meq_l",
+        "chloride_meq_l",
+        "lactate_mmol_l",
+        "arterial_ph",
+        "gcs_score",
+        "wbc_k_ul",
+        "bsa_pct",
+      ].some((k) => {
+        const st = clinicalSchema.measurements[k]?.status;
+        return st === "MEASURED" || st === "PENDING";
+      }),
+  );
   const hasClinicalVitalsOrSyndrome =
-    !isMetaAdversarialOrEducationalIsolation && HARD_CLINICAL_VITALS_RE.test(prompt);
+    !isMetaAdversarialOrEducationalIsolation && (HARD_CLINICAL_VITALS_RE.test(prompt) || hasClinicalSchemaBiomarker);
   const looksLikeHealthcareSiteBuild =
     (WEBSITE_BUILD_VERB_NOUN_RE.test(prompt) || WEBSITE_PLATFORM_APP_RE.test(prompt)) &&
     !hasClinicalVitalsOrSyndrome;

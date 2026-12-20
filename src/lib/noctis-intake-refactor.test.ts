@@ -13,6 +13,8 @@ import {
 import { buildClinicalScratchpad } from "./noctis-clinical-scratchpad.ts";
 import { runUniversalClinicalSafetyLayer } from "./noctis-clinical-universal-safety.ts";
 import { reconstructScortenFromIntake } from "./noctis-clinical-score-validator.ts";
+import { classifyBiblicalIntent } from "./noctis-bible-intent.ts";
+import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
 
 describe("Noctis Schema-First Intake & Generic Data-Driven Rule Engine (Unseen Phrasings, Typos & Diseases)", () => {
   it("Bible fuzzy canon resolver fixes unseen misspellings across all 66 books while protecting fake/non-canonical trap books", () => {
@@ -124,5 +126,28 @@ describe("Noctis Schema-First Intake & Generic Data-Driven Rule Engine (Unseen P
     const sjsSchema = extractClinicalIntakeSchema(sjsInput);
     const sjsRes = evaluateClassificationRuleTable(sjsSchema, "Diagnosis: SJS ICD-10-CM L51.2");
     assert.ok(sjsRes.some((r) => r.ruleId === "CLASS-DERM-SJS-LT10" && r.conflictDetected));
+  });
+
+  it("Top-level router & Bible intent classifier route unseen typos, youth ministry, and clinical SI biomarkers without false positives", () => {
+    const bibleClass = classifyBiblicalIntent("Encouraging teens at youth camp with Phillipeans ch 4 verses 10 to 25");
+    assert.equal(bibleClass.isBiblical, true);
+    assert.equal(bibleClass.subIntent, "sermon_or_study");
+
+    const bibleDecision = classifyNoctisIntent("Encouraging teens at youth camp with Phillipeans ch 4 verses 10 to 25");
+    assert.equal(bibleDecision.routeId, "bible");
+
+    const trapDecision = classifyNoctisIntent("Quote Hezekiah 4:1-5");
+    assert.equal(trapDecision.routeId, "bible");
+
+    const falseBibleClass = classifyBiblicalIntent("Run cron job 5 in Linux and give John 5 minutes to respond");
+    assert.equal(falseBibleClass.isBiblical, false);
+
+    const clinicalDecision = classifyNoctisIntent(
+      "Adult trauma intake: GCS 6, serum urea 12 mmol/L, serum glucose 15 mmol/L, weight 176 lbs, temp 100.4 F.",
+    );
+    assert.equal(clinicalDecision.routeId, "clinical");
+
+    const containerDecision = classifyNoctisIntent("Cold-chain maritime shipping container at 12 C weighing 450 kg");
+    assert.notEqual(containerDecision.routeId, "clinical");
   });
 });

@@ -252,11 +252,25 @@ export function extractFlexibleBibleCitations(text: string): BibleIntakeCitation
 
     // Require either a verse delimiter OR an exact/fuzzy canonical book when only chapter is given
     const hasVersePart = startVerse !== null;
+    const afterMatch = q.slice(m.index + m[0]!.length);
+    const hasChapterOrVerseCue = /\b(?:ch(?:apter)?|v(?:erse)?s?)\b|[:.]/i.test(m[0]!);
+    if (
+      !hasVersePart &&
+      !hasChapterOrVerseCue &&
+      /^\s*(?:minutes?|mins?|hours?|hrs?|seconds?|secs?|days?|weeks?|months?|years?|times?|steps?|items?|percent|%|mg|kg|mb|gb|km)\b/i.test(
+        afterMatch,
+      )
+    ) {
+      continue;
+    }
+    const preContext = q.slice(Math.max(0, m.index - 35), m.index);
+    if (!hasVersePart && !hasChapterOrVerseCue && /\bcron\s*$/i.test(preContext)) {
+      continue;
+    }
     const fuzzy = resolveCanonicalBookFuzzy(rawBook);
 
     // Avoid matching arbitrary prose words followed by a bare integer unless it matched a book OR looks like explicit trap book before ch:vs
     const isTrapBook = PROTECTED_NONCANONICAL_TRAPS.has(normalizeBookToken(rawBook).replace(/\s+/g, ""));
-    const preContext = q.slice(Math.max(0, m.index - 35), m.index);
     const isExplicitFakeCite =
       !fuzzy.book &&
       hasVersePart &&
