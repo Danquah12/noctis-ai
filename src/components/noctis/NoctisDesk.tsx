@@ -2768,10 +2768,13 @@ export function PredictionDashboardWidget({ data }: { data: NoctisDashboardPaylo
 }
 
 function linkHtml(href: string, label: string) {
-  const clean = href.replace(/&/g, "&").replace(/[),.;:!?]+$/g, "");
-  if (!/^https?:\/\//i.test(clean) || /[\s"'<>]/.test(clean)) return label;
-  const safe = clean.replace(/&/g, "&");
-  return `<a href="${safe}" target="_blank" rel="noopener noreferrer" class="break-all text-[#e4b86a] underline">${label}</a>`;
+  const clean = href.replace(/&amp;/g, "&").replace(/[),.;:!?]+$/g, "");
+  const isHttp = /^https?:\/\//i.test(clean);
+  const isSafeAppPath = /^\/(?:api|deliverables)\/[a-zA-Z0-9/_.,?=&%-]+$/i.test(clean);
+  if ((!isHttp && !isSafeAppPath) || /[\s"'<>]/.test(clean)) return label;
+  const safe = clean.replace(/&/g, "&amp;");
+  const isDownload = /\/download(?:$|\?)/i.test(clean);
+  return `<a href="${safe}" ${isDownload ? "download " : ""}target="_blank" rel="noopener noreferrer" class="break-all text-[#e4b86a] underline hover:text-amber-200">${label}</a>`;
 }
 
 function inlineHtml(value: string) {
@@ -2781,7 +2784,7 @@ function inlineHtml(value: string) {
     return `\u0000${held.length - 1}\u0000`;
   });
   const linked = escaped
-    .replace(/\[([^\]<]+)\]\((https?:\/\/[^\s)<]+)\)/g, (_match, label, href) => {
+    .replace(/\[([^\]<]+)\]\(((?:https?:\/\/|\/(?:api|deliverables)\/)[^\s)<]+)\)/g, (_match, label, href) => {
       held.push(linkHtml(href, label));
       return `\u0000${held.length - 1}\u0000`;
     })
@@ -4253,7 +4256,15 @@ function buildSimplifiedUserReplyPrompts(
 
   const options: Array<{ label: string; hint: string; prompt: string }> = [];
 
-  if (/\b(?:NOCTIS-AUTO-001|OBD-?II|DTC\s+[PBCU]\d{4}|fuel\s+trim|cranking|voltage\s+drop|misfire|SPECIFICATION\s+NOT\s+VERIFIED|NOT\s+MEASURED)\b/i.test(combined)) {
+  const isNonAutoDomainDoc = /\b(?:NOCTIS-BIBLE-001|NOCTIS-SERMON-001|NOCTIS-LEGAL|NOCTIS-FINANCE-002|NOCTIS-SCIENCE|NOCTIS-RMF|NOCTIS-ARCHITECT|Scripture\s+Verification\s+Report)\b/i.test(
+    combined,
+  );
+  if (
+    !isNonAutoDomainDoc &&
+    /\b(?:NOCTIS-AUTO-001|OBD-?II|DTC\s+[PBCU]\d{4}|fuel\s+trim|crankshaft|camshaft|ignition\s+coil|voltage\s+drop\s+test|misfire\s+counter|cylinder\s+\d)\b/i.test(
+      combined,
+    )
+  ) {
     options.push(
       {
         label: "Explain for Vehicle Owner",
@@ -4276,7 +4287,12 @@ function buildSimplifiedUserReplyPrompts(
         prompt: "Condense this entire automotive diagnostic report into a 5-step technician bay checklist with clear STOP conditions and zero unnecessary part replacements.",
       },
     );
-  } else if (/\b(?:Patient|ICU|sepsis|creatinine|hyperkalemia|troponin|vasopressor|norepinephrine|KDIGO|ARDS|mmHg|mmol\/L)\b/i.test(combined)) {
+  } else if (
+    !isNonAutoDomainDoc &&
+    /\b(?:NOCTIS-CLIN|NOCTIS-HEALTH|sepsis|creatinine|hyperkalemia|troponin|vasopressor|norepinephrine|KDIGO|ARDS|mmHg|mmol\/L|ICU\s+(?:patient|admission))\b/i.test(
+      combined,
+    )
+  ) {
     options.push(
       {
         label: "Bedside 5-Step Action Checklist",
