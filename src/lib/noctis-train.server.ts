@@ -1071,9 +1071,12 @@ function similarityScore(askedText: string, candidateText: string): { shared: nu
   return { shared, ratio, exact: false };
 }
 
+const META_FOLLOWUP_RECALL_GUARD_RE =
+  /\b(?:(?:your|this|that|the)\s+(?:answer|response|reply|output|explanation|summary|sermon|report|analysis|table|list|checklist|message)|what\s+you\s+(?:just\s+)?(?:said|wrote|explained|generated)|turn\s+(?:this|that|it)\s+into|summarize\s+(?:your|this|that)|step[- ]by[- ]step\s+action\s+checklist)\b/i;
+
 export function recallTrainedAnswer(question: string): { answer: string; question: string; model: string; score: number } | null {
   const q = question.trim();
-  if (q.length < 6 || hasScenarioNumbers(q)) return null;
+  if (q.length < 6 || hasScenarioNumbers(q) || META_FOLLOWUP_RECALL_GUARD_RE.test(q)) return null;
   const ranked = pairs
     .filter((pair) => pair.model !== "vibe" && pair.model !== "vibe-native" && pair.model !== "vibe-gadget" && pair.model !== "vibe-rag")
     .map((pair) => {

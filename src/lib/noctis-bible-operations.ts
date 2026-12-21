@@ -164,6 +164,11 @@ const FALSE_QUOTE_SIGNAL_RE =
   /\b(cleanliness\s+is\s+next\s+to\s+godliness|god\s+helps\s+those\s+who\s+help\s+themselves|money\s+is\s+the\s+root\s+of\s+all\s+evil|is\s+money\s+the\s+root\s+of\s+all\s+evil|did\s+adam\s+and\s+eve\s+eat\s+an\s+apple|spare\s+the\s+rod|hate\s+the\s+sin|this\s+too\s+shall\s+pass|where\s+(?:does|did)\s+(?:jesus|god|paul|the\s+bible)\s+say\s*["“']|quote\s+the\s+verse\s+where\s+(?:jesus|god|paul|peter|moses|david)\s+says?\s*["“'])\b/i;
 
 const IMPLICIT_NARRATIVE_PATTERNS: Array<{ re: RegExp; refs: string[] }> = [
+  { re: /\bnoah(?:'s)?(?:\s+and\s+(?:the\s+)?ark|\s+ark|\s+flood)?\b/i, refs: ["Genesis 6:8-14", "Genesis 7:1-16", "Genesis 8:1-16", "Genesis 9:8-17"] },
+  { re: /\bjoseph(?:'s)?\s+(?:in\s+(?:prison|egypt)|brothers|coat)\b/i, refs: ["Genesis 37:3-4", "Genesis 39:20-23", "Genesis 50:19-21"] },
+  { re: /\bprodigal\s+son\b/i, refs: ["Luke 15:11-32"] },
+  { re: /\bgood\s+samaritan\b/i, refs: ["Luke 10:25-37"] },
+  { re: /\bdaniel[\s\S]{0,20}lion'?s?\s+den\b/i, refs: ["Daniel 6:10-23"] },
   { re: /\bjonah(?:'s)?\s+(?:experience|story|three\s+days|fish|whale|belly|sign)\b/i, refs: ["Jonah 1:17", "Jonah 2:1-10"] },
   { re: /\bbronze\s+serpent\b|\bbrazen\s+serpent\b|\bfiery\s+serpents?\b/i, refs: ["Numbers 21:4-9"] },
   { re: /\bpassover\s+lamb\b/i, refs: ["Exodus 12:1-13"] },
@@ -294,7 +299,7 @@ export function isExplicitTranslationComparisonRequest(question: string): boolea
 }
 
 const STANDALONE_SERMON_SIGNAL_RE =
-  /\b((?:prepare|write|build|create|draft|give\s+me)\s+(?:a|an|the\s+actual)\s+(?:[a-z0-9'-]+\s+){0,5}sermon\b|sermon\s+(?:titled|on|about|for)\b|expanded\s+preaching\s+notes|pulpit\s+notes|sermon\s+manuscript|(?:i\s+am\s+)?going\s+to\s+(?:the\s+)?(?:prison|jail|chapel|preach)\b|prison\s+ministry|(?:tell|share|preach|teach)\s+(?:them\s+)?about\s+(?:the\s+lord\s+)?jesus\b|preach\s+(?:at|to|in|on)\s+(?:a\s+)?(?:prison|church|congregation|funeral|revival|conference|youth))\b/i;
+  /\b((?:prepare|make|write|build|create|draft|give\s+me)\s+(?:(?:a|an|the|the\s+actual)\s+)?(?:[a-z0-9'-]+\s+){0,5}sermon\b|sermon\s+(?:and\s+(?:a\s+)?download\s+)?(?:titled|on|about|for|from)\b|expanded\s+preaching\s+notes|pulpit\s+notes|sermon\s+manuscript|(?:i\s+am\s+)?going\s+to\s+(?:the\s+)?(?:prison|jail|chapel|preach)\b|prison\s+ministry|(?:tell|share|preach|teach)\s+(?:them\s+)?about\s+(?:the\s+lord\s+)?jesus\b|preach\s+(?:at|to|in|on)\s+(?:a\s+)?(?:prison|church|congregation|funeral|revival|conference|youth))\b/i;
 
 /**
  * Extract multi-chapter narrative spans like "Genesis 37–50", "Romans 5-8", "Galatians 1-6".
@@ -351,14 +356,16 @@ export function decomposeBibleRequest(question: string): BibleRequestDecompositi
   // Standalone sermon MUST be primary operation SERMON_GENERATION, NEVER CROSS_SCRIPTURE_COMPARISON!
   const isStandaloneSermon = hasSermonRequest && !isMultiTaskInvestigation;
 
-  // Extract implicit narrative Scripture references (e.g. "Jonah's experience" -> Jonah 1:17, Jonah 2:1-10)
+  // Extract implicit narrative Scripture references (e.g. "Jonah's experience" -> Jonah 1:17, "Noah and the ark" -> Genesis 6-9)
   const implicitNarrativeRefs: ParsedBibleReference[] = [];
-  const existingBooks = new Set(explicitRefs.map((r) => r.book?.code).filter(Boolean));
+  const existingAnchoredBooks = new Set(
+    explicitRefs.filter((r) => r.chapter !== null).map((r) => r.book?.code).filter(Boolean),
+  );
   for (const pat of IMPLICIT_NARRATIVE_PATTERNS) {
     if (!pat.re.test(q)) continue;
     for (const refStr of pat.refs) {
       const parsed = extractPrimaryBibleReference(refStr);
-      if (parsed && parsed.valid && parsed.book && !existingBooks.has(parsed.book.code)) {
+      if (parsed && parsed.valid && parsed.book && !existingAnchoredBooks.has(parsed.book.code)) {
         implicitNarrativeRefs.push(parsed);
       }
     }

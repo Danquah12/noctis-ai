@@ -4352,6 +4352,13 @@ function AnswerBody({ text, durationSeconds, engineName, sourcePrompt = "" }: { 
   const [aiPlainText, setAiPlainText] = useState("");
   const [aiPlainLoading, setAiPlainLoading] = useState(false);
 
+  useEffect(() => {
+    setActiveResponseTab("full");
+    setQuickReplyDraft("");
+    setAiPlainText("");
+    setAiPlainLoading(false);
+  }, [text]);
+
   const safeText = typeof text === "string" ? text : String(text ?? "");
   const safeSourcePrompt = typeof sourcePrompt === "string" ? sourcePrompt : String(sourcePrompt ?? "");
   const cut = safeText.search(/\n\s*Claim standing:/i);
@@ -4804,6 +4811,22 @@ export function NoctisDesk() {
       /* ignore client hydration */
     }
   }, []);
+
+  function resetCanvasWorkspace() {
+    setCanvasOpen(false);
+    setCanvasFullscreen(false);
+    setCanvasTitle("Noctis Artifact");
+    setCanvasContent("");
+    setWorkspaceArtifacts([]);
+    setActiveArtifactId(null);
+  }
+
+  function switchActiveThread(nextId: string) {
+    if (nextId !== active) {
+      resetCanvasWorkspace();
+    }
+    setActive(nextId);
+  }
 
   function openInCanvas(title: string, text: string) {
     const clean = (text.split(/\n\s*Claim standing:/i)[0] || text).trim();
@@ -5359,6 +5382,7 @@ export function NoctisDesk() {
 
   function openNew() {
     closeAllOverlays();
+    resetCanvasWorkspace();
     setDesk("chat");
     if (typeof window !== "undefined" && window.location.pathname === "/noctis") {
       try {
@@ -5706,6 +5730,16 @@ export function NoctisDesk() {
     const thoughtSeconds = Math.max(1, Math.round((Date.now() - replyStartedAt) / 1000));
     const resolvedEngineName = resolveNoctisEngine(activeEngineId).name;
     setThreads((rows) => rows.map((row) => (row.id === id ? { ...row, turns: [...turns, { role: "assistant", content: answer, images: shots, thoughtSeconds, engineName: resolvedEngineName }] } : row)));
+    const replyArtifacts = extractArtifactsFromReplyText(answer);
+    if (replyArtifacts.length > 0) {
+      setWorkspaceArtifacts((prev) => {
+        const merged = new Map(prev.map((x) => [x.id, x]));
+        for (const item of replyArtifacts) merged.set(item.id, item);
+        return Array.from(merged.values());
+      });
+      setActiveArtifactId(replyArtifacts[0]!.id);
+      setCanvasOpen(false);
+    }
     const asked = [...turns].reverse().find((turn) => turn.role === "user")?.content ?? title;
     const note = markDna(asked);
     if (note) awardXp(2);
@@ -6814,9 +6848,13 @@ export function NoctisDesk() {
     if (!next.length) {
       const blank = { ...fresh(), temp: priv };
       setThreads([blank]);
+      resetCanvasWorkspace();
       setActive(blank.id);
     } else {
-      if (active === id) setActive(next[0]!.id);
+      if (active === id) {
+        resetCanvasWorkspace();
+        setActive(next[0]!.id);
+      }
       setThreads(next);
     }
     if (naming === id) setNaming("");
@@ -6832,6 +6870,7 @@ export function NoctisDesk() {
     }
     const blank = { ...fresh(), temp: priv };
     setThreads([blank]);
+    resetCanvasWorkspace();
     setActive(blank.id);
     setNaming("");
     setRoutes([]);
@@ -9326,7 +9365,7 @@ export function NoctisDesk() {
                     <button
                       type="button"
                       onClick={() => {
-                        setActive(row.id);
+                        switchActiveThread(row.id);
                         setMenu(false);
                         setShelf("chats");
                       }}
@@ -9679,8 +9718,17 @@ export function NoctisDesk() {
                 type="button"
                 onClick={() => {
                   if (!canvasContent && !canvasOpen) {
-                    setCanvasTitle("New Artifact");
-                    setCanvasContent("# New Artifact\n\nStart typing or click 'Canvas Tools' above to generate content.");
+                    const lastAssistant = [...(thread?.turns || [])].reverse().find((t) => t.role === "assistant");
+                    if (lastAssistant?.content) {
+                      const cleanCanvas = parseRouteStamp(stripThinkBlock(lastAssistant.content)).cleanText
+                        .split(/\n\s*Claim standing:/i)[0]
+                        ?.trim();
+                      setCanvasTitle((thread?.title || "Noctis Artifact").slice(0, 60));
+                      setCanvasContent(cleanCanvas || "# New Artifact");
+                    } else {
+                      setCanvasTitle("New Artifact");
+                      setCanvasContent("# New Artifact\n\nStart typing or click 'Canvas Tools' above to generate content.");
+                    }
                   }
                   setCanvasOpen((o) => !o);
                 }}
@@ -10002,7 +10050,7 @@ export function NoctisDesk() {
                   key={row.id}
                   type="button"
                   onClick={() => {
-                    setActive(row.id);
+                    switchActiveThread(row.id);
                     setShelf("chats");
                   }}
                   className={cn(
@@ -10833,7 +10881,13 @@ export function NoctisDesk() {
                               />
                             ) : null}
                             <div data-noctis-chat-message="true">
-                              <AnswerBody text={cleanTurnContent} durationSeconds={turn.thoughtSeconds} engineName={turn.engineName} sourcePrompt={asked} />
+                              <AnswerBody
+                                key={`${thread?.id || "t"}-${index}-${cleanTurnContent.length}`}
+                                text={cleanTurnContent}
+                                durationSeconds={turn.thoughtSeconds}
+                                engineName={turn.engineName}
+                                sourcePrompt={asked}
+                              />
                             </div>
                           </div>
                           {turn.video || (turn.images?.length && /Written by Noctis/i.test(turn.content)) ? (
@@ -11115,7 +11169,7 @@ export function NoctisDesk() {
                 isRevising={canvasRevising}
                 onDownloadDoc={downloadWordReport}
                 onPrint={printAnswerReport}
-                renderPreview={(text) => <AnswerBody text={text} />}
+                renderPreview={(text) => <AnswerBody key={`canvas-${canvasTitle}-${text.length}-${text.slice(0, 48)}`} text={text} />}
               />
             </div>
           ) : null}

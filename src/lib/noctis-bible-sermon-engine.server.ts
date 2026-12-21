@@ -120,7 +120,7 @@ export function parseSermonRequestSpec(
   const requested =
     Boolean(sermonTask) ||
     Boolean(options?.isStandaloneSermon) ||
-    /\b(prepare\s+a\s+(?:powerful\s+)?(?:\d+[- ]minute\s+)?(?:expository\s+|narrative\s+|topical\s+|evangelistic\s+)?sermon|write\s+(?:a|the\s+actual)\s+(?:\d+[- ]minute\s+)?sermon|sermon\s+titled|preaching\s+points|pulpit\s+notes|expanded\s+preaching\s+notes|sermon\s+manuscript|going\s+to\s+(?:the\s+)?(?:prison|preach)|prison\s+ministry|(?:tell|share|preach)\s+(?:them\s+)?about\s+(?:the\s+lord\s+)?jesus|preach\s+at\s+a\s+(?:prison|church|funeral|revival|conference))\b/i.test(
+    /\b((?:prepare|make|write|build|create|draft|give\s+me)\s+(?:(?:a|an|the|the\s+actual)\s+)?(?:\d+[- ]minute\s+)?(?:[a-z0-9'-]+\s+){0,4}sermon|sermon\s+(?:and\s+(?:a\s+)?download\s+)?(?:titled|on|about|for)|preaching\s+points|pulpit\s+notes|expanded\s+preaching\s+notes|sermon\s+manuscript|going\s+to\s+(?:the\s+)?(?:prison|preach)|prison\s+ministry|(?:tell|share|preach)\s+(?:them\s+)?about\s+(?:the\s+lord\s+)?jesus|preach\s+at\s+a\s+(?:prison|church|funeral|revival|conference))\b/i.test(
       fullPrompt,
     );
 
@@ -164,7 +164,7 @@ export function parseSermonRequestSpec(
   // Audience detection across all 7 supported ministry contexts
   let audienceCategory: SermonAudienceCategory = "GENERAL_CONGREGATION";
   let audienceLabel = "a general Christian congregation";
-  if (/\b(prison|incarcerated|inmates?|correctional|jail|behind\s+bars)\b/i.test(combined)) {
+  if (/\b(prison|incarc[ae]rated|incacerated|inmates?|correctional|jail|behind\s+bars|re[- ]?entry)\b/i.test(combined)) {
     audienceCategory = "PRISON_MINISTRY";
     audienceLabel = "incarcerated individuals in a prison chapel congregation";
   } else if (/\b(youth|teenagers?|teens?|high\s+school|college|students?|young\s+adults?)\b/i.test(combined)) {
@@ -206,9 +206,13 @@ export function parseSermonRequestSpec(
     audienceCategory === "FUNERAL" ||
     /\b(does\s+not\s+guarantee|immediate\s+physical\s+release|prosperity|earthly\s+promotion|wealth)\b/i.test(combined);
 
-  const topic =
-    title ||
-    (fullPrompt.match(/\b(?:based\s+on|on|about)\s+([^.,;\n]{4,70})/i)?.[1]?.trim() ?? "Biblical Exposition");
+  const cleanedTopicCandidate = fullPrompt
+    .replace(/\bGeneses\b/gi, "Genesis")
+    .replace(/\bincacerated\b/gi, "incarcerated")
+    .match(/\b(?:based\s+on|about|on|for)\s+([^.,;\n]{4,75})/i)?.[1]
+    ?.replace(/^(?:a\s+download\s+(?:for|of)\s+)/i, "")
+    .trim();
+  const topic = title || (cleanedTopicCandidate && cleanedTopicCandidate.length >= 4 ? cleanedTopicCandidate : "Biblical Exposition");
 
   return {
     requested,
@@ -480,8 +484,9 @@ export async function generateDedicatedSermon(params: {
     "4. Include vivid, grounded practical illustrations and EXPLICITLY label hypothetical scenarios (e.g., **[Hypothetical Illustration]**) so they are never confused with factual personal testimonies.",
     "5. Include explicit **[Transition]** cues between every major movement and **[Congregation Engagement Question]** prompts for oral interaction and reflection.",
     "6. Keep theology faithful and sober: distinguish biblical facts from historical estimates or disputed denominational views; NEVER promise guaranteed earthly wealth, immediate physical release, or instant promotion as a reward for faithfulness.",
+    "7. NEVER write a fake 'Downloadable Version' section instructing the user to copy/paste text into a word processor or save as PDF; real binary files are generated and attached automatically by NOCTIS-ARTIFACT-001.",
     buildAudiencePreachingGuidance(spec),
-    needsNonEnglish ? `7. Write the entire sermon fluently in ${language}.` : "",
+    needsNonEnglish ? `8. Write the entire sermon fluently in ${language}.` : "",
   ]
     .filter(Boolean)
     .join("\n");

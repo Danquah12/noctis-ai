@@ -1814,7 +1814,12 @@ export async function attachUniversalArtifactsToReply(params: {
   const routeStampRe = /\n?<!--\s*noctis-route:[\s\S]*?-->\s*$/;
   const routeStampMatch = params.replyText.match(routeStampRe);
   const routeStamp = routeStampMatch ? routeStampMatch[0] : "";
-  const bodyWithoutStamp = routeStamp ? params.replyText.slice(0, params.replyText.length - routeStamp.length) : params.replyText;
+  const bodyWithoutStampRaw = routeStamp ? params.replyText.slice(0, params.replyText.length - routeStamp.length) : params.replyText;
+  // Remove any hallucinated copy-paste PDF/Word instructions or internal Bible API export notes before building/attaching real binaries
+  const bodyWithoutStamp = bodyWithoutStampRaw
+    .replace(/(?:^|\n)(?:#{1,4}\s*|\*{1,2})?Downloadable Version(?:\*{1,2})?\s*\n+(?:Copy the full [\s\S]{0,420}?\.(?:\s*\n|$)|Save (?:this|the)[\s\S]{0,240}?\.(?:\s*\n|$))/gi, "\n")
+    .replace(/\n{0,2}>\s*\*\*Printable Pulpit Export \(`NOCTIS-SERMON-001`\):\*\*[^\n]*/gi, "")
+    .trimEnd();
   const cleanBodyForArtifact = stripInternalReasoning(bodyWithoutStamp) || bodyWithoutStamp;
 
   const { artifacts } = await generateAndStoreArtifacts({

@@ -10,6 +10,14 @@ import {
 import { classifyNoctisIntent } from "./noctis-intent-router.server.ts";
 import { executeVerifiedCyberQuery, isComplexCyberRmfAssessmentPrompt } from "./noctis-cyber-verifier.server.ts";
 import { runDeterministicScienceSuite } from "./noctis-science-verifier.server.ts";
+import { resolveFollowUpContext } from "./noctis-followup-resolver.ts";
+import { recallTrainedAnswer } from "./noctis-train.server.ts";
+import { parseArtifactSpecification } from "./noctis-artifact-spec.ts";
+import { attachUniversalArtifactsToReply } from "./noctis-artifact-store.server.ts";
+import { decomposeBibleRequest } from "./noctis-bible-operations.ts";
+import { extractBibleIntakeSchema, resolveCanonicalBookFuzzy } from "./noctis-bible-intake.ts";
+import { parseSermonRequestSpec } from "./noctis-bible-sermon-engine.server.ts";
+import { isCyberSecurityReport } from "./noctis-plain-language.ts";
 
 describe("Noctis Universal Platform Schema & First-Try Unseen-Question Intelligence", () => {
   it("normalizes written number-words and mixed °C / °F / K temperatures cleanly across STEM & Carnot physics", () => {
@@ -94,5 +102,112 @@ describe("Noctis Universal Platform Schema & First-Try Unseen-Question Intellige
     assert.equal(classifySemanticDomainFallback("Write a short story about two friends hiking in the mountains."), null);
     assert.equal(classifySemanticDomainFallback("Build a responsive landing page website for a coffee shop in React."), null);
     assert.equal(classifySemanticDomainFallback("Implement quicksort cleanly in Python with unit tests."), null);
+  });
+
+  it("detects multi-turn meta/checklist/summary follow-ups across engines and blocks trained-pair cross-chat leakage", () => {
+    const sermonAssistantTurn = [
+      "# Walking with God in a Broken World: Noah's Ark and the Hope of Redemption",
+      "Noah walked with God in a corrupt generation (Genesis 6:9 KJV).",
+      "For those incarcerated today, this storm is not wasted — trust God inside the ark of Christ.",
+    ].join("\n\n");
+
+    const turnsTurn2 = [
+      { role: "user" as const, content: "/bible MAKE sermon about Noah and the ark for those incarcerated" },
+      { role: "assistant" as const, content: sermonAssistantTurn },
+      {
+        role: "user" as const,
+        content: "Summarize your answer in 3 simple everyday sentences and give me the single most important takeaway.",
+      },
+    ];
+    const followUp2 = resolveFollowUpContext(turnsTurn2, turnsTurn2[2]!.content);
+    assert.equal(followUp2.isFollowUp, true);
+    assert.equal(followUp2.relation, "depth_or_format_shift");
+
+    const turnsTurn3 = [
+      ...turnsTurn2.slice(0, 2),
+      turnsTurn2[2]!,
+      { role: "assistant" as const, content: "1. Noah stayed faithful. 2. Prison can be a season of renewal. 3. Takeaway: walk with God daily." },
+      {
+        role: "user" as const,
+        content: "Turn this response into a simple, numbered step-by-step action checklist showing exactly what to do first, second, and third.",
+      },
+    ];
+    const followUp3 = resolveFollowUpContext(turnsTurn3, turnsTurn3[4]!.content);
+    assert.equal(followUp3.isFollowUp, true);
+    assert.equal(followUp3.relation, "depth_or_format_shift");
+
+    // Never recall unrelated trained answers (like automotive engine misfire) on meta-conversational follow-ups
+    assert.equal(
+      recallTrainedAnswer("Summarize your answer in 3 simple everyday sentences and give me the single most important takeaway."),
+      null,
+    );
+    assert.equal(
+      recallTrainedAnswer("Turn this response into a simple, numbered step-by-step action checklist showing exactly what to do first, second, and third."),
+      null,
+    );
+  });
+
+  it("triggers real downloadable binary artifacts for natural 'and a download' phrasing and strips fake copy-paste boilerplate", async () => {
+    const prompt =
+      "/bible MAKE sermon and a download for Geneses about Noah and the ark and how it applies to those who have been incacerated";
+    const spec = parseArtifactSpecification(prompt, "BIBLE_THEOLOGY");
+    assert.equal(spec.shouldGenerateArtifact, true);
+    assert.ok(spec.artifact.formats.includes("docx"));
+    assert.ok(spec.artifact.formats.includes("pdf"));
+    assert.equal(spec.artifact.template, "sermon");
+    assert.doesNotMatch(spec.artifact.title, /download/i);
+
+    const legalSpec = parseArtifactSpecification("Prepare a legal compliance memo and a download for counsel.");
+    assert.equal(legalSpec.shouldGenerateArtifact, true);
+
+    const fakeLlmReply = [
+      "# Walking in the Ark: Hope Inside Prison Walls",
+      "",
+      "Genesis 6:9 (KJV) reminds us that Noah walked with God.",
+      "",
+      "### Downloadable Version",
+      "Copy the full sermon text above into a word processor or notes app and save it as a PDF titled Noah_Ark_Sermon.pdf.",
+      "",
+      `<!-- noctis-route:{"routeId":"bible","label":"Bible · Exegesis & Study","confidence":99,"override":true,"targetPanel":"bible"} -->`,
+    ].join("\n");
+
+    const wrapped = await attachUniversalArtifactsToReply({
+      prompt,
+      replyText: fakeLlmReply,
+      domainHint: "Bible · Exegesis & Study",
+    });
+    assert.ok(wrapped.artifacts.length >= 2);
+    assert.doesNotMatch(wrapped.text, /Copy the full sermon text above into a word processor/i);
+    assert.match(wrapped.text, /<!--\s*noctis-artifacts:\[/);
+    assert.match(wrapped.text, /\[Download\]\(\/api\/artifacts\/ART-/);
+  });
+
+  it("resolves misspelled 'Geneses', 'incacerated', 'MAKE sermon', and 'Noah and the ark' narratives cleanly", () => {
+    const q = "MAKE sermon and a download for Geneses about Noah and the ark and how it applies to those who have been incacerated";
+    assert.equal(resolveCanonicalBookFuzzy("Geneses").book?.name, "Genesis");
+
+    const intake = extractBibleIntakeSchema(q);
+    assert.equal(intake.audience, "PRISON_MINISTRY");
+    assert.equal(intake.intentCategory, "SERMON_OR_MINISTRY");
+
+    const decomp = decomposeBibleRequest(q);
+    assert.equal(decomp.isStandaloneSermon, true);
+    assert.equal(decomp.primaryOperation, "SERMON_GENERATION");
+    assert.ok(decomp.allAnchorRefs.some((r) => r.book?.code === "GEN" && r.chapter === 6));
+
+    const sermonSpec = parseSermonRequestSpec(q, null, { isStandaloneSermon: true });
+    assert.equal(sermonSpec.requested, true);
+    assert.equal(sermonSpec.audienceCategory, "PRISON_MINISTRY");
+  });
+
+  it("does not misclassify pastoral/general prose with single words like 'vulnerable' as a cybersecurity CVE report", () => {
+    assert.equal(
+      isCyberSecurityReport("When people behind bars feel vulnerable and isolated, Genesis 6 shows God builds an ark of mercy."),
+      false,
+    );
+    assert.equal(
+      isCyberSecurityReport("CVE-2024-3094 has CVSS 10.0 CRITICAL and CISA KEV listing; patch liblzma immediately."),
+      true,
+    );
   });
 });

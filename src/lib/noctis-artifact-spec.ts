@@ -201,11 +201,13 @@ function extractCleanTitle(prompt: string, domain: string, kind: NoctisArtifactS
   if (quoted?.[1]) return quoted[1].trim();
 
   const onMatch = prompt.match(
-    /(?:report|letter|sermon|presentation|deck|spreadsheet|workbook|register|calculator|diagram|curriculum|plan|dashboard|board|application|document|bundle)\s+(?:on|about|for|of|covering)\s+([^.,;\n]{3,75})/i,
+    /(?:report|letter|sermon|presentation|deck|spreadsheet|workbook|register|calculator|diagram|curriculum|plan|dashboard|board|application|document|bundle)(?:\s+and\s+(?:a\s+)?download)?\s+(?:on|about|for|of|covering)\s+([^.,;\n]{3,85})/i,
   );
   if (onMatch?.[1]) {
     const raw = onMatch[1]
-      .replace(/\b(with|and\s+make\s+it|in\s+(?:word|pdf|excel|powerpoint|html|svg)|as\s+(?:a|an)?\s*(?:docx|pdf|pptx|xlsx|csv|zip))\b[\s\S]*$/i, "")
+      .replace(/\bGeneses\b/gi, "Genesis")
+      .replace(/\bincacerated\b/gi, "incarcerated")
+      .replace(/\b(with|and\s+make\s+it|and\s+how\s+it\s+applies[\s\S]*|in\s+(?:word|pdf|excel|powerpoint|html|svg)|as\s+(?:a|an)?\s*(?:docx|pdf|pptx|xlsx|csv|zip))\b[\s\S]*$/i, "")
       .trim();
     if (raw.length >= 3) {
       return raw.charAt(0).toUpperCase() + raw.slice(1);
@@ -366,7 +368,10 @@ export function parseArtifactSpecification(prompt: string, defaultDomain?: strin
   const wantsXml = /\b(export\s+(?:to\s+|as\s+)?xml|downloadable\s+xml)\b/i.test(q);
   const wantsMd = /\b(export\s+(?:to\s+|as\s+)?markdown|downloadable\s+markdown|\.md\s+file)\b/i.test(q);
   const wantsRtf = /\b(\.?rtf\s+file|rich\s+text\s+format)\b/i.test(q);
-  const wantsDownload = /\b(downloadable|make\s+it\s+downloadable|export|generate\s+(?:a|an|the|actual)?\s*(?:downloadable\s+)?(?:file|document|report|workbook|presentation|package|pptx|docx|pdf)|create\s+(?:a|an)\s+(?:actual\s+)?(?:downloadable|word|pdf|powerpoint|excel|zip))\b/i.test(q);
+  const wantsDownload =
+    /\b(downloadable|make\s+it\s+downloadable|export|generate\s+(?:a|an|the|actual)?\s*(?:downloadable\s+)?(?:file|document|report|workbook|presentation|package|pptx|docx|pdf)|create\s+(?:a|an)\s+(?:actual\s+)?(?:downloadable|word|pdf|powerpoint|excel|zip)|(?:a|an|the|and|with)\s+download\b|for\s+download\b|download\s+(?:file|version|link|bundle|package|for|of|as)\b|(?:make|create|prepare|build|generate|give\s+me)\s+(?:a|an|the|it)?\s*(?:[\w'-]+\s+){0,4}download)\b/i.test(
+      q,
+    );
   const wantsDiagram = !wantsPptx && /\b(architecture\s+diagram|network\s+architecture\s+diagram|flowchart|draw\s+a\s+(?:diagram|flowchart))\b/i.test(q);
 
   const presentationSpec = extractDirectPresentationSpec(q, wantsPptx);

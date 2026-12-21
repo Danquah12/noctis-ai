@@ -315,7 +315,7 @@ export function extractBibleIntakeSchema(question: string): BibleIntakeSchema {
   const { requestedPublic, requestedRestricted, wantsComparison } = detectRequestedTranslations(q);
 
   let audience: BibleIntakeSchema["audience"] = "GENERAL_CONGREGATION";
-  if (/\b(?:prison|jail|inmates?|incarcerated|correctional|behind\s+bars)\b/i.test(q)) audience = "PRISON_MINISTRY";
+  if (/\b(?:prison|jail|inmates?|incarc[ae]rated|incacerated|correctional|behind\s+bars|re[- ]?entry)\b/i.test(q)) audience = "PRISON_MINISTRY";
   else if (/\b(?:youth|teens?|teenagers?|students?|college|young\s+adults?)\b/i.test(q)) audience = "YOUTH_MINISTRY";
   else if (/\b(?:funeral|memorial|grief|bereaved)\b/i.test(q)) audience = "FUNERAL";
   else if (/\b(?:revival|crusade|awakening)\b/i.test(q)) audience = "REVIVAL";

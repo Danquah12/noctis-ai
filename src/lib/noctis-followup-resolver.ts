@@ -564,6 +564,11 @@ function hasAnaphoricPronoun(question: string): boolean {
     return true;
   }
 
+  // Explicit meta-conversational references to the preceding assistant message / generated artifact
+  if (hasMetaResponseReference(withoutDummyIt)) {
+    return true;
+  }
+
   // Demonstrative "that" / "this" (not relative clause "function that ..." or "this error: ...")
   if (
     /\b(?:about|explain|compare|verify|check|fix|patch|refactor|summarize|summarise|expand|revise|audit|apply|convert|turn|put|format|translate|in|on|for|with|from|to|is|was|does|can|will|why\s+is|how\s+does|what\s+does|what\s+if)\s+(?:that|this)\b(?![\s\w]{0,20}:)/i.test(
@@ -578,6 +583,17 @@ function hasAnaphoricPronoun(question: string): boolean {
   }
 
   return false;
+}
+
+function hasMetaResponseReference(text: string): boolean {
+  return (
+    /\b(?:your|the|this|that)\s+(?:answer|response|reply|output|explanation|summary|sermon|report|analysis|table|list|outline|checklist|draft|artifact|message|lesson)\b/i.test(
+      text,
+    ) ||
+    /\bwhat\s+you\s+(?:just\s+)?(?:said|wrote|shared|generated|answered|explained|listed|covered)\b/i.test(
+      text,
+    )
+  );
 }
 
 function hasSubstantiveUnrelatedTopic(
@@ -599,16 +615,20 @@ function hasSubstantiveUnrelatedTopic(
   }
 
   if (currentDomain !== "general" && priorDomain !== "general" && currentDomain !== priorDomain) {
-    if (!/\b(it|its|that|this|they|them|based\s+on\s+that|for\s+this|in\s+that\s+case)\b/i.test(question)) {
+    if (
+      !/\b(it|its|that|this|they|them|based\s+on\s+that|for\s+this|in\s+that\s+case)\b/i.test(question) &&
+      !hasAnaphoricPronoun(question)
+    ) {
       return true;
     }
   }
 
   if (
-    question.length < 160 &&
-    /\b(?:for|of|with|about|to|from|patch|fix|verify|test|tests|cases|refactor|optimize|update|in|on)\s+(?:it|that|this|those|them)\b/i.test(
-      question,
-    )
+    (question.length < 220 && hasMetaResponseReference(question)) ||
+    (question.length < 160 &&
+      /\b(?:for|of|with|about|to|from|patch|fix|verify|test|tests|cases|refactor|optimize|update|in|on)\s+(?:it|that|this|those|them)\b/i.test(
+        question,
+      ))
   ) {
     return false;
   }
@@ -861,9 +881,11 @@ export function resolveFollowUpContext(
   // Prevents multi-line, long (>=160 chars), or cross-domain standalone pasted questions on Turn 2+
   // from being falsely hijacked by "Step 1 / Section 2 / Phase 1", "markdown table", or incidental pronouns ("it", "they", "both").
   const hasExplicitPriorTurnReference =
-    /^(?:now\s+(?:compare|make|turn|put|convert|format|rewrite|summarize|simplify|calculate|recalculate|draw|diagram|redesign|revise)|(?:please\s+)?(?:expand|elaborate|unpack|dive\s+into)\s+(?:on\s+)?(?:point|step|item|section|phase|layer|stage|option|recommendation|#)|tell\s+me\s+more\s+about\s+(?:the\s+last|point|step|item|it|that|this)|based\s+on\s+(?:that|this|the\s+above|your\s+previous)|in\s+(?:your|the)\s+(?:previous|above|prior|last)\s+(?:answer|response|report|output)|for\s+(?:this|that)\s+same\b|what\s+if\s+(?:his|her|their|we\s+(?:have|had|scale|enlarge|change|hold|use|double|halve))|switch\s+(?:it|the\s+\w+)\s+to\b|add\s+unit\s+tests\b|how\s+do\s+(?:we|i|assessors)\s+(?:patch|fix|verify|test)\s+(?:it|that|this|those|them)\b|what\s+(?:artifacts|evidence)\s+do\s+we\b|compare\s+it\s+with\b|write\s+(?:a|an)\s+[a-z0-9+#.-]+\s+(?:example|implementation|script|test|function)\s+for\s+(?:it|that|this)\b)/i.test(
+    /^(?:now\s+(?:compare|make|turn|put|convert|format|rewrite|summarize|simplify|calculate|recalculate|draw|diagram|redesign|revise)|(?:please\s+|now\s+)?(?:summarize|summarise|simplify|condense|turn|convert|put|format|rewrite|explain)\s+(?:it|that|this|(?:your|the|this|that)\s+(?:answer|response|reply|output|explanation|summary|sermon|report|analysis|message))|(?:please\s+)?(?:expand|elaborate|unpack|dive\s+into)\s+(?:on\s+)?(?:point|step|item|section|phase|layer|stage|option|recommendation|#)|tell\s+me\s+more\s+about\s+(?:the\s+last|point|step|item|it|that|this)|based\s+on\s+(?:that|this|the\s+above|your\s+previous)|in\s+(?:your|the)\s+(?:previous|above|prior|last)\s+(?:answer|response|report|output)|for\s+(?:this|that)\s+same\b|what\s+if\s+(?:his|her|their|we\s+(?:have|had|scale|enlarge|change|hold|use|double|halve))|switch\s+(?:it|the\s+\w+)\s+to\b|add\s+unit\s+tests\b|how\s+do\s+(?:we|i|assessors)\s+(?:patch|fix|verify|test)\s+(?:it|that|this|those|them)\b|what\s+(?:artifacts|evidence)\s+do\s+we\b|compare\s+it\s+with\b|write\s+(?:a|an)\s+[a-z0-9+#.-]+\s+(?:example|implementation|script|test|function)\s+for\s+(?:it|that|this)\b)/i.test(
       cleanCurrent,
-    );
+    ) ||
+    (cleanCurrent.length < 220 &&
+      /\b(?:your|this|that|the)\s+(?:answer|response|reply|output|sermon|explanation|summary)\b/i.test(cleanCurrent));
 
   const nonEmptyLineCount = cleanCurrent.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
   const isCrossDomainStandalone =
@@ -989,13 +1011,13 @@ export function resolveFollowUpContext(
   ) {
     relation = "what_if_parameter_shift";
   } else if (
-    /^(?:now\s+)?(?:make\s+(?:it|that|this)\s+|explain\s+(?:it|that|this)\s+|turn\s+(?:it|that|this)\s+into|put\s+(?:it|that|this)\s+(?:in|into)|convert\s+(?:it|that|this)\s+(?:to|into)|format\s+(?:it|that|this)\s+as|rewrite\s+(?:it|that|this)|summarize\s+(?:it|that|this)|simplify\s+(?:it|that|this)|write\s+(?:a|an)\s+[a-z0-9+#.-]+\s+(?:example|implementation|script|test|function)\s+for\s+(?:it|that|this)|give\s+me\s+(?:a\s+|an\s+)?(?:example|checklist|table|diagram)\s+(?:for|of)\s+(?:it|that|this))/i.test(
+    /^(?:please\s+|now\s+)?(?:(?:make|explain|turn|put|convert|format|rewrite|summarize|summarise|simplify|condense|expand|extract|distill)\s+(?:it|that|this|(?:your|the|this|that)\s+(?:answer|response|reply|output|explanation|summary|sermon|report|analysis|message))|write\s+(?:a|an)\s+[a-z0-9+#.-]+\s+(?:example|implementation|script|test|function)\s+for\s+(?:it|that|this)|give\s+me\s+(?:a\s+|an\s+)?(?:example|checklist|table|diagram)\s+(?:for|of)\s+(?:it|that|this))/i.test(
       cleanCurrent,
     ) ||
-    (/\b(?:simpler|plain\s+language|eli5|more\s+concise|shorter|go\s+deeper|more\s+technical|step\s+by\s+step|(?:in|into|as)\s+(?:a|an)\s+(?:[a-z0-9-]+\s+){0,3}(?:markdown\s+)?table|bullet\s+points?|checklist|mermaid\s+diagram)\b/i.test(
+    (/\b(?:simpler|plain\s+language|everyday\s+(?:english|words|sentences)|eli5|more\s+concise|shorter|go\s+deeper|more\s+technical|step[- ]by[- ]step|(?:in|into|as)\s+(?:a|an)\s+(?:[a-z0-9-]+\s+){0,3}(?:markdown\s+)?table|bullet\s+points?|checklist|mermaid\s+diagram|key\s+takeaway)\b/i.test(
       cleanCurrent,
     ) &&
-      (cleanCurrent.split(/\s+/).length <= 16 ||
+      (cleanCurrent.split(/\s+/).length <= 32 ||
         (hasAnaphoricPronoun(cleanCurrent) &&
           !hasSubstantiveUnrelatedTopic(cleanCurrent, priorContextSample, baseEntities, priorEntities, baseDomain, priorDomain))))
   ) {

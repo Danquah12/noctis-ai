@@ -90,7 +90,18 @@ export const askNoctis = createServerFn({ method: "POST" })
     } catch {
       baked = "";
     }
-    return vibeReply(data.turns, baked, { desk: data.desk, think: data.think, code: data.code, plainRewrite: data.plainRewrite, skill: data.skill, depth: data.depth, level: data.level, context: data.context, language: data.language, country: data.country, engine: data.engine, brain: data.brain });
+    const reply = await vibeReply(data.turns, baked, { desk: data.desk, think: data.think, code: data.code, plainRewrite: data.plainRewrite, skill: data.skill, depth: data.depth, level: data.level, context: data.context, language: data.language, country: data.country, engine: data.engine, brain: data.brain });
+    if ("text" in reply) {
+      const latestPrompt = [...data.turns].reverse().find((t) => t.role === "user")?.content || "";
+      const { attachUniversalArtifactsToReply } = await import("@/lib/noctis-artifact-store.server");
+      const wrapped = await attachUniversalArtifactsToReply({
+        prompt: latestPrompt,
+        replyText: reply.text,
+        domainHint: resolveNoctisEngine(data.engine).name,
+      });
+      return { text: wrapped.text, artifacts: wrapped.artifacts };
+    }
+    return reply;
   });
 
 async function bakedKey() {

@@ -3,12 +3,19 @@
  * into clear everyday language for non-technical readers.
  */
 
-const CYBER_SIGNAL_RE =
-  /\b(?:CVE-\d{4}-\d{4,7}|zero[-\s]?day|0[-\s]?day|CVSS|EPSS|CISA\s+KEV|KEV\s+catalog|ransomware|malware|phishing|botnet|trojan|backdoor|spyware|rootkit|keylogger|remote code execution|RCE|authentication bypass|privilege escalation|sql injection|cross-site scripting|buffer overflow|heap overflow|use-after-free|command injection|path traversal|memory corruption|vulnerability|vulnerabilities|vulnerable|exploit(?:ed|ation|able)?|threat actor|threat campaign|compromise assessment|patch acquisition|security advisory|affected target|remediation steps)\b/i;
+const STRONG_CYBER_ANCHOR_RE =
+  /\b(?:CVE-\d{4}-\d{4,7}|zero[-\s]?day\s+(?:exploit|vulnerabilit(?:y|ies)|patch|attack|flaw|threat)|0[-\s]?day\s+(?:exploit|vulnerabilit(?:y|ies)|patch|attack)|CVSS(?:\s+v?\d|\s+base\s+score)?|EPSS|CISA\s+KEV|KEV\s+catalog|ransomware|remote\s+code\s+execution|authentication\s+bypass|privilege\s+escalation|sql\s+injection|cross-site\s+scripting|buffer\s+overflow|heap\s+overflow|use-after-free|command\s+injection|path\s+traversal|memory\s+corruption|compromise\s+assessment|patch\s+acquisition)\b/i;
+
+const SECONDARY_CYBER_TERMS_RE =
+  /\b(?:malware|phishing|botnet|trojan|backdoor|spyware|rootkit|keylogger|RCE|vulnerabilit(?:y|ies)|vulnerable|exploit(?:ed|ation|able)?|threat\s+actor|threat\s+campaign|security\s+advisory|affected\s+target|remediation\s+steps)\b/gi;
 
 export function isCyberSecurityReport(raw: string): boolean {
   const txt = String(raw ?? "").replace(/<!--[\s\S]*?-->/g, " ");
-  return CYBER_SIGNAL_RE.test(txt);
+  if (STRONG_CYBER_ANCHOR_RE.test(txt)) return true;
+  const distinctMatches = new Set(
+    (txt.match(SECONDARY_CYBER_TERMS_RE) || []).map((term) => term.toLowerCase()),
+  );
+  return distinctMatches.size >= 3;
 }
 
 export function buildPlainLanguagePrompt(rawAnswer: string): string {

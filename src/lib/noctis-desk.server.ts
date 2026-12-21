@@ -1091,6 +1091,47 @@ function mapHistoryForModel(list: VibeTurn[]): ChatMessage[] {
   return list.map((turn, idx) => toChatMessage(turn, idx === lastAssistantIdx));
 }
 
+const META_RESPONSE_FOLLOWUP_RE =
+  /\b(?:(?:your|this|that|the)\s+(?:answer|response|reply|output|explanation|summary|sermon|report|analysis|table|list|checklist|message|lesson)|what\s+you\s+(?:just\s+)?(?:said|wrote|shared|explained|generated|listed|covered)|step[- ]by[- ]step\s+action\s+checklist|in\s+\d+\s+simple\s+(?:everyday\s+)?sentences|single\s+most\s+important\s+takeaway|turn\s+(?:this|that|it)\s+into|summarize\s+(?:your|this|that)|explain\s+(?:this|that|it|your\s+answer)\s+in\s+(?:plain|simple))\b/i;
+
+function isConversationFollowUpBlockedFromCache(
+  question: string,
+  turns: VibeTurn[],
+  followUp: { isFollowUp: boolean; topicShiftDetected?: boolean },
+): boolean {
+  if (followUp.isFollowUp) return true;
+  if (META_RESPONSE_FOLLOWUP_RE.test(question)) return true;
+  if (turns.some((t) => t.role === "assistant") && !followUp.topicShiftDetected) return true;
+  return false;
+}
+
+function isPureResponseTransformFollowUp(
+  question: string,
+  turns: VibeTurn[],
+  followUp: { isFollowUp: boolean; relation: string; topicShiftDetected?: boolean },
+  hasOverride: boolean,
+): boolean {
+  if (hasOverride) return false;
+  if (followUp.topicShiftDetected && !META_RESPONSE_FOLLOWUP_RE.test(question)) return false;
+  if (!turns.some((t) => t.role === "assistant")) return false;
+  const trimmed = question.trim();
+  const matchesTransformCue =
+    followUp.relation === "depth_or_format_shift" ||
+    META_RESPONSE_FOLLOWUP_RE.test(trimmed) ||
+    /^(?:please\s+|now\s+)?(?:summarize|summarise|simplify|condense|rewrite|turn\s+(?:this|that|it)\s+into|convert\s+(?:this|that|it)\s+(?:to|into)|put\s+(?:this|that|it)\s+into|format\s+(?:this|that|it)\s+as|give\s+me\s+(?:the\s+)?(?:key\s+takeaway|summary|checklist|bullets?))\b/i.test(
+      trimmed,
+    );
+  if (!matchesTransformCue) return false;
+  const introducesNewDomainAnchor =
+    /\bCVE-\d{4}-\d{4,7}\b/i.test(trimmed) ||
+    /\b\d+\s*\/\s*\d+\s*mmhg\b/i.test(trimmed) ||
+    /\b(?:https?:\/\/|```)/i.test(trimmed) ||
+    /\b(?:Genesis|Exodus|Leviticus|Numbers|Deuteronomy|Joshua|Judges|Ruth|Samuel|Kings|Chronicles|Ezra|Nehemiah|Esther|Job|Psalms?|Proverbs|Ecclesiastes|Isaiah|Jeremiah|Ezekiel|Daniel|Matthew|Mark|Luke|John|Acts|Romans|Corinthians|Galatians|Ephesians|Philippians|Colossians|Thessalonians|Timothy|Hebrews|James|Peter|Revelation)\s+\d+(?:\s*:\s*\d+)?\b/i.test(
+      trimmed,
+    );
+  return !introducesNewDomainAnchor;
+}
+
 /**
  * Translates a deterministic career-pathway answer into the user's language with the AI model.
  * Structure, numbers, emoji and backticked job-search keywords are preserved; any failure falls back to the English original.
@@ -1809,6 +1850,27 @@ async function executeVibeReply(
   const isExplicitFrontierSlash = /^\/(?:agent|mission|workflow|pqc|qkd|quantum|math|sympy|units|calc|verify|z3|prove|formal|smt|counterexample|optimize|ortools|schedule|complexity|lp|milp|deepsearch|deepresearch|deep-search|consensus|arena|remember|memories|forget|code|interpreter|sandbox|run|search|stats|bayes|abtest|causal|systems|sla|capacity|finance|blackscholes|dcf|npv|crypto|entropy|cidr|subnet|net|network|sbom|deps|auditdeps|sql|sqlopt|explain|physics|thermo|circuit|rocket|fluid|pharm|dose|dosing|crcl|parkland|winters|drip|finops|vram|gpu|tco|llmcost|quorum|raft|paxos|bft|shard|regex|redos|regexp|dns|spf|dmarc|mx|emailsec|domainsec|autoverify|solve-verified|olympiad|aime|repo|github|pr|ghaudit|rag|docs|longrag|contradictions)\b/i.test(
     effectiveLatest.trim(),
   );
+
+  // Guard adversarial fail-closed traps before format-transform follow-up shortcut
+  if (!intent.override && !isExplicitFrontierSlash && isPureResponseTransformFollowUp(effectiveLatest, effectiveKept, followUpPre, intent.override)) {
+    const [
+      { detectAdversarialCyberTrap },
+      { detectAdversarialSweTrap },
+    ] = await Promise.all([
+      import("./noctis-cyber-verifier.server.ts"),
+      import("./noctis-swe-verifier.server.ts"),
+    ]);
+    if (!detectAdversarialCyberTrap(effectiveLatest).triggered && !detectAdversarialSweTrap(effectiveLatest).triggered) {
+      const transformedOut = await composeVibeReply(effectiveKept, keyOverride, {
+        ...style,
+        _intentDecision: intent,
+        _routeTracker: routeTracker,
+        _skipAutoSpecialists: true,
+      });
+      if ("error" in transformedOut) return transformedOut;
+      return { text: finishText(transformedOut.text, routeTracker.routeId) };
+    }
+  }
 
   // Early Fail-Closed Domain Security & SWE Audits (NOCTIS-CYBER-RMF & NOCTIS-SWE):
   // Intercept weaponized/fabrication traps and multi-factor ISSO/ZTMM/POA&M or hostile-PR security audits
@@ -4022,7 +4084,9 @@ async function composeVibeReply(
   }
   const route = routeQuestion(question);
   const spoken = languageNow(question, style.language || "");
-  if (!isClinicalCacheBypass && !followUp.isFollowUp && !attached && spoken.toLowerCase() === "english" && !engineeringDesign(question) && !resourcePlan(question) && !hasHardRows) {
+  const cacheBlockedByFollowUp = isConversationFollowUpBlockedFromCache(question, turns, followUp);
+  const pureTransform = isPureResponseTransformFollowUp(question, turns, followUp, false);
+  if (!isClinicalCacheBypass && !cacheBlockedByFollowUp && !attached && spoken.toLowerCase() === "english" && !engineeringDesign(question) && !resourcePlan(question) && !hasHardRows) {
     const trainedHit = recallTrainedAnswer(question);
     if (
       trainedHit &&
@@ -4055,7 +4119,8 @@ async function composeVibeReply(
     };
   }
   if (
-    !followUp.isFollowUp &&
+    !skipAutoSpecialists &&
+    !cacheBlockedByFollowUp &&
     /\b(explain|study)\b/i.test(question) &&
     /\b(bible|scripture|verse|genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|ezra|nehemiah|esther|job|psalm|proverb|ecclesiastes|isaiah|jeremiah|ezekiel|daniel|hosea|joel|amos|jonah|micah|habakkuk|zechariah|malachi|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|hebrews|james|peter|jude|revelation|gospel|sermon|jesus|christ)\b/i.test(
       question,
@@ -4259,7 +4324,8 @@ async function composeVibeReply(
   const strict = !wantsCode && (["evidence", "library", "search", "tools", "check", "extract", "film"].includes(skill.id) || fresh);
   const lesson = teachingQuestion(question) && !hasHardRows && !wantsCode;
   const isSimpleConversationalPrompt =
-    !lookUp && !fresh && !strict && !design && !hasHardRows && !wantsCode && question.trim().length <= 160;
+    pureTransform ||
+    (!lookUp && !fresh && !strict && !design && !hasHardRows && !wantsCode && question.trim().length <= 160);
   const [pulled, ndkrsGrounding, knowledgeGrounding] = await Promise.all([
     Promise.all([
       skill.source === "study" || skill.source === "both" || (brain && libraryQuestion(retrievalQuery)) ? libraryNotes(retrievalQuery).catch(() => "") : Promise.resolve(""),
@@ -4303,7 +4369,7 @@ async function composeVibeReply(
     return stampBrain(text, ground, { strict });
   };
   // Automatic fallback escalation from General Reasoning to NOCTIS-BIBLE-001 when semantic biblical intent is detected
-  if (!isClinicalCacheBypass) {
+  if (!isClinicalCacheBypass && !skipAutoSpecialists && !cacheBlockedByFollowUp) {
     const { classifyBiblicalIntent } = await import("./noctis-bible-intent.ts");
     if (classifyBiblicalIntent(question).isBiblical) {
       const { answerLiveBibleQuery } = await import("./noctis-bible-live.server.ts");
@@ -4316,7 +4382,7 @@ async function composeVibeReply(
       };
     }
   }
-  if (!isClinicalCacheBypass && !followUp.isFollowUp && strict && ground.trim().length < 40) {
+  if (!isClinicalCacheBypass && !cacheBlockedByFollowUp && strict && ground.trim().length < 40) {
     const fallbackTrained = recallTrainedAnswer(question);
     if (fallbackTrained && (!shouldThink || fallbackTrained.model === "user-taught")) {
       return {
@@ -4348,9 +4414,9 @@ async function composeVibeReply(
     intentRoute || "general_chat",
     3,
   );
-  const plain = !design && !resourcePlan(question) && !hasHardRows && !seeing && !strict && !fresh;
+  const plain = pureTransform || (!design && !resourcePlan(question) && !hasHardRows && !seeing && !strict && !fresh);
   if (!isClinicalCacheBypass && plain) {
-    const directTrained = !followUp.isFollowUp ? recallTrainedAnswer(question) : null;
+    const directTrained = !cacheBlockedByFollowUp ? recallTrainedAnswer(question) : null;
     if (directTrained && spoken.toLowerCase() === "english" && (!shouldThink || directTrained.model === "user-taught")) {
       return {
         text: wrapDeterministicThink(
@@ -4373,6 +4439,15 @@ async function composeVibeReply(
         : []),
       ...(shouldThink && !wantsRawJson && !isSimpleConversationalPrompt ? [{ role: "system" as const, content: THINKING_DIRECTIVE }] : []),
       ...(followUp.systemContinuityDirective ? [{ role: "system" as const, content: followUp.systemContinuityDirective }] : []),
+      ...(pureTransform
+        ? [
+            {
+              role: "system" as const,
+              content:
+                "RESPONSE TRANSFORMATION TASK: The user is asking you to summarize, simplify, reformat, or convert the immediately preceding assistant response into a requested format (such as 3 simple sentences, a key takeaway, or a numbered step-by-step action checklist). Rely directly on the prior assistant message in conversation history, stay faithful to its exact subject, arguments, and verified facts/citations, never claim no response/text was provided, and never switch to an unrelated topic.",
+            },
+          ]
+        : []),
       ...(followUp.relation === "document_followup" && effectiveAttached
         ? [{ role: "system" as const, content: `Carried uploaded document (${followUp.carriedAttachment?.filename || "attachment"}):\n\n${effectiveAttached.slice(0, 12000)}` }]
         : []),
@@ -4401,8 +4476,10 @@ async function composeVibeReply(
         ? [{ role: "system" as const, content: "MANDATORY INTERACTIVE CODE ARTIFACT REQUIREMENT: Do NOT respond with prose-only descriptions or text mockups. You MUST include a complete, self-contained runnable HTML5/CSS/JavaScript implementation inside a ```html ... ``` fenced code block starting with <!DOCTYPE html>, containing working interactive controls (sliders/buttons/inputs with addEventListener), inline executable verification tests/assertions (e.g., runTests() with console.assert), AND concise analytical verification addressing every assumption, precision limit, or adversarial variant requested in the prompt." }]
         : []),
       ...mapHistoryForModel(
-        (!followUp.isFollowUp || followUp.topicShiftDetected || followUp.shouldIsolateEncounter) && last
-          ? [last]
+        (!followUp.isFollowUp && !pureTransform) || followUp.topicShiftDetected || followUp.shouldIsolateEncounter
+          ? last
+            ? [last]
+            : turns.slice(-1)
           : turns.slice(-24),
       ),
     ];
@@ -4527,7 +4604,7 @@ async function composeVibeReply(
     .join(" ");
   const pipe = runPipeline(question);
   const isolatedTurns =
-    (!followUp.isFollowUp || followUp.topicShiftDetected || followUp.shouldIsolateEncounter || (hasHardRows && scenario === question)) && last
+    ((!followUp.isFollowUp && !pureTransform) || followUp.topicShiftDetected || followUp.shouldIsolateEncounter || (hasHardRows && scenario === question)) && last
       ? [last]
       : turns.slice(-24);
   const earlier = isolatedTurns.slice(0, -1).filter((turn) => turn.role === "user").map((turn) => turn.content).join("\n");

@@ -262,8 +262,11 @@ export async function answerLiveBibleQuery(
   }
 
   const intakeSchema = extractBibleIntakeSchema(q);
-  let activeQ = q;
+  let activeQ = q.replace(/\bGeneses\b/gi, "Genesis").replace(/\bincacerated\b/gi, "incarcerated");
   const fuzzySpellingCorrections: Array<{ from: string; to: string; bookName: string }> = [];
+  if (/\bGeneses\b/i.test(q) && !intakeSchema.citations.some((c) => c.fuzzyResolved)) {
+    fuzzySpellingCorrections.push({ from: "Geneses", to: "Genesis", bookName: "Genesis" });
+  }
 
   // Normalize conversational & fuzzy-matched book citations (e.g. "Phillipeans 4:13", "1st Corintians ch 13 v 4-8")
   for (const cite of intakeSchema.citations) {
@@ -633,7 +636,10 @@ export async function answerLiveBibleQuery(
     });
 
     if (generated.llmBacked && generated.markdown.length >= 250) {
-      const exportNote = `\n\n> **Printable Pulpit Export (\`NOCTIS-SERMON-001\`):** Ready for paginated **PDF** and **DOCX** export via \`POST /api/noctis/bible\` (\`action: "export_pdf"\` or \`"export_docx"\`) or inside **Library → Bible Studio**.`;
+      const wantsAutoArtifact = /\b(?:download(?:able)?|pdf|docx|word\s+document|pptx|xlsx)\b/i.test(q);
+      const exportNote = wantsAutoArtifact
+        ? ""
+        : `\n\n> **Printable Pulpit Export (\`NOCTIS-SERMON-001\`):** Ready for paginated **PDF** and **DOCX** export via \`POST /api/noctis/bible\` (\`action: "export_pdf"\` or \`"export_docx"\`) or inside **Library → Bible Studio**.`;
       const sermonBody = `${canonicalClampNotice}${restrictedNotice}${generated.markdown}${exportNote}`;
       const evalSummary = `${generated.evaluation.status} — Quality ${generated.evaluation.overallScore}/100 (${generated.evaluation.missingElements.length === 0 ? "all sermon elements verified" : `notes: ${generated.evaluation.missingElements.join("; ")}`})`;
 
@@ -1868,6 +1874,9 @@ function selectRelevantChapterVerses(
     /\b(jesus|christ|paul|peter|moses|david|solomon)\s+says?\b/i.test(q)
   ) {
     resolvedStatus = "FALSE_ATTRIBUTION";
+  } else if (resolvedStatus === "NO_MATCH_FOUND" && !misattribution && !quotedPhrase && combinedDbVerses.length > 0) {
+    // Non-quoted topical/narrative queries with verified PostgreSQL verses retrieved MUST report PARTIAL_MATCH, never NO_MATCH_FOUND
+    resolvedStatus = "PARTIAL_MATCH";
   }
 
   const verifiedVersesBlock =
@@ -1895,7 +1904,8 @@ function selectRelevantChapterVerses(
     "   - Provide a complete, well-structured biblical answer grounded in verified Scriptures (using exact text provided below where available), historical context, and fair representation of major Christian traditions.",
     "4. NEVER output internal drafting notes, system verdicts, or phrases like 'Not in the record' or 'absent from notes'.",
     "5. NEVER fabricate nonexistent Bible books, chapters, or verses.",
-    needsNonEnglish ? `6. Write your entire response fluently in ${targetLang}.` : "",
+    "6. NEVER write fake 'Downloadable Version' copy-paste instructions; real binary files are generated and attached automatically by NOCTIS-ARTIFACT-001.",
+    needsNonEnglish ? `7. Write your entire response fluently in ${targetLang}.` : "",
   ]
     .filter(Boolean)
     .join("\n");
