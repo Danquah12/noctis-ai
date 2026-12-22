@@ -24,7 +24,7 @@ export interface NoctisLlmCallResult {
   provider:
     | "FRONTIER_REASONING_ESCALATION"
     | "SOVEREIGN_SELF_HOSTED_GPU"
-    | "OPEN_WEIGHTS_70B_ENDPOINT"
+    | "EXTERNAL_PROVIDER_ENDPOINT"
     | "UNVERIFIED_ENDPOINT"
     | "OPENAI_COMMERCIAL_API";
   model: string;
@@ -197,10 +197,10 @@ async function callFrontierReasoningModel(
 function classifySovereignProvider(
   url: string,
   selfHostedAttested = false,
-): "SOVEREIGN_SELF_HOSTED_GPU" | "OPEN_WEIGHTS_70B_ENDPOINT" | "UNVERIFIED_ENDPOINT" {
+): "SOVEREIGN_SELF_HOSTED_GPU" | "EXTERNAL_PROVIDER_ENDPOINT" | "UNVERIFIED_ENDPOINT" {
   const lower = url.toLowerCase();
   if (/api\\.groq\\.com|api\\.together\\.xyz|api\\.fireworks\\.ai|openrouter\\.ai|api\\.x\\.ai/.test(lower)) {
-    return "OPEN_WEIGHTS_70B_ENDPOINT";
+    return "EXTERNAL_PROVIDER_ENDPOINT";
   }
   // A URL alone cannot prove infrastructure or weight ownership. Require an
   // explicit operator attestation before describing an endpoint as self-hosted.
@@ -211,7 +211,7 @@ export function getSovereignLlmConfig(): {
   sovereignConfigured: boolean;
   sovereignUrl: string;
   sovereignModel: string;
-  sovereignProviderClass: "SOVEREIGN_SELF_HOSTED_GPU" | "OPEN_WEIGHTS_70B_ENDPOINT" | "UNVERIFIED_ENDPOINT" | "NONE";
+  sovereignProviderClass: "SOVEREIGN_SELF_HOSTED_GPU" | "EXTERNAL_PROVIDER_ENDPOINT" | "UNVERIFIED_ENDPOINT" | "NONE";
   groqOpenWeights70bConfigured: boolean;
   geminiGoogleSearchConfigured: boolean;
   commercialFallbackConfigured: boolean;
@@ -435,8 +435,8 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
     activeInferenceMode:
       cfg.sovereignProviderClass === "SOVEREIGN_SELF_HOSTED_GPU"
         ? "SOVEREIGN_SELF_HOSTED_GPU_PRIMARY"
-        : cfg.sovereignProviderClass === "OPEN_WEIGHTS_70B_ENDPOINT"
-          ? "OPEN_WEIGHTS_70B_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
+        : cfg.sovereignProviderClass === "EXTERNAL_PROVIDER_ENDPOINT"
+          ? "EXTERNAL_PROVIDER_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
           : cfg.sovereignProviderClass === "UNVERIFIED_ENDPOINT"\n            ? "UNVERIFIED_ENDPOINT_PRIMARY_PLUS_COMMERCIAL_FALLBACK"\n            : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
     sovereignEndpointConfigured: cfg.sovereignConfigured,
     sovereignProviderClass: cfg.sovereignProviderClass,
