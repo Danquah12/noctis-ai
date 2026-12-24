@@ -440,7 +440,8 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
         : cfg.sovereignProviderClass === "EXTERNAL_PROVIDER_ENDPOINT"
           ? "EXTERNAL_PROVIDER_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
           : cfg.sovereignProviderClass === "UNVERIFIED_ENDPOINT"
-            ? "UNVERIFIED_ENDPOINT_PRIMARY_PLUS_COMMERCIAL_FALLBACK"\n            : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
+            ? "UNVERIFIED_ENDPOINT_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
+            : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
     sovereignEndpointConfigured: cfg.sovereignConfigured,
     sovereignProviderClass: cfg.sovereignProviderClass,
     sovereignModel: cfg.sovereignModel,
