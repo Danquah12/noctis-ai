@@ -333,10 +333,13 @@ export function SignedOutScreen({ quiet = false }: { quiet?: boolean }) {
     setBusy(true);
     setErr(null);
     try {
-      const guestEmail = "guest@dstrike.app";
-      const guestPass = "noctis2026";
+      const raw = new Uint8Array(12);
+      crypto.getRandomValues(raw);
+      const tag = Array.from(raw, (b) => b.toString(16).padStart(2, "0")).join("");
+      const guestEmail = `guest-${tag.slice(0, 12)}@guest.dstrike.app`;
+      const guestPass = `Ng!${tag}#2026`;
       await registerClinicMember({
-        data: { email: guestEmail, password: guestPass, name: "Guest Explorer", allowExisting: true },
+        data: { email: guestEmail, password: guestPass, name: "Guest Explorer", allowExisting: false },
       }).catch(() => null);
       const res = await authClient.signIn.email({ email: guestEmail, password: guestPass });
       if (res.error) throw new Error(res.error.message || "Guest sign-in could not complete.");

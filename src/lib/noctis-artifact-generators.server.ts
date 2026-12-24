@@ -376,46 +376,83 @@ function stripLogicalPageMarkerHeading(chunk: string): string {
   }).trim();
 }
 
-function splitNaturalFlowDocxPages(
+function splitNaturalFlowPages(
   cleaned: string,
-  maxLinesPerPage = 40,
-  charsPerLine = 84,
+  maxLinesPerPage = 45,
+  charsPerLine = 83,
 ): string[] {
-  const blocks = cleaned
+  const measureLineCount = (line: string): number => {
+    const t = line.trim();
+    if (!t) return 0;
+    if (/^\|[\s:|-]+\|$/.test(t)) return 0;
+    if (t.startsWith("|")) {
+      const joined = t
+        .split("|")
+        .map((c) => c.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`(.+?)`/g, "$1").trim())
+        .filter(Boolean)
+        .join("   |   ");
+      return Math.max(1, Math.ceil(joined.length / Math.max(30, charsPerLine)));
+    }
+    const hMatch = t.match(/^(#{1,6})\s+(.+)$/);
+    if (hMatch) {
+      const plainH = hMatch[2]!.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`(.+?)`/g, "$1").trim();
+      return Math.max(1, Math.ceil(plainH.length / Math.max(40, charsPerLine - 4)));
+    }
+    const plain = t
+      .replace(/^>\s*/, "  ")
+      .replace(/^\s*[-*•]\s+/, "  * ")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/\*(.+?)\*/g, "$1")
+      .replace(/`(.+?)`/g, "$1");
+    return Math.max(1, Math.ceil(plain.length / Math.max(30, charsPerLine)));
+  };
+
+  // Break oversized single blocks if any individual block exceeds maxLinesPerPage so DOCX and PDF agree 1:1.
+  const rawBlocks = cleaned
     .split(/\n{2,}/)
     .map((b) => b.trim())
     .filter(Boolean);
-  if (blocks.length <= 1) return blocks.length ? blocks : [cleaned];
-
-  const estimateBlockLines = (block: string): number => {
-    const rawLines = block.split(/\r?\n/);
-    let total = 0;
-    for (const raw of rawLines) {
-      const t = raw.trim();
-      if (!t) continue;
-      if (/^\|[\s:|-]+\|$/.test(t)) continue;
-      if (/^#{1,4}\s+/.test(t)) {
-        total += Math.max(2, Math.ceil(t.length / Math.max(40, charsPerLine - 12)) + 1);
+  const blocks: string[] = [];
+  for (const blk of rawBlocks) {
+    const subLines = blk.split(/\r?\n/);
+    let totalBlockLines = 0;
+    for (const sl of subLines) totalBlockLines += measureLineCount(sl);
+    if (totalBlockLines <= maxLinesPerPage) {
+      blocks.push(blk);
+      continue;
+    }
+    let chunkLines: string[] = [];
+    let acc = 0;
+    for (const sl of subLines) {
+      const c = measureLineCount(sl);
+      if (chunkLines.length > 0 && acc + c > maxLinesPerPage) {
+        blocks.push(chunkLines.join("\n"));
+        chunkLines = [sl];
+        acc = c;
       } else {
-        total += Math.max(1, Math.ceil(t.length / charsPerLine));
+        chunkLines.push(sl);
+        acc += c;
       }
     }
-    return total + 1; // paragraph bottom spacing
-  };
+    if (chunkLines.length > 0) blocks.push(chunkLines.join("\n"));
+  }
+  if (blocks.length <= 1) return blocks.length ? blocks : [cleaned];
 
   const pages: string[] = [];
   let curBlocks: string[] = [];
-  let curLines = 2; // reserve top title headroom
+  let curLines = 0;
 
   for (const blk of blocks) {
-    const cost = estimateBlockLines(blk);
-    if (curBlocks.length > 0 && curLines + cost > maxLinesPerPage) {
+    let blkLines = 0;
+    for (const rl of blk.split(/\r?\n/)) blkLines += measureLineCount(rl);
+    const gap = curBlocks.length > 0 ? 1 : 0; // matches the single blank StyledPdfLine between blocks
+    if (curBlocks.length > 0 && curLines + gap + blkLines > maxLinesPerPage) {
       pages.push(curBlocks.join("\n\n"));
       curBlocks = [blk];
-      curLines = cost;
+      curLines = blkLines;
     } else {
       curBlocks.push(blk);
-      curLines += cost;
+      curLines += gap + blkLines;
     }
   }
   if (curBlocks.length > 0) pages.push(curBlocks.join("\n\n"));
@@ -525,7 +562,16 @@ export function generatePdfArtifact(
   const marginPt = Math.round((spec.artifact.margin_inches || 1.0) * 72); // 72pt = exact 1-inch margins
 
   const targetPages = spec.artifact.page_count;
-  const logicalPages = literalMode ? [] : splitMarkdownIntoLogicalPages(cleanedSource, targetPages);
+  const rawLogicalPages = literalMode ? [] : splitMarkdownIntoLogicalPages(cleanedSource, targetPages);
+  const prePrintableW = width - marginPt * 2;
+  const prePrintableH = height - marginPt * 2 - 12;
+  const preFontSize = Math.max(spec.artifact.min_font_size || 11, spec.artifact.font.size || 11);
+  const preMaxChars = Math.floor(prePrintableW / (preFontSize * 0.51));
+  const preMaxLinesPerPage = Math.floor(prePrintableH / 14.0);
+  const logicalPages =
+    !literalMode && !targetPages && rawLogicalPages.length === 1
+      ? splitNaturalFlowPages(rawLogicalPages[0] || cleanedSource, preMaxLinesPerPage, preMaxChars)
+      : rawLogicalPages;
 
   interface StyledPdfLine {
     text: string;
@@ -905,21 +951,21 @@ export function generateDocxArtifact(
     : null;
   const chartPng = chartSpec ? renderChartPngBytes(chartSpec, theme.chartTheme) : null;
   const basePages = literalMode ? [] : splitMarkdownIntoLogicalPages(cleanedSource, spec.artifact.page_count);
-  const charsPerDocxLine =
-    spec.artifact.orientation === "landscape"
-      ? Math.round(108 * (11 / Math.max(9, spec.artifact.font.size || 11)))
-      : Math.round(84 * (11 / Math.max(9, spec.artifact.font.size || 11)));
-  const maxDocxLinesPerPage =
-    spec.artifact.page_size === "LEGAL"
-      ? 48
-      : spec.artifact.page_size === "A4"
-        ? 43
-        : spec.artifact.orientation === "landscape"
-          ? 28
-          : 40;
+  const docxPageDims =
+    spec.artifact.page_size === "A4"
+      ? { w: 595, h: 842 }
+      : spec.artifact.page_size === "LEGAL"
+        ? { w: 612, h: 1008 }
+        : { w: 612, h: 792 };
+  const docxW = spec.artifact.orientation === "landscape" ? docxPageDims.h : docxPageDims.w;
+  const docxH = spec.artifact.orientation === "landscape" ? docxPageDims.w : docxPageDims.h;
+  const docxMarginPt = Math.round((spec.artifact.margin_inches || 1.0) * 72);
+  const docxFontSize = Math.max(spec.artifact.min_font_size || 11, spec.artifact.font.size || 11);
+  const charsPerDocxLine = Math.floor((docxW - docxMarginPt * 2) / (docxFontSize * 0.51));
+  const maxDocxLinesPerPage = Math.floor((docxH - docxMarginPt * 2 - 12) / 14.0);
   const pages =
     !literalMode && !spec.artifact.page_count && basePages.length === 1
-      ? splitNaturalFlowDocxPages(basePages[0] || cleanedSource, maxDocxLinesPerPage, charsPerDocxLine)
+      ? splitNaturalFlowPages(basePages[0] || cleanedSource, maxDocxLinesPerPage, charsPerDocxLine)
       : basePages;
   const pgW = spec.artifact.page_size === "A4" ? 11906 : 12240;
   const pgH = spec.artifact.page_size === "A4" ? 16838 : spec.artifact.page_size === "LEGAL" ? 20160 : 15840;

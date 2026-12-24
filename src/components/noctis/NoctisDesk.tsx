@@ -229,14 +229,20 @@ function getTabSessionId(): string {
   }
 }
 
-function resolveSessionNamespace(person?: { id?: string | null; isDevFallback?: boolean } | null): {
+function isEphemeralGuestPerson(person?: { id?: string | null; primaryEmail?: string | null; isDevFallback?: boolean } | null): boolean {
+  const email = (person?.primaryEmail || "").trim().toLowerCase();
+  if (!email) return false;
+  return /^guest(?:-[a-z0-9-]+)?@(?:guest\.)?dstrike\.app$/.test(email);
+}
+
+function resolveSessionNamespace(person?: { id?: string | null; primaryEmail?: string | null; isDevFallback?: boolean } | null): {
   storage: Storage | null;
   scopeKey: string;
   threadsKey: string;
   sourceKey: string;
   rulesKey: string;
 } {
-  const isAuthenticatedUser = Boolean(person?.id && !person?.isDevFallback);
+  const isAuthenticatedUser = Boolean(person?.id && !person?.isDevFallback && !isEphemeralGuestPerson(person));
   const scopeKey = isAuthenticatedUser ? `user:${person!.id}` : `tab:${getTabSessionId()}`;
   const storage =
     typeof window === "undefined"
@@ -4687,7 +4693,7 @@ function ActionGroup({ title, items }: { title: string; items: [string, () => vo
 
 export function NoctisDesk() {
   const person = useCurrentUser();
-  const userScopeKey = person?.id && !person?.isDevFallback ? `user:${person.id}` : "tab";
+  const userScopeKey = person?.id && !person?.isDevFallback && !isEphemeralGuestPerson(person) ? `user:${person.id}` : `tab:${getTabSessionId()}`;
   const byline = signedByline(person?.displayName);
   const theme = useTheme((s) => s.theme);
   const setTheme = useTheme((s) => s.setTheme);

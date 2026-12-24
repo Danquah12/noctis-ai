@@ -28,6 +28,272 @@ import {
   X,
 } from "lucide-react";
 
+function renderInlineDocumentText(text: string): React.ReactNode[] {
+  const tokenRe = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      parts.push(
+        <strong key={key++} className="font-semibold text-slate-900">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      parts.push(
+        <em key={key++} className="italic text-slate-800">
+          {token.slice(1, -1)}
+        </em>,
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parts.push(
+        <code key={key++} className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-800">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else {
+      const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (linkMatch) {
+        const [, label, href] = linkMatch;
+        const safeHref = /^(https?:\/\/|\/api\/|\/)/i.test(href) ? href : "#";
+        parts.push(
+          <a
+            key={key++}
+            href={safeHref}
+            target={safeHref.startsWith("http") ? "_blank" : undefined}
+            rel={safeHref.startsWith("http") ? "noopener noreferrer" : undefined}
+            className="text-blue-700 underline underline-offset-2 hover:text-blue-900"
+          >
+            {label}
+          </a>,
+        );
+      } else {
+        parts.push(token);
+      }
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
+
+function FormattedArtifactPreview({ text }: { text: string }) {
+  const cleaned = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (!cleaned) return <p className="text-xs italic text-slate-400">No preview content available.</p>;
+
+  const lines = cleaned.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i]!;
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+      blocks.push(<hr key={key++} className="my-3 border-slate-200" />);
+      i += 1;
+      continue;
+    }
+
+    // Callout / blockquote group (`> [!NOTE]` etc.)
+    if (trimmed.startsWith(">")) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith(">")) {
+        quoteLines.push(lines[i]!.trim().replace(/^>\s?/, ""));
+        i += 1;
+      }
+      let badge: string | null = null;
+      if (quoteLines[0]) {
+        const alertMatch = quoteLines[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+        if (alertMatch) {
+          badge = alertMatch[1]!.toUpperCase();
+          if (alertMatch[2]) quoteLines[0] = alertMatch[2];
+          else quoteLines.shift();
+        }
+      }
+      blocks.push(
+        <div
+          key={key++}
+          className="my-2.5 rounded-r-md border-l-4 border-blue-600 bg-blue-50/70 px-3 py-2 text-xs leading-relaxed text-slate-800 space-y-1"
+        >
+          {badge ? (
+            <span className="inline-block rounded bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-white">
+              {badge}
+            </span>
+          ) : null}
+          {quoteLines.filter(Boolean).map((ql, idx) => (
+            <p key={idx}>{renderInlineDocumentText(ql)}</p>
+          ))}
+        </div>,
+      );
+      continue;
+    }
+
+    // Markdown pipe table
+    if (trimmed.startsWith("|")) {
+      const tableLines: string[] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith("|")) {
+        const t = lines[i]!.trim();
+        if (!/^\|[\s:|-]+\|$/.test(t)) {
+          tableLines.push(t);
+        }
+        i += 1;
+      }
+      if (tableLines.length > 0) {
+        const parseCells = (row: string) =>
+          row
+            .replace(/^\|/, "")
+            .replace(/\|$/, "")
+            .split("|")
+            .map((c) => c.trim());
+        const header = parseCells(tableLines[0]!);
+        const bodyRows = tableLines.slice(1).map(parseCells);
+        blocks.push(
+          <div key={key++} className="my-2.5 overflow-x-auto rounded border border-slate-200">
+            <table className="w-full border-collapse text-left text-[11px] text-slate-800">
+              <thead className="bg-slate-100 text-slate-900">
+                <tr>
+                  {header.map((cell, ci) => (
+                    <th key={ci} className="border-b border-slate-200 px-2.5 py-1.5 font-semibold">
+                      {renderInlineDocumentText(cell)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {bodyRows.map((cells, ri) => (
+                  <tr key={ri} className="odd:bg-white even:bg-slate-50/70">
+                    {cells.map((cell, ci) => (
+                      <td key={ci} className="border-t border-slate-200 px-2.5 py-1.5">
+                        {renderInlineDocumentText(cell)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>,
+        );
+        continue;
+      }
+    }
+
+    // Headings & Page break headers
+    const hMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (hMatch) {
+      const level = hMatch[1]!.length;
+      const headingText = hMatch[2]!.trim();
+      const pageBreakMatch = headingText.match(/^Page\s+(\d+)(?:\s*[:—-]\s*(.*))?$/i);
+      if (pageBreakMatch) {
+        blocks.push(
+          <div key={key++} className="mt-4 mb-2 flex items-center gap-2 border-t border-slate-200 pt-2">
+            <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-blue-900">
+              Page {pageBreakMatch[1]}
+            </span>
+            {pageBreakMatch[2] ? (
+              <span className="text-xs font-semibold text-slate-800">{renderInlineDocumentText(pageBreakMatch[2])}</span>
+            ) : null}
+          </div>,
+        );
+      } else if (level === 1) {
+        blocks.push(
+          <h1 key={key++} className="mt-3 mb-2 text-base font-bold leading-snug text-blue-950">
+            {renderInlineDocumentText(headingText)}
+          </h1>,
+        );
+      } else if (level === 2) {
+        blocks.push(
+          <h2 key={key++} className="mt-3 mb-1.5 text-sm font-bold leading-snug text-blue-900">
+            {renderInlineDocumentText(headingText)}
+          </h2>,
+        );
+      } else {
+        blocks.push(
+          <h3 key={key++} className="mt-2.5 mb-1 text-xs font-bold uppercase tracking-wide text-slate-800">
+            {renderInlineDocumentText(headingText)}
+          </h3>,
+        );
+      }
+      i += 1;
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i]!.trim())) {
+        items.push(lines[i]!.trim().replace(/^[-*•]\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ul key={key++} className="my-1.5 list-disc space-y-1 pl-5 text-xs leading-relaxed text-slate-800">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineDocumentText(item)}</li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    // Numbered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i]!.trim())) {
+        items.push(lines[i]!.trim().replace(/^\d+\.\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ol key={key++} className="my-1.5 list-decimal space-y-1 pl-5 text-xs leading-relaxed text-slate-800">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineDocumentText(item)}</li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    // Paragraph (gather wrapped consecutive lines until blank or block token)
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const cur = lines[i]!.trim();
+      if (
+        !cur ||
+        cur.startsWith(">") ||
+        cur.startsWith("|") ||
+        /^(#{1,6})\s+/.test(cur) ||
+        /^[-*•]\s+/.test(cur) ||
+        /^\d+\.\s+/.test(cur) ||
+        /^(?:---|\*\*\*|___)$/.test(cur)
+      ) {
+        break;
+      }
+      paraLines.push(cur);
+      i += 1;
+    }
+    blocks.push(
+      <p key={key++} className="my-1.5 text-xs leading-relaxed text-slate-800">
+        {renderInlineDocumentText(paraLines.join(" "))}
+      </p>,
+    );
+  }
+
+  return <div className="space-y-1 font-sans">{blocks}</div>;
+}
+
 export interface WorkspaceArtifactSummary {
   id: string;
   jobId?: string;
@@ -1776,9 +2042,7 @@ export function NoctisArtifactWorkspace({
                   <span className="text-xs font-bold uppercase tracking-wider text-blue-900">NOCTIS INTELLIGENCE</span>
                   <span className="text-[11px] text-slate-500">PDF Extracted Text</span>
                 </div>
-                <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-800">
-                  {previewText}
-                </pre>
+                <FormattedArtifactPreview text={previewText} />
               </div>
             )}
           </div>
@@ -1788,9 +2052,13 @@ export function NoctisArtifactWorkspace({
               <span className="text-xs font-bold uppercase tracking-wider text-blue-900">NOCTIS INTELLIGENCE</span>
               <span className="text-[11px] text-slate-500">{active.format.toUpperCase()} Preview</span>
             </div>
-            <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-800">
-              {previewText}
-            </pre>
+            {["json", "csv", "tsv", "xml", "yaml", "yml"].includes(active.format) ? (
+              <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-800">
+                {previewText}
+              </pre>
+            ) : (
+              <FormattedArtifactPreview text={previewText} />
+            )}
           </div>
         )}
       </div>

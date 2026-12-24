@@ -755,7 +755,8 @@ export async function resolveBillingIdentity(request: Request): Promise<{
   }
 
   const baUser = await resolveBetterAuthUserFromHeaders(request.headers);
-  if (baUser?.id) {
+  const isLegacySharedGuest = (baUser?.email || "").trim().toLowerCase() === "guest@dstrike.app";
+  if (baUser?.id && !isLegacySharedGuest) {
     const t = await getOrCreateBillingTenant(`user:${baUser.id}`, baUser.email);
     return { authenticated: true, authMethod: "better_auth_session", tenantId: t.tenantId, planTier: t.planTier, email: baUser.email || t.email };
   }

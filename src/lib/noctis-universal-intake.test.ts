@@ -279,7 +279,7 @@ describe("Noctis Universal Platform Schema & First-Try Unseen-Question Intellige
     }
   });
 
-  it("paginates natural multi-page DOCX output cleanly instead of reporting 1 page", async () => {
+  it("paginates natural multi-page DOCX and PDF output with matching 1:1 page counts", async () => {
     const { parseArtifactSpecification } = await import("./noctis-artifact-spec.ts");
     const { generateBinaryArtifactForFormat } = await import("./noctis-artifact-generators.server.ts");
     const { validateGeneratedArtifact } = await import("./noctis-artifact-validator.server.ts");
@@ -300,9 +300,21 @@ describe("Noctis Universal Platform Schema & First-Try Unseen-Question Intellige
       markdown: longNaturalSermon,
       spec,
     });
-    const val = validateGeneratedArtifact(docx, spec);
-    assert.equal(val.valid, true, JSON.stringify(val.checks));
-    assert.ok((val.actualPageCount || 0) >= 2, `expected >= 2 DOCX pages, got ${val.actualPageCount}`);
+    const pdf = generateBinaryArtifactForFormat({
+      format: "pdf",
+      markdown: longNaturalSermon,
+      spec,
+    });
+    const valDocx = validateGeneratedArtifact(docx, spec);
+    const valPdf = validateGeneratedArtifact(pdf, spec);
+    assert.equal(valDocx.valid, true, JSON.stringify(valDocx.checks));
+    assert.equal(valPdf.valid, true, JSON.stringify(valPdf.checks));
+    assert.ok((valDocx.actualPageCount || 0) >= 2, `expected >= 2 DOCX pages, got ${valDocx.actualPageCount}`);
+    assert.equal(
+      valDocx.actualPageCount,
+      valPdf.actualPageCount,
+      `expected exact DOCX/PDF page count parity, got DOCX=${valDocx.actualPageCount} PDF=${valPdf.actualPageCount}`,
+    );
   });
 
   it("filters Scripture Verification and Downloadable Artifacts metadata footers from Simplify & Respond pills", async () => {
