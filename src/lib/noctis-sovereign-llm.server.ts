@@ -199,7 +199,7 @@ function classifySovereignProvider(
   selfHostedAttested = false,
 ): "SOVEREIGN_SELF_HOSTED_GPU" | "EXTERNAL_PROVIDER_ENDPOINT" | "UNVERIFIED_ENDPOINT" {
   const lower = url.toLowerCase();
-  if (/api\.groq\\.com|api\.together\\.xyz|api\.fireworks\\.ai|openrouter\.ai|api\.x\\.ai/.test(lower)) {
+  if (/api\.groq\.com|api\.together\.xyz|api\.fireworks\.ai|openrouter\.ai|api\.x\.ai/.test(lower)) {
     return "EXTERNAL_PROVIDER_ENDPOINT";
   }
   // A URL alone cannot prove infrastructure or weight ownership. Require an
@@ -439,7 +439,8 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
         ? "SOVEREIGN_SELF_HOSTED_GPU_PRIMARY"
         : cfg.sovereignProviderClass === "EXTERNAL_PROVIDER_ENDPOINT"
           ? "EXTERNAL_PROVIDER_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
-          : cfg.sovereignProviderClass === "UNVERIFIED_ENDPOINT"\n            ? "UNVERIFIED_ENDPOINT_PRIMARY_PLUS_COMMERCIAL_FALLBACK"\n            : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
+          : cfg.sovereignProviderClass === "UNVERIFIED_ENDPOINT"
+            ? "UNVERIFIED_ENDPOINT_PRIMARY_PLUS_COMMERCIAL_FALLBACK"\n            : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
     sovereignEndpointConfigured: cfg.sovereignConfigured,
     sovereignProviderClass: cfg.sovereignProviderClass,
     sovereignModel: cfg.sovereignModel,
