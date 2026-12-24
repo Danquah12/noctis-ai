@@ -199,7 +199,7 @@ function classifySovereignProvider(
   selfHostedAttested = false,
 ): "SOVEREIGN_SELF_HOSTED_GPU" | "EXTERNAL_PROVIDER_ENDPOINT" | "UNVERIFIED_ENDPOINT" {
   const lower = url.toLowerCase();
-  if (/api\\.groq\\.com|api\\.together\\.xyz|api\\.fireworks\\.ai|openrouter\\.ai|api\\.x\\.ai/.test(lower)) {
+  if (/api\.groq\\.com|api\.together\\.xyz|api\.fireworks\\.ai|openrouter\.ai|api\.x\\.ai/.test(lower)) {
     return "EXTERNAL_PROVIDER_ENDPOINT";
   }
   // A URL alone cannot prove infrastructure or weight ownership. Require an
@@ -236,7 +236,9 @@ export function getSovereignLlmConfig(): {
     sovereignConfigured: hasUrl,
     sovereignUrl: effectiveUrl,
     sovereignModel,
-    sovereignProviderClass: hasUrl\n      ? classifySovereignProvider(effectiveUrl, process.env.NOCTIS_SELF_HOSTED_ATTESTED === "true")\n      : "NONE",
+    sovereignProviderClass: hasUrl
+      ? classifySovereignProvider(effectiveUrl, process.env.NOCTIS_SELF_HOSTED_ATTESTED === "true")
+      : "NONE",
     groqOpenWeights70bConfigured: Boolean(groqKey),
     geminiGoogleSearchConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
     commercialFallbackConfigured: Boolean(commercialKey),
