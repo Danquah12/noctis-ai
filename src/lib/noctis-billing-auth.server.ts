@@ -8,7 +8,11 @@
 
 import crypto, { randomUUID } from "node:crypto";
 import pg from "pg";
-import { readMemberCookieFromHeaders } from "./auth/member-cookie.server.ts";
+import {
+  readMemberCookieFromHeaders,
+  readVisitorCookieFromHeaders,
+  resolveOrIssueVisitorCookie,
+} from "./auth/member-cookie.server.ts";
 import { listRecentConsultInquiries, sendBillingReceiptEmail } from "./noctis-notifications.server.ts";
 
 export type NoctisPlanTier = "free" | "ministry" | "studio" | "rmf_enterprise";
@@ -756,20 +760,48 @@ export async function resolveBillingIdentity(request: Request): Promise<{
     return { authenticated: true, authMethod: "better_auth_session", tenantId: t.tenantId, planTier: t.planTier, email: baUser.email || t.email };
   }
 
+  const verifiedVisitorId = readVisitorCookieFromHeaders(request.headers);
   const site = request.headers.get("sec-fetch-site");
   const origin = request.headers.get("origin");
-  const host = request.headers.get("host");
-  let sameOrigin = site === "same-origin";
-  if (!sameOrigin && origin && host) {
+  const urlHost = (() => {
     try {
-      sameOrigin = new URL(origin).host === host;
+      return new URL(request.url).host.toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const headerHost = (request.headers.get("x-forwarded-host") || request.headers.get("host") || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  const effectiveHost = headerHost || urlHost;
+  let sameOrigin = site === "same-origin" || Boolean(verifiedVisitorId);
+  if (!sameOrigin && origin && effectiveHost) {
+    try {
+      sameOrigin = new URL(origin).host.toLowerCase() === effectiveHost;
     } catch {
       sameOrigin = false;
     }
   }
   if (sameOrigin) {
-    const t = await getOrCreateBillingTenant("browser-workspace");
-    return { authenticated: true, authMethod: "same_origin_session", tenantId: t.tenantId, planTier: t.planTier, email: t.email };
+    const isSecureReq = !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(request.url);
+    const visitor = resolveOrIssueVisitorCookie(request.headers, isSecureReq);
+    const t = await getOrCreateBillingTenant(`vid:${visitor.visitorId}`);
+    return {
+      authenticated: true,
+      authMethod: "same_origin_session",
+      tenantId: t.tenantId,
+      planTier: t.planTier,
+      email: t.email,
+      visitorSetCookie: visitor.setCookieHeader,
+    } as {
+      authenticated: boolean;
+      authMethod: "api_key" | "admin_env_key" | "member_cookie" | "better_auth_session" | "same_origin_session" | "anonymous";
+      tenantId: string;
+      planTier: NoctisPlanTier;
+      email: string | null;
+      visitorSetCookie?: string | null;
+    };
   }
 
   return { authenticated: false, authMethod: "anonymous", tenantId: "anonymous", planTier: "free", email: null };
@@ -777,8 +809,9 @@ export async function resolveBillingIdentity(request: Request): Promise<{
 
 export type DomainApiAuthSuccess = {
   ok: true;
-  identity: Awaited<ReturnType<typeof resolveBillingIdentity>>;
+  identity: Awaited<ReturnType<typeof resolveBillingIdentity>> & { visitorSetCookie?: string | null };
   effectiveTenantId: string;
+  setCookieHeader?: string | null;
   rateLimit: RateLimitResult;
   corsHeaders: Record<string, string>;
 };
@@ -810,7 +843,7 @@ export async function authorizeDomainApiRequest(
   },
 ): Promise<DomainApiAuthSuccess | DomainApiAuthFailure> {
   const corsHeaders = getCorsHeadersForRequest(request, "GET, POST, PUT, PATCH, DELETE, OPTIONS", Boolean(opts?.allowPublicReadCors));
-  const identity = await resolveBillingIdentity(request);
+  const identity = (await resolveBillingIdentity(request)) as DomainApiAuthSuccess["identity"];
 
   const authHeader = (request.headers.get("authorization") || "").trim();
   const keyHeader = (request.headers.get("x-noctis-key") || "").trim();
@@ -865,12 +898,12 @@ export async function authorizeDomainApiRequest(
         rateLimitHeaders,
       };
     }
-    effectiveTenantId = identity.authMethod === "same_origin_session" ? "browser-workspace" : `public-ip:${ipHash}`;
+    effectiveTenantId = identity.authMethod === "same_origin_session" ? identity.tenantId : `public-ip:${ipHash}`;
   } else {
     // Non-production unit tests without explicit auth headers preserve `x-tenant-id` header routing
     effectiveTenantId =
       request.headers.get("x-tenant-id")?.trim() ||
-      (identity.authMethod === "same_origin_session" ? "browser-workspace" : "default");
+      (identity.authMethod === "same_origin_session" ? identity.tenantId : "default");
   }
 
   if (opts?.quotaKind) {
@@ -890,8 +923,60 @@ export async function authorizeDomainApiRequest(
     ok: true,
     identity,
     effectiveTenantId,
+    setCookieHeader: identity.visitorSetCookie || null,
     rateLimit: rl,
     corsHeaders: { ...corsHeaders, ...rateLimitHeaders },
+  };
+}
+
+/**
+ * Resolves a verified per-user / per-visitor tenant and memory scope for chat & memory endpoints.
+ * Prevents strangers from sharing a global `"default"` memory or artifact namespace in production.
+ */
+export async function resolveRequestSessionScope(
+  request: Request,
+  requestedSubScope?: string,
+): Promise<{
+  tenantId: string;
+  memoryScope: string;
+  setCookieHeader: string | null;
+}> {
+  const strictProd = process.env.VERCEL === "1" || process.env.NODE_ENV === "production" || process.env.NOCTIS_STRICT_AUTH === "1";
+  const identity = (await resolveBillingIdentity(request)) as DomainApiAuthSuccess["identity"];
+  const rawRequested = typeof requestedSubScope === "string" ? requestedSubScope.trim() : "";
+  const cleanSub = /^[a-zA-Z0-9._-]{1,48}$/.test(rawRequested) && rawRequested.toLowerCase() !== "default" ? rawRequested : "";
+
+  if (
+    identity.authMethod === "api_key" ||
+    identity.authMethod === "admin_env_key" ||
+    identity.authMethod === "member_cookie" ||
+    identity.authMethod === "better_auth_session" ||
+    identity.authMethod === "same_origin_session"
+  ) {
+    const owner = identity.tenantId;
+    const scope = cleanSub && !cleanSub.startsWith(owner) ? `${owner}:${cleanSub}` : cleanSub || owner;
+    return {
+      tenantId: owner,
+      memoryScope: scope.slice(0, 80),
+      setCookieHeader: identity.visitorSetCookie || null,
+    };
+  }
+
+  if (strictProd) {
+    const isSecureReq = !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(request.url);
+    const visitor = resolveOrIssueVisitorCookie(request.headers, isSecureReq);
+    const owner = `vid:${visitor.visitorId}`;
+    return {
+      tenantId: owner,
+      memoryScope: cleanSub ? `${owner}:${cleanSub}`.slice(0, 80) : owner,
+      setCookieHeader: visitor.setCookieHeader,
+    };
+  }
+
+  return {
+    tenantId: "default",
+    memoryScope: cleanSub || "default",
+    setCookieHeader: null,
   };
 }
 

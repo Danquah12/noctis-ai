@@ -27,7 +27,7 @@ function RedirectToNoctis() {
   }, [router]);
   return (
     <main className="grid min-h-dvh place-items-center bg-[#0b1220] px-6 text-[#f6e7c8]">
-      <p className="text-sm font-sans tracking-wide">Opening Noctis Clinic…</p>
+      <p className="text-sm font-sans tracking-wide">Opening Noctis Sovereign Systems Desk…</p>
     </main>
   );
 }

@@ -47,8 +47,13 @@ export const Route = createFileRoute("/api/noctis")({
           return Response.json({ ok: true, ...status }, { headers: CORS_HEADERS });
         }
         if (url.searchParams.get("memories") === "1") {
-          const { listNoctisMemories, recallRelevantNoctisMemories } = await import("@/lib/noctis-memory.server");
-          const scope = url.searchParams.get("scope") || "default";
+          const [{ listNoctisMemories, recallRelevantNoctisMemories }, { resolveRequestSessionScope }] = await Promise.all([
+            import("@/lib/noctis-memory.server"),
+            import("@/lib/noctis-billing-auth.server"),
+          ]);
+          const sessionScope = await resolveRequestSessionScope(request, url.searchParams.get("scope") || undefined);
+          const scope = sessionScope.memoryScope;
+          const memHeaders = sessionScope.setCookieHeader ? { ...CORS_HEADERS, "set-cookie": sessionScope.setCookieHeader } : CORS_HEADERS;
           const q = (url.searchParams.get("q") || "").trim();
           if (q) {
             const recalled = await recallRelevantNoctisMemories(q, scope, 8);
@@ -62,13 +67,13 @@ export const Route = createFileRoute("/api/noctis")({
                 sqlBacked: recalled.sqlBacked,
                 hits: recalled.hits,
               },
-              { headers: CORS_HEADERS },
+              { headers: memHeaders },
             );
           }
           const res = await listNoctisMemories(scope);
           return Response.json(
             { ok: true, scope, count: res.memories.length, sqlBacked: res.sqlBacked, memories: res.memories },
-            { headers: CORS_HEADERS },
+            { headers: memHeaders },
           );
         }
         const pqcAuditHost = url.searchParams.get("pqc_audit");
@@ -1616,16 +1621,22 @@ export const Route = createFileRoute("/api/noctis")({
           return Response.json(revoked, { headers: { "cache-control": "no-store" } });
         }
         if (body?.memoryAction) {
-          const { saveNoctisMemory, listNoctisMemories, forgetNoctisMemory } = await import(
-            "@/lib/noctis-memory.server"
+          const [{ saveNoctisMemory, listNoctisMemories, forgetNoctisMemory }, { resolveRequestSessionScope }] = await Promise.all([
+            import("@/lib/noctis-memory.server"),
+            import("@/lib/noctis-billing-auth.server"),
+          ]);
+          const sessionScope = await resolveRequestSessionScope(
+            request,
+            typeof body?.scope === "string" && body.scope.trim() ? body.scope.trim() : undefined,
           );
-          const scope = typeof body?.scope === "string" && body.scope.trim() ? body.scope.trim() : "default";
+          const scope = sessionScope.memoryScope;
+          const memHeaders = sessionScope.setCookieHeader ? { ...CORS_HEADERS, "set-cookie": sessionScope.setCookieHeader } : CORS_HEADERS;
           if (body.memoryAction === "add" && typeof body?.fact === "string" && body.fact.trim()) {
             const saved = await saveNoctisMemory(body.fact.trim(), scope);
             const list = await listNoctisMemories(scope);
             return Response.json(
               { ok: true, action: "add", saved: saved.saved, duplicate: saved.duplicate, sqlBacked: list.sqlBacked, count: list.memories.length, memories: list.memories },
-              { headers: CORS_HEADERS },
+              { headers: memHeaders },
             );
           }
           if (body.memoryAction === "delete" && typeof body?.target === "string" && body.target.trim()) {
@@ -1633,13 +1644,13 @@ export const Route = createFileRoute("/api/noctis")({
             const list = await listNoctisMemories(scope);
             return Response.json(
               { ok: true, action: "delete", deletedCount: del.deletedCount, sqlBacked: list.sqlBacked, count: list.memories.length, memories: list.memories },
-              { headers: CORS_HEADERS },
+              { headers: memHeaders },
             );
           }
           const list = await listNoctisMemories(scope);
           return Response.json(
             { ok: true, action: "list", sqlBacked: list.sqlBacked, count: list.memories.length, memories: list.memories },
-            { headers: CORS_HEADERS },
+            { headers: memHeaders },
           );
         }
         if (body?.train || Array.isArray(body?.rules)) {
@@ -1747,42 +1758,22 @@ export const Route = createFileRoute("/api/noctis")({
           }
 
           const resolvedEngine = resolveNoctisEngine(body?.engine || body?.model);
-          const memoryScopeRaw =
+          const requestedSubScopeRaw =
             typeof (body as Record<string, unknown>)?.memoryScope === "string"
               ? String((body as Record<string, unknown>).memoryScope).trim()
               : typeof (body as Record<string, unknown>)?.workspaceId === "string"
                 ? String((body as Record<string, unknown>).workspaceId).trim()
-                : "default";
-          const memoryScope = /^[a-zA-Z0-9._-]{1,64}$/.test(memoryScopeRaw) ? memoryScopeRaw : "default";
+                : "";
+          const { resolveRequestSessionScope } = await import("@/lib/noctis-billing-auth.server");
+          const sessionScope = await resolveRequestSessionScope(request, requestedSubScopeRaw);
+          const memoryScope = sessionScope.memoryScope;
+          const artifactTenantId = sessionScope.tenantId;
+          const responseHeaders = sessionScope.setCookieHeader
+            ? { ...CORS_HEADERS, "set-cookie": sessionScope.setCookieHeader }
+            : CORS_HEADERS;
           const latestUserText =
             [...turns].reverse().find((t) => t.role === "user")?.content || "";
 
-          // BM25 Semantic Cross-Session Memory Recall (bounded at 250ms so Postgres never blocks SSE connect!)
-          let recalledMemories: Array<{ id: string; category: string; fact: string; score: number }> = [];
-          let enrichedContext = typeof body?.context === "string" ? body.context : "";
-          if (latestUserText.trim().length >= 6) {
-            try {
-              const { recallRelevantNoctisMemories, formatRecalledMemoryContext } = await import("@/lib/noctis-memory.server");
-              const memRes = await Promise.race([
-                recallRelevantNoctisMemories(latestUserText, memoryScope, 4),
-                new Promise<{ hits: never[] }>((resolve) => setTimeout(() => resolve({ hits: [] }), 250)),
-              ]);
-              if (memRes.hits.length > 0) {
-                recalledMemories = memRes.hits.map((h) => ({
-                  id: h.memory.id,
-                  category: h.memory.category,
-                  fact: h.memory.fact,
-                  score: h.score,
-                }));
-                const block = formatRecalledMemoryContext(memRes.hits);
-                enrichedContext = enrichedContext ? `${enrichedContext}\n\n${block}` : block;
-              }
-            } catch {
-              /* memory recall is best-effort */
-            }
-          }
-
-          // Universal Uploaded File Parsing (CSV/XLSX/DOCX/PDF/JSON/MD/TXT) — NOCTIS-ARTIFACT-INGEST-002
           const rawAttachments = Array.isArray((body as Record<string, unknown>)?.attachments)
             ? ((body as Record<string, unknown>).attachments as Array<{
                 fileName?: string;
@@ -1795,116 +1786,109 @@ export const Route = createFileRoute("/api/noctis")({
             typeof (body as Record<string, unknown>)?.brandKitId === "string"
               ? String((body as Record<string, unknown>).brandKitId).trim()
               : undefined;
-          let uploadedCsvPreview: string | undefined;
-          let parsedUploadSummaries: Array<{ fileName: string; kind: string; sizeBytes: number; sha256: string; stats: Record<string, unknown> }> = [];
-
-          if (rawAttachments.length > 0) {
-            try {
-              const { parseUploadedArtifactFile, formatUploadedFilesForPrompt } = await import("@/lib/noctis-artifact-ingest.server");
-              const parsedFiles = rawAttachments.slice(0, 5).map((att) =>
-                parseUploadedArtifactFile({
-                  fileName: String(att.fileName || "attachment.txt"),
-                  mimeType: att.mimeType,
-                  base64Content: att.base64Content,
-                  textContent: att.textContent,
-                }),
-              );
-              uploadedCsvPreview = parsedFiles.find((f) => f.ok && f.csvPreview)?.csvPreview;
-              parsedUploadSummaries = parsedFiles
-                .filter((f) => f.ok)
-                .map((f) => ({
-                  fileName: f.fileName,
-                  kind: f.detectedKind,
-                  sizeBytes: f.sizeBytes,
-                  sha256: f.sha256,
-                  stats: f.stats,
-                }));
-              const uploadCtx = formatUploadedFilesForPrompt(parsedFiles);
-              if (uploadCtx) {
-                enrichedContext = enrichedContext ? `${enrichedContext}\n\n${uploadCtx}` : uploadCtx;
-              }
-            } catch {
-              /* upload parse is best-effort */
-            }
-          }
-
-          // Universal Formatting Directive Injection (NOCTIS-ARTIFACT-001) across ALL domains
-          try {
-            const { parseArtifactSpecification, buildUniversalFormattingDirective } = await import("@/lib/noctis-artifact-spec");
-            const artSpec = parseArtifactSpecification(latestUserText);
-            const fmtDirective = buildUniversalFormattingDirective(artSpec);
-            if (fmtDirective) {
-              enrichedContext = enrichedContext ? `${enrichedContext}\n\n${fmtDirective}` : fmtDirective;
-            }
-          } catch {
-            /* formatting directive is best-effort */
-          }
-
-          const wantsSseStream =
-            (body as Record<string, unknown>)?.stream === true ||
-            (request.headers.get("accept") || "").includes("text/event-stream");
-
-          // Conversational Artifact Follow-Up Fast Path (Brand Kits, edit Page N, add company logo, convert report->PPTX, inline CSV->XLSX)
-          // Use unclipped raw body.turns so trailing `<!-- noctis-artifacts:[...] -->` tags on long replies are never truncated!
           const rawTurnsForArtifacts = Array.isArray(body?.turns)
             ? body.turns
                 .filter((t) => t && (t.role === "user" || t.role === "assistant") && typeof t.content === "string")
                 .map((t) => ({ role: t.role, content: t.content }))
             : turns;
-          try {
-            const { tryHandleConversationalArtifactFollowUp } = await import("@/lib/noctis-artifact-store.server");
-            const followUp = await tryHandleConversationalArtifactFollowUp({
-              turns: rawTurnsForArtifacts,
-              latestPrompt: latestUserText,
-              tenantId: memoryScope,
-              brandKitId: requestBrandKitId,
-            });
-            if (followUp?.handled) {
-              const parsedFollow = parseRouteStamp(followUp.replyText);
-              if (wantsSseStream) {
-                const enc = new TextEncoder();
-                const bodyStream = new ReadableStream({
-                  start(controller) {
-                    controller.enqueue(enc.encode(`event: delta\ndata: ${JSON.stringify({ text: parsedFollow.cleanText })}\n\n`));
-                    controller.enqueue(
-                      enc.encode(
-                        `event: done\ndata: ${JSON.stringify({
-                          route: parsedFollow.stamp,
-                          artifacts: followUp.artifacts,
-                          engine: "NOCTIS-ARTIFACT-001",
-                          status: "success",
-                        })}\n\n`,
-                      ),
-                    );
-                    controller.close();
-                  },
-                });
-                return new Response(bodyStream, {
-                  status: 200,
-                  headers: {
-                    ...CORS_HEADERS,
-                    "content-type": "text/event-stream; charset=utf-8",
-                    "cache-control": "no-cache, no-transform",
-                  },
-                });
-              }
-              return Response.json(
-                {
-                  text: followUp.replyText,
-                  cleanText: parsedFollow.cleanText,
-                  route: parsedFollow.stamp,
-                  artifacts: followUp.artifacts,
-                  engine: "NOCTIS-ARTIFACT-001",
-                  status: "success",
-                },
-                { headers: CORS_HEADERS },
-              );
-            }
-          } catch {
-            /* fall through to standard synthesis */
-          }
 
-          const replyOpts = {
+          const preparePreSynthesisContext = async () => {
+            let recalledMemories: Array<{ id: string; category: string; fact: string; score: number }> = [];
+            let enrichedContext = typeof body?.context === "string" ? body.context : "";
+            let uploadedCsvPreview: string | undefined;
+            let parsedUploadSummaries: Array<{ fileName: string; kind: string; sizeBytes: number; sha256: string; stats: Record<string, unknown> }> = [];
+
+            // Run memory recall in parallel with attachment parsing so pre-synthesis finishes quickly
+            const [memSettled, uploadSettled] = await Promise.allSettled([
+              latestUserText.trim().length >= 6
+                ? (async () => {
+                    const { recallRelevantNoctisMemories, formatRecalledMemoryContext } = await import("@/lib/noctis-memory.server");
+                    return Promise.race([
+                      recallRelevantNoctisMemories(latestUserText, memoryScope, 4),
+                      new Promise<{ hits: never[] }>((resolve) => setTimeout(() => resolve({ hits: [] }), 250)),
+                    ]);
+                  })()
+                : Promise.resolve({ hits: [] as never[] }),
+              rawAttachments.length > 0
+                ? (async () => {
+                    const { parseUploadedArtifactFile, formatUploadedFilesForPrompt } = await import("@/lib/noctis-artifact-ingest.server");
+                    const parsedFiles = rawAttachments.slice(0, 5).map((att) =>
+                      parseUploadedArtifactFile({
+                        fileName: String(att.fileName || "attachment.txt"),
+                        mimeType: att.mimeType,
+                        base64Content: att.base64Content,
+                        textContent: att.textContent,
+                      }),
+                    );
+                    return {
+                      csvPreview: parsedFiles.find((f) => f.ok && f.csvPreview)?.csvPreview,
+                      summaries: parsedFiles
+                        .filter((f) => f.ok)
+                        .map((f) => ({
+                          fileName: f.fileName,
+                          kind: f.detectedKind,
+                          sizeBytes: f.sizeBytes,
+                          sha256: f.sha256,
+                          stats: f.stats,
+                        })),
+                      ctx: formatUploadedFilesForPrompt(parsedFiles),
+                    };
+                  })()
+                : Promise.resolve(null),
+            ]);
+
+            if (memSettled.status === "fulfilled" && memSettled.value.hits.length > 0) {
+              const { formatRecalledMemoryContext } = await import("@/lib/noctis-memory.server");
+              recalledMemories = memSettled.value.hits.map((h: any) => ({
+                id: h.memory.id,
+                category: h.memory.category,
+                fact: h.memory.fact,
+                score: h.score,
+              }));
+              const block = formatRecalledMemoryContext(memSettled.value.hits as any);
+              enrichedContext = enrichedContext ? `${enrichedContext}\n\n${block}` : block;
+            }
+
+            if (uploadSettled.status === "fulfilled" && uploadSettled.value) {
+              uploadedCsvPreview = uploadSettled.value.csvPreview;
+              parsedUploadSummaries = uploadSettled.value.summaries;
+              if (uploadSettled.value.ctx) {
+                enrichedContext = enrichedContext ? `${enrichedContext}\n\n${uploadSettled.value.ctx}` : uploadSettled.value.ctx;
+              }
+            }
+
+            try {
+              const { parseArtifactSpecification, buildUniversalFormattingDirective } = await import("@/lib/noctis-artifact-spec");
+              const artSpec = parseArtifactSpecification(latestUserText);
+              const fmtDirective = buildUniversalFormattingDirective(artSpec);
+              if (fmtDirective) {
+                enrichedContext = enrichedContext ? `${enrichedContext}\n\n${fmtDirective}` : fmtDirective;
+              }
+            } catch {
+              /* formatting directive is best-effort */
+            }
+
+            let followUpArtifactReply: Awaited<ReturnType<typeof import("@/lib/noctis-artifact-store.server")["tryHandleConversationalArtifactFollowUp"]>> = null;
+            try {
+              const { tryHandleConversationalArtifactFollowUp } = await import("@/lib/noctis-artifact-store.server");
+              followUpArtifactReply = await tryHandleConversationalArtifactFollowUp({
+                turns: rawTurnsForArtifacts,
+                latestPrompt: latestUserText,
+                tenantId: artifactTenantId,
+                brandKitId: requestBrandKitId,
+              });
+            } catch {
+              /* fall through to standard synthesis */
+            }
+
+            return { recalledMemories, enrichedContext, uploadedCsvPreview, parsedUploadSummaries, followUpArtifactReply };
+          };
+
+          const wantsSseStream =
+            (body as Record<string, unknown>)?.stream === true ||
+            (request.headers.get("accept") || "").includes("text/event-stream");
+
+          const baseReplyOpts = {
             skill: typeof body?.skill === "string" ? body.skill : "talk",
             depth: (body?.depth === "deep" ? "deep" : "plain") as "deep" | "plain",
             think: body?.think !== false,
@@ -1916,13 +1900,13 @@ export const Route = createFileRoute("/api/noctis")({
                   ? body.locale.trim()
                   : "English",
             country: typeof body?.country === "string" ? body.country.trim().slice(0, 16) : "",
-            context: enrichedContext,
             engine: resolvedEngine.id,
             memoryScope,
             brain: targetBrain,
           };
 
           // Live Server-Sent Events Token & Step-Trace Streaming (NOCTIS-SSE-STREAM-001)
+          // Flushes `connected` immediately BEFORE async memory/upload/artifact prep so the UI never stalls in "Connecting..."!
           if (wantsSseStream) {
             const encoder = new TextEncoder();
             const tStreamStart = Date.now();
@@ -1935,7 +1919,7 @@ export const Route = createFileRoute("/api/noctis")({
                     /* stream closed by client */
                   }
                 };
-                // Flush immediate connected event so browser transitions out of "Connecting..." in <80ms
+                // Flush immediate connected event so browser transitions out of "Connecting..." in <50ms
                 sendEvent("status", {
                   subsystem: "NOCTIS-SSE-STREAM-001",
                   step: "connected",
@@ -1951,20 +1935,39 @@ export const Route = createFileRoute("/api/noctis")({
                   });
                 }, 2500);
                 try {
-                  const { classifySmartAutoTool } = await import("@/lib/noctis-smart-autorouter.server");
+                  const [{ classifySmartAutoTool }, prep] = await Promise.all([
+                    import("@/lib/noctis-smart-autorouter.server"),
+                    preparePreSynthesisContext(),
+                  ]);
+
+                  if (prep.followUpArtifactReply?.handled) {
+                    clearInterval(heartbeat);
+                    const parsedFollow = parseRouteStamp(prep.followUpArtifactReply.replyText);
+                    sendEvent("delta", { text: parsedFollow.cleanText });
+                    sendEvent("done", {
+                      route: parsedFollow.stamp,
+                      artifacts: prep.followUpArtifactReply.artifacts,
+                      engine: "NOCTIS-ARTIFACT-001",
+                      memoryScope,
+                      status: "success",
+                    });
+                    return;
+                  }
+
                   const previewRoute = classifySmartAutoTool(latestUserText);
                   sendEvent("status", {
                     subsystem: "NOCTIS-SSE-STREAM-001",
                     step: "routing",
                     tool: previewRoute?.tool || resolvedEngine.id,
                     label: previewRoute?.label || resolvedEngine.name,
-                    recalledMemoriesCount: recalledMemories.length,
+                    recalledMemoriesCount: prep.recalledMemories.length,
                     memoryScope,
                     elapsedMs: Date.now() - tStreamStart,
                   });
 
                   const reply = await vibeReply(retainSources(turns), baked, {
-                    ...replyOpts,
+                    ...baseReplyOpts,
+                    context: prep.enrichedContext,
                     onProgress: (step: string, detail: string) => {
                       sendEvent("progress", {
                         subsystem: "NOCTIS-SSE-STREAM-001",
@@ -1986,8 +1989,8 @@ export const Route = createFileRoute("/api/noctis")({
                     prompt: latestUserText,
                     replyText: reply.text,
                     domainHint: previewRoute?.label || resolvedEngine.name,
-                    tenantId: memoryScope,
-                    csvInput: uploadedCsvPreview,
+                    tenantId: artifactTenantId,
+                    csvInput: prep.uploadedCsvPreview,
                     brandKitId: requestBrandKitId,
                   });
                   const finalReplyText = artifactWrapped.text;
@@ -2023,7 +2026,7 @@ export const Route = createFileRoute("/api/noctis")({
                     artifacts: artifactWrapped.artifacts,
                     engine: resolvedEngine.id,
                     model: typeof body?.model === "string" ? body.model : targetBrain?.provider ? `Noctis (${targetBrain.provider})` : resolvedEngine.name,
-                    recalledMemories,
+                    recalledMemories: prep.recalledMemories,
                     memoryScope,
                     usage: {
                       prompt_tokens: promptTokens,
@@ -2045,7 +2048,7 @@ export const Route = createFileRoute("/api/noctis")({
             return new Response(streamBody, {
               status: 200,
               headers: {
-                ...CORS_HEADERS,
+                ...responseHeaders,
                 "content-type": "text/event-stream; charset=utf-8",
                 "cache-control": "no-cache, no-transform",
                 "x-accel-buffering": "no",
@@ -2053,7 +2056,27 @@ export const Route = createFileRoute("/api/noctis")({
             });
           }
 
-          const reply = await vibeReply(retainSources(turns), baked, replyOpts);
+          const prep = await preparePreSynthesisContext();
+          if (prep.followUpArtifactReply?.handled) {
+            const parsedFollow = parseRouteStamp(prep.followUpArtifactReply.replyText);
+            return Response.json(
+              {
+                text: prep.followUpArtifactReply.replyText,
+                cleanText: parsedFollow.cleanText,
+                route: parsedFollow.stamp,
+                artifacts: prep.followUpArtifactReply.artifacts,
+                engine: "NOCTIS-ARTIFACT-001",
+                memoryScope,
+                status: "success",
+              },
+              { headers: responseHeaders },
+            );
+          }
+
+          const reply = await vibeReply(retainSources(turns), baked, {
+            ...baseReplyOpts,
+            context: prep.enrichedContext,
+          });
 
           if ("text" in reply) {
             const { attachUniversalArtifactsToReply } = await import("@/lib/noctis-artifact-store.server");
@@ -2061,8 +2084,8 @@ export const Route = createFileRoute("/api/noctis")({
               prompt: latestUserText,
               replyText: reply.text,
               domainHint: resolvedEngine.name,
-              tenantId: memoryScope,
-              csvInput: uploadedCsvPreview,
+              tenantId: artifactTenantId,
+              csvInput: prep.uploadedCsvPreview,
               brandKitId: requestBrandKitId,
             });
             const finalReplyText = artifactWrapped.text;
@@ -2078,10 +2101,10 @@ export const Route = createFileRoute("/api/noctis")({
                 cleanText: parsedRoute.cleanText,
                 route: parsedRoute.stamp,
                 artifacts: artifactWrapped.artifacts,
-                parsedUploads: parsedUploadSummaries,
+                parsedUploads: prep.parsedUploadSummaries,
                 responseId,
                 retrievalUrl: responseId ? `/api/noctis?responseId=${encodeURIComponent(responseId)}` : null,
-                recalledMemories,
+                recalledMemories: prep.recalledMemories,
                 memoryScope,
                 engine: resolvedEngine.id,
                 model: typeof body?.model === "string" ? body.model : targetBrain?.provider ? `Noctis (${targetBrain.provider})` : resolvedEngine.name,
@@ -2093,11 +2116,11 @@ export const Route = createFileRoute("/api/noctis")({
                 created: Math.floor(Date.now() / 1000),
                 status: "success",
               },
-              { headers: CORS_HEADERS }
+              { headers: responseHeaders }
             );
           }
 
-          return Response.json(reply, { headers: CORS_HEADERS });
+          return Response.json(reply, { headers: responseHeaders });
         } catch {
           return Response.json({ error: "Noctis could not finish that answer." }, { headers: CORS_HEADERS });
         }

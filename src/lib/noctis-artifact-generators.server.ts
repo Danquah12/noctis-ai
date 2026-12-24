@@ -376,6 +376,52 @@ function stripLogicalPageMarkerHeading(chunk: string): string {
   }).trim();
 }
 
+function splitNaturalFlowDocxPages(
+  cleaned: string,
+  maxLinesPerPage = 40,
+  charsPerLine = 84,
+): string[] {
+  const blocks = cleaned
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length <= 1) return blocks.length ? blocks : [cleaned];
+
+  const estimateBlockLines = (block: string): number => {
+    const rawLines = block.split(/\r?\n/);
+    let total = 0;
+    for (const raw of rawLines) {
+      const t = raw.trim();
+      if (!t) continue;
+      if (/^\|[\s:|-]+\|$/.test(t)) continue;
+      if (/^#{1,4}\s+/.test(t)) {
+        total += Math.max(2, Math.ceil(t.length / Math.max(40, charsPerLine - 12)) + 1);
+      } else {
+        total += Math.max(1, Math.ceil(t.length / charsPerLine));
+      }
+    }
+    return total + 1; // paragraph bottom spacing
+  };
+
+  const pages: string[] = [];
+  let curBlocks: string[] = [];
+  let curLines = 2; // reserve top title headroom
+
+  for (const blk of blocks) {
+    const cost = estimateBlockLines(blk);
+    if (curBlocks.length > 0 && curLines + cost > maxLinesPerPage) {
+      pages.push(curBlocks.join("\n\n"));
+      curBlocks = [blk];
+      curLines = cost;
+    } else {
+      curBlocks.push(blk);
+      curLines += cost;
+    }
+  }
+  if (curBlocks.length > 0) pages.push(curBlocks.join("\n\n"));
+  return pages.length > 0 ? pages : [cleaned];
+}
+
 function splitMarkdownIntoLogicalPages(markdown: string, targetPages: number | null): string[] {
   const cleaned = cleanMarkdownForExport(markdown);
   if (!cleaned) return ["Generated Document"];
@@ -858,7 +904,23 @@ export function generateDocxArtifact(
       })
     : null;
   const chartPng = chartSpec ? renderChartPngBytes(chartSpec, theme.chartTheme) : null;
-  const pages = literalMode ? [] : splitMarkdownIntoLogicalPages(cleanedSource, spec.artifact.page_count);
+  const basePages = literalMode ? [] : splitMarkdownIntoLogicalPages(cleanedSource, spec.artifact.page_count);
+  const charsPerDocxLine =
+    spec.artifact.orientation === "landscape"
+      ? Math.round(108 * (11 / Math.max(9, spec.artifact.font.size || 11)))
+      : Math.round(84 * (11 / Math.max(9, spec.artifact.font.size || 11)));
+  const maxDocxLinesPerPage =
+    spec.artifact.page_size === "LEGAL"
+      ? 48
+      : spec.artifact.page_size === "A4"
+        ? 43
+        : spec.artifact.orientation === "landscape"
+          ? 28
+          : 40;
+  const pages =
+    !literalMode && !spec.artifact.page_count && basePages.length === 1
+      ? splitNaturalFlowDocxPages(basePages[0] || cleanedSource, maxDocxLinesPerPage, charsPerDocxLine)
+      : basePages;
   const pgW = spec.artifact.page_size === "A4" ? 11906 : 12240;
   const pgH = spec.artifact.page_size === "A4" ? 16838 : spec.artifact.page_size === "LEGAL" ? 20160 : 15840;
   const finalW = spec.artifact.orientation === "landscape" ? pgH : pgW;

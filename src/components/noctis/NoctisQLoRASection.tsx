@@ -23,6 +23,7 @@ import {
   generatePreferenceDataset,
   generateUnslothTrainingScript,
   generateOllamaModelfile,
+  getAllBenchmarkCases,
 } from "@/lib/noctis-qlora-pipeline.ts";
 import { downloadBlob } from "@/lib/noctis-clinical-export.ts";
 
@@ -47,12 +48,12 @@ export function NoctisQLoRASection() {
   }, [config.baseModel]);
 
   const shareGptSample = useMemo(() => {
-    const data = generateShareGptDataset().slice(0, 1);
+    const data = generateShareGptDataset(getAllBenchmarkCases().slice(0, 1));
     return JSON.stringify(data[0], null, 2);
   }, []);
 
   const dpoSample = useMemo(() => {
-    const data = generatePreferenceDataset().slice(0, 1);
+    const data = generatePreferenceDataset(getAllBenchmarkCases().slice(0, 1));
     return JSON.stringify(data[0], null, 2);
   }, []);
 

@@ -130,6 +130,7 @@ export async function handleNoctisArtifactsRequest(request: Request): Promise<Re
   const resp = await dispatchNoctisArtifactsRequest(request, url, segs, authGate.effectiveTenantId, authGate.corsHeaders);
   const merged = new Headers(resp.headers);
   for (const [k, v] of Object.entries(authGate.corsHeaders)) merged.set(k, v);
+  if (authGate.setCookieHeader) merged.append("set-cookie", authGate.setCookieHeader);
   return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: merged });
 }
 
@@ -481,9 +482,10 @@ async function dispatchNoctisArtifactsRequest(
 
   // Strict Tenant Isolation & Access Control Gate (Adversarial Security Test #80)
   const shareParam = url.searchParams.get("share") || "";
+  const strictProd = process.env.VERCEL === "1" || process.env.NODE_ENV === "production" || process.env.NOCTIS_STRICT_AUTH === "1";
   const isAccessAuthorized = (art: { tenantId: string; sharedToken: string | null }, allowShareToken = false): boolean => {
-    if (!art.tenantId || art.tenantId === "default") return true;
     if (art.tenantId === tenantId) return true;
+    if (!strictProd && (!art.tenantId || art.tenantId === "default")) return true;
     if (allowShareToken && shareParam && art.sharedToken && shareParam === art.sharedToken) return true;
     return false;
   };

@@ -7573,7 +7573,7 @@ export function buildNhEng004ReleaseManifest(
       : "nh-eng-004-manifest-current-truthful-state",
     schema_version: "2026-10-NH-ENG-004-v1",
     challenge_id: "NH-ENG-004",
-    generated_at: "2026-10-27T21:20:00Z",
+    generated_at: new Date().toISOString(),
     environment_metadata: {
       node_version: "v24.14.0",
       tsx_version: "v4.23.15",

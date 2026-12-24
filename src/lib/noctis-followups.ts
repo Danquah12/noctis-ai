@@ -261,7 +261,7 @@ function cleanAnswer(raw: unknown): string {
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<think>[\s\S]*$/gi, "")
     .split(
-      /\n\s*(?:---\s*\n\s*\*{0,2}Deterministic RMF Verification\b|\*{0,2}Deterministic RMF Verification\b|Claim standing:|Evidence status:|Evidence strength:|Pre-Delivery Check:|Sources\s*\n|Last verified\s*\n|Confidence\s*\n)/i,
+      /\n\s*(?:---\s*\n\s*(?:#{1,4}\s*|\*{0,2})(?:Deterministic RMF Verification|Scripture Verification Report|Verified Downloadable Artifacts|Clinical Release Certificate|Independent Verification)\b|\*{0,2}Deterministic RMF Verification\b|#{1,4}\s*Scripture Verification Report\b|#{1,4}\s*Verified Downloadable Artifacts\b|Claim standing:|Evidence status:|Evidence strength:|Pre-Delivery Check:|Sources\s*\n|Last verified\s*\n|Confidence\s*\n)/i,
     )[0]!
     .trim();
 }
@@ -269,7 +269,8 @@ function cleanAnswer(raw: unknown): string {
 function stripInlineMarkdown(text: string): string {
   return text
     .replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:|\/)[^)]+\)/g, "$1")
-    .replace(/[`*_~>#]/g, "")
+    .replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, "$1$2")
+    .replace(/[`*~>#]/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -351,7 +352,7 @@ function extractTableComparisons(answerNoCode: string): TableComparison[] {
   const lines = answerNoCode.split(/\r?\n/);
   const comparisons: TableComparison[] = [];
   const attrColRe = /^(?:feature|aspect|metric|factor|dimension|criteria|category|component|item|stage|parameter|attribute|area|property|topic|element)s?$/i;
-  const metaTableRe = /^(?:check|status|pass|score|standing|metric check|pre-delivery|audit|verification|result)$/i;
+  const metaTableRe = /^(?:check|status|pass|score|standing|metric check|pre-delivery|audit|verification|result|operation|evidence|file name|format|sha-256|actions|validated structure)$/i;
 
   for (let i = 0; i < lines.length - 2; i++) {
     const headerLine = lines[i]!;
@@ -402,6 +403,8 @@ function extractTableComparisons(answerNoCode: string): TableComparison[] {
         left.length <= 28 &&
         right.length >= 3 &&
         right.length <= 28 &&
+        !/^[A-Z0-9_]{4,}$/.test(left) &&
+        !/^[A-Z0-9_]{4,}$/.test(right) &&
         left.toLowerCase() !== right.toLowerCase()
       ) {
         comparisons.push({ left, right, rows: [] });

@@ -1,6 +1,7 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 export const MEMBER_COOKIE = "vibetok_member";
+export const VISITOR_COOKIE = "noctis_vid";
 const SECRET =
   (typeof process !== "undefined" && process.env.BETTER_AUTH_SECRET?.trim()) ||
   "vibetok-meet-session-7f3c9a1e6b2048d5a0c1e2f3948576ab";
@@ -75,4 +76,60 @@ export function readMemberCookieFromHeaders(headers: Headers): MemberCookiePaylo
   } catch {
     return null;
   }
+}
+
+function readCookieValue(headers: Headers, cookieName: string): string {
+  const rawCookie = headers.get("cookie") || "";
+  if (!rawCookie) return "";
+  for (const part of rawCookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(`${cookieName}=`)) {
+      return trimmed.slice(cookieName.length + 1).trim();
+    }
+  }
+  return "";
+}
+
+export function signVisitorCookie(visitorId: string): string {
+  const cleanId = visitorId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40);
+  const sig = signData(cleanId);
+  return `${cleanId}.${sig}`;
+}
+
+export function buildVisitorSetCookie(visitorId: string, isSecure = true): string {
+  const maxAge = 60 * 60 * 24 * 30; // 30 days
+  const sameSite = isSecure ? "Secure; SameSite=None; Partitioned" : "SameSite=Lax";
+  return `${VISITOR_COOKIE}=${signVisitorCookie(visitorId)}; Path=/; HttpOnly; ${sameSite}; Max-Age=${maxAge}`;
+}
+
+export function readVisitorCookieFromHeaders(headers: Headers): string | null {
+  const token = readCookieValue(headers, VISITOR_COOKIE);
+  if (!token) return null;
+  const dot = token.indexOf(".");
+  if (dot <= 0) return null;
+  const visitorId = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!/^[a-zA-Z0-9_-]{8,40}$/.test(visitorId)) return null;
+  const expectedSig = signData(visitorId);
+  try {
+    const a = Buffer.from(sig, "utf8");
+    const b = Buffer.from(expectedSig, "utf8");
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    return visitorId;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveOrIssueVisitorCookie(
+  headers: Headers,
+  isSecure = true,
+): { visitorId: string; setCookieHeader: string | null } {
+  const existing = readVisitorCookieFromHeaders(headers);
+  if (existing) return { visitorId: existing, setCookieHeader: null };
+  const freshId = `vid-${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  return {
+    visitorId: freshId,
+    setCookieHeader: buildVisitorSetCookie(freshId, isSecure),
+  };
 }

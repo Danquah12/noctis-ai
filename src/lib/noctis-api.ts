@@ -92,12 +92,25 @@ export const askNoctis = createServerFn({ method: "POST" })
     }
     const reply = await vibeReply(data.turns, baked, { desk: data.desk, think: data.think, code: data.code, plainRewrite: data.plainRewrite, skill: data.skill, depth: data.depth, level: data.level, context: data.context, language: data.language, country: data.country, engine: data.engine, brain: data.brain });
     if ("text" in reply) {
+      let tenantScope = whoId ? `user:${whoId}` : "default";
+      try {
+        const { getRequest } = await import("@tanstack/react-start/server");
+        const req = getRequest();
+        if (req) {
+          const { resolveRequestSessionScope } = await import("@/lib/noctis-billing-auth.server");
+          const sessionScope = await resolveRequestSessionScope(req);
+          tenantScope = sessionScope.tenantId;
+        }
+      } catch {
+        /* fallback cleanly to verified userId or default in non-HTTP tests */
+      }
       const latestPrompt = [...data.turns].reverse().find((t) => t.role === "user")?.content || "";
       const { attachUniversalArtifactsToReply } = await import("@/lib/noctis-artifact-store.server");
       const wrapped = await attachUniversalArtifactsToReply({
         prompt: latestPrompt,
         replyText: reply.text,
         domainHint: resolveNoctisEngine(data.engine).name,
+        tenantId: tenantScope,
       });
       return { text: wrapped.text, artifacts: wrapped.artifacts };
     }

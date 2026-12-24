@@ -210,4 +210,130 @@ describe("Noctis Universal Platform Schema & First-Try Unseen-Question Intellige
       true,
     );
   });
+
+  it("isolates anonymous visitors with distinct cryptographic noctis_vid scopes and blocks cross-visitor artifact downloads in strict mode", async () => {
+    const prevStrict = process.env.NOCTIS_STRICT_AUTH;
+    process.env.NOCTIS_STRICT_AUTH = "1";
+    try {
+      const { resolveRequestSessionScope } = await import("./noctis-billing-auth.server.ts");
+      const { handleNoctisArtifactsRequest } = await import("./noctis-artifact-api.server.ts");
+
+      const scopeA1 = await resolveRequestSessionScope(new Request("https://www.dstrike.app/api/noctis"));
+      const scopeB = await resolveRequestSessionScope(new Request("https://www.dstrike.app/api/noctis"));
+      assert.ok(scopeA1.tenantId.startsWith("vid:vid-"), `expected vid tenant, got ${scopeA1.tenantId}`);
+      assert.ok(scopeB.tenantId.startsWith("vid:vid-"), `expected vid tenant, got ${scopeB.tenantId}`);
+      assert.notEqual(scopeA1.tenantId, scopeB.tenantId);
+      assert.notEqual(scopeA1.memoryScope, scopeB.memoryScope);
+      assert.ok(scopeA1.setCookieHeader && scopeA1.setCookieHeader.includes("noctis_vid="));
+
+      const cookiePairA = scopeA1.setCookieHeader!.split(";")[0];
+      const scopeA2 = await resolveRequestSessionScope(
+        new Request("https://www.dstrike.app/api/noctis", { headers: { cookie: cookiePairA } }),
+      );
+      assert.equal(scopeA2.tenantId, scopeA1.tenantId);
+      assert.equal(scopeA2.setCookieHeader, null);
+
+      const genRes = await handleNoctisArtifactsRequest(
+        new Request("https://www.dstrike.app/api/artifacts/generate", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://www.dstrike.app",
+          },
+          body: JSON.stringify({
+            prompt: "Create a downloadable summary note.",
+            content: "# Private Note\n\nScoped strictly to Visitor A.",
+            formats: ["docx"],
+          }),
+        }),
+      );
+      assert.equal(genRes.status, 200);
+      const genSetCookie = genRes.headers.get("set-cookie") || "";
+      assert.ok(genSetCookie.includes("noctis_vid="), `expected Set-Cookie noctis_vid, got ${genSetCookie}`);
+      const ownerCookie = genSetCookie.split(";")[0];
+      const genBody = (await genRes.json()) as { artifacts: Array<{ id: string }> };
+      const artId = genBody.artifacts[0]!.id;
+
+      const ownerDl = await handleNoctisArtifactsRequest(
+        new Request(`https://www.dstrike.app/api/artifacts/${artId}/download`, {
+          headers: { cookie: ownerCookie },
+        }),
+      );
+      assert.equal(ownerDl.status, 200);
+
+      const otherCookie = scopeB.setCookieHeader!.split(";")[0];
+      const intruderDl = await handleNoctisArtifactsRequest(
+        new Request(`https://www.dstrike.app/api/artifacts/${artId}/download`, {
+          headers: { cookie: otherCookie },
+        }),
+      );
+      assert.equal(intruderDl.status, 403);
+
+      const anonDl = await handleNoctisArtifactsRequest(
+        new Request(`https://www.dstrike.app/api/artifacts/${artId}/download`),
+      );
+      assert.equal(anonDl.status, 403);
+    } finally {
+      if (prevStrict === undefined) delete process.env.NOCTIS_STRICT_AUTH;
+      else process.env.NOCTIS_STRICT_AUTH = prevStrict;
+    }
+  });
+
+  it("paginates natural multi-page DOCX output cleanly instead of reporting 1 page", async () => {
+    const { parseArtifactSpecification } = await import("./noctis-artifact-spec.ts");
+    const { generateBinaryArtifactForFormat } = await import("./noctis-artifact-generators.server.ts");
+    const { validateGeneratedArtifact } = await import("./noctis-artifact-validator.server.ts");
+
+    const para =
+      "Genesis 6:8-9 declares that Noah found grace in the eyes of the LORD and walked faithfully with God inside a corrupt generation. " +
+      "For brothers and sisters carrying heavy sentences or facing re-entry after incarceration, the ark demonstrates patient obedience, spiritual endurance, and sovereign refuge.";
+    const longNaturalSermon = [
+      "# Expository Prison Ministry Sermon: Walking With God in an Age of Storms",
+      ...Array.from({ length: 16 }, (_, idx) => `## Section ${idx + 1}: Steadfast Faith Inside the Walls\n\n${para}\n\n${para}`),
+    ].join("\n\n");
+
+    const spec = parseArtifactSpecification(
+      "MAKE sermon and a download for Genesis 6 about Noah and the ark for incarcerated believers.",
+    );
+    const docx = generateBinaryArtifactForFormat({
+      format: "docx",
+      markdown: longNaturalSermon,
+      spec,
+    });
+    const val = validateGeneratedArtifact(docx, spec);
+    assert.equal(val.valid, true, JSON.stringify(val.checks));
+    assert.ok((val.actualPageCount || 0) >= 2, `expected >= 2 DOCX pages, got ${val.actualPageCount}`);
+  });
+
+  it("filters Scripture Verification and Downloadable Artifacts metadata footers from Simplify & Respond pills", async () => {
+    const { buildContextualFollowUps } = await import("./noctis-followups.ts");
+    const sermonWithFooters = `
+### Expository Sermon: Noah's Ark and Mercy for the Incarcerated
+
+In Genesis 6:9, Noah walked with God while surrounded by violence and brokenness. Even in a cell, Christ remains a refuge of grace and renewal.
+
+### Verified Downloadable Artifacts
+
+| File Name | Format | Pages | Download |
+| --- | --- | --- | --- |
+| sermon-noah.docx | DOCX | 4 | [Download](/api/artifacts/ART-1/download) |
+| sermon-noah.pdf | PDF | 4 | [Download](/api/artifacts/ART-2/download) |
+
+### Scripture Verification Report (NOCTIS-BIBLE-VERIFIER-001)
+
+| Check | Verified Execution Evidence |
+| --- | --- |
+| Engine Selected | Noctis Biblical Intelligence Engine (PostgreSQL) |
+| Operations Executed | SCRIPTURE_RETRIEVAL, SERMON_GENERATION |
+| Dataset Version | NOCTIS-BIBLE-DB-v2.2.0 |
+`;
+    const pills = buildContextualFollowUps(
+      "Make a sermon about Noah and the ark for incarcerated men",
+      sermonWithFooters,
+      { maxItems: 5 },
+    );
+    const joined = pills.map((p) => `${p.label} :: ${p.ask}`).join(" | ");
+    assert.doesNotMatch(joined, /SCRIPTURERETRIEVAL|SCRIPTURE_RETRIEVAL|SERMONGENERATION|SERMON_GENERATION/i);
+    assert.doesNotMatch(joined, /PostgreSQL|Verified Execution|File Name vs|Check vs/i);
+  });
 });
