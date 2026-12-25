@@ -539,7 +539,8 @@ export async function translateText(input: { text: string; targetLang: string })
 
   if (apiKey) {
     try {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      const openAiBase = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+      const res = await fetch(`${openAiBase}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         signal: AbortSignal.timeout(5500),

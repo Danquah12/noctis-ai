@@ -111,11 +111,12 @@ async function queryGeminiVote(apiKey: string, question: string): Promise<ModelV
   }
   const t0 = performance.now();
   try {
+    const geminiBase = (process.env.GOOGLE_GEMINI_BASE_URL || "https://generativelanguage.googleapis.com").replace(/\/$/, "");
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `${geminiBase}/v1beta/models/${modelId}:generateContent`,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [{ parts: [{ text: `${VOTE_SYSTEM}\n\nQuestion: ${question}` }] }],
           generationConfig: { temperature: 0.1, maxOutputTokens: 320 },
@@ -170,7 +171,7 @@ export async function executeMultiModelConsensus(rawPrompt: string): Promise<Mul
     queryGeminiVote(geminiKey, question),
     queryOpenAiCompatible(
       "OpenAI GPT-4o-mini",
-      "https://api.openai.com/v1/chat/completions",
+      `${(process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "")}/chat/completions`,
       openaiKey,
       "gpt-4o-mini",
       question,

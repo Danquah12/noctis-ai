@@ -63,11 +63,12 @@ async function callFrontierReasoningModel(
       if (rem < 4_000) break;
       const perAttemptMs = model === "gemini-2.5-pro" ? Math.min(rem, Math.max(18_000, Math.floor(totalBudgetMs * 0.72))) : rem;
       const t0 = performance.now();
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const geminiBase = (process.env.GOOGLE_GEMINI_BASE_URL || "https://generativelanguage.googleapis.com").replace(/\/$/, "");
+      const endpoint = `${geminiBase}/v1beta/models/${model}:generateContent`;
       try {
-        const res = await fetch(`${endpoint}?key=${encodeURIComponent(geminiKey)}`, {
+        const res = await fetch(endpoint, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", "x-goog-api-key": geminiKey },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: "user", parts: [{ text: userPrompt }] }],
@@ -111,7 +112,8 @@ async function callFrontierReasoningModel(
       const rem = remainingMs();
       if (rem < 4_000) break;
       const t0 = performance.now();
-      const endpoint = "https://api.openai.com/v1/chat/completions";
+      const openAiBase = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+      const endpoint = `${openAiBase}/chat/completions`;
       try {
         const res = await fetch(endpoint, {
           method: "POST",
