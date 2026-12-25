@@ -198,8 +198,17 @@ function classifySovereignProvider(
   url: string,
   selfHostedAttested = false,
 ): "SOVEREIGN_SELF_HOSTED_GPU" | "EXTERNAL_PROVIDER_ENDPOINT" | "UNVERIFIED_ENDPOINT" {
-  const lower = url.toLowerCase();
-  if (/api\.groq\.com|api\.together\.xyz|api\.fireworks\.ai|openrouter\.ai|api\.x\.ai/.test(lower)) {
+  let hostname: string;
+  try {
+    const parsed = new URL(url);
+    if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+      return "UNVERIFIED_ENDPOINT";
+    }
+    hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return "UNVERIFIED_ENDPOINT";
+  }
+  if (["api.groq.com", "api.together.xyz", "api.fireworks.ai", "openrouter.ai", "api.x.ai"].includes(hostname)) {
     return "EXTERNAL_PROVIDER_ENDPOINT";
   }
   // A URL alone cannot prove infrastructure or weight ownership. Require an
