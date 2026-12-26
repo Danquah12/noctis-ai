@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 
 const UNIT_SUITES = [
+  "src/lib/noctis-provider-provenance.test.ts",
   "src/lib/noctis-intent-contract.test.ts",
   "src/lib/noctis-maturity-pillars.test.ts",
   "src/lib/noctis-math-p0-regression.test.ts",
