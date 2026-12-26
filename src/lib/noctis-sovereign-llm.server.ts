@@ -24,7 +24,8 @@ export interface NoctisLlmCallResult {
   provider:
     | "FRONTIER_REASONING_ESCALATION"
     | "SOVEREIGN_SELF_HOSTED_GPU"
-    | "OPEN_WEIGHTS_70B_ENDPOINT"
+    | "EXTERNAL_PROVIDER_ENDPOINT"
+    | "UNVERIFIED_ENDPOINT"
     | "OPENAI_COMMERCIAL_API";
   model: string;
   endpoint: string;
@@ -195,19 +196,33 @@ async function callFrontierReasoningModel(
   return null;
 }
 
-function classifySovereignProvider(url: string): "SOVEREIGN_SELF_HOSTED_GPU" | "OPEN_WEIGHTS_70B_ENDPOINT" {
-  const lower = url.toLowerCase();
-  if (/api\.groq\.com|api\.together\.xyz|api\.fireworks\.ai|openrouter\.ai|api\.x\.ai/.test(lower)) {
-    return "OPEN_WEIGHTS_70B_ENDPOINT";
+function classifySovereignProvider(
+  url: string,
+  selfHostedAttested = false,
+): "SOVEREIGN_SELF_HOSTED_GPU" | "EXTERNAL_PROVIDER_ENDPOINT" | "UNVERIFIED_ENDPOINT" {
+  let hostname: string;
+  try {
+    const parsed = new URL(url);
+    if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+      return "UNVERIFIED_ENDPOINT";
+    }
+    hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return "UNVERIFIED_ENDPOINT";
   }
-  return "SOVEREIGN_SELF_HOSTED_GPU";
+  if (["api.groq.com", "api.together.xyz", "api.fireworks.ai", "openrouter.ai", "api.x.ai"].includes(hostname)) {
+    return "EXTERNAL_PROVIDER_ENDPOINT";
+  }
+  // A URL alone cannot prove infrastructure or weight ownership. Require an
+  // explicit operator attestation before describing an endpoint as self-hosted.
+  return selfHostedAttested ? "SOVEREIGN_SELF_HOSTED_GPU" : "UNVERIFIED_ENDPOINT";
 }
 
 export function getSovereignLlmConfig(): {
   sovereignConfigured: boolean;
   sovereignUrl: string;
   sovereignModel: string;
-  sovereignProviderClass: "SOVEREIGN_SELF_HOSTED_GPU" | "OPEN_WEIGHTS_70B_ENDPOINT" | "NONE";
+  sovereignProviderClass: "SOVEREIGN_SELF_HOSTED_GPU" | "EXTERNAL_PROVIDER_ENDPOINT" | "UNVERIFIED_ENDPOINT" | "NONE";
   groqOpenWeights70bConfigured: boolean;
   geminiGoogleSearchConfigured: boolean;
   commercialFallbackConfigured: boolean;
@@ -232,7 +247,9 @@ export function getSovereignLlmConfig(): {
     sovereignConfigured: hasUrl,
     sovereignUrl: effectiveUrl,
     sovereignModel,
-    sovereignProviderClass: hasUrl ? classifySovereignProvider(effectiveUrl) : "NONE",
+    sovereignProviderClass: hasUrl
+      ? classifySovereignProvider(effectiveUrl, process.env.NOCTIS_SELF_HOSTED_ATTESTED === "true")
+      : "NONE",
     groqOpenWeights70bConfigured: Boolean(groqKey),
     geminiGoogleSearchConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim()),
     commercialFallbackConfigured: Boolean(commercialKey),
@@ -303,7 +320,7 @@ export async function callNoctisActiveLlm(
         if (content) {
           return {
             content,
-            provider: classifySovereignProvider(url),
+            provider: classifySovereignProvider(url, process.env.NOCTIS_SELF_HOSTED_ATTESTED === "true"),
             model: cfg.sovereignModel,
             endpoint: url,
             latencyMs: Math.round((performance.now() - t0) * 100) / 100,
@@ -431,9 +448,11 @@ export async function getNoctisSovereignStatus(): Promise<Record<string, unknown
     activeInferenceMode:
       cfg.sovereignProviderClass === "SOVEREIGN_SELF_HOSTED_GPU"
         ? "SOVEREIGN_SELF_HOSTED_GPU_PRIMARY"
-        : cfg.sovereignProviderClass === "OPEN_WEIGHTS_70B_ENDPOINT"
-          ? "OPEN_WEIGHTS_70B_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
-          : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
+        : cfg.sovereignProviderClass === "EXTERNAL_PROVIDER_ENDPOINT"
+          ? "EXTERNAL_PROVIDER_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
+          : cfg.sovereignProviderClass === "UNVERIFIED_ENDPOINT"
+            ? "UNVERIFIED_ENDPOINT_PRIMARY_PLUS_COMMERCIAL_FALLBACK"
+            : "HYBRID_DETERMINISTIC_PLUS_COMMERCIAL_LLM_FALLBACK",
     sovereignEndpointConfigured: cfg.sovereignConfigured,
     sovereignProviderClass: cfg.sovereignProviderClass,
     sovereignModel: cfg.sovereignModel,
