@@ -32,6 +32,8 @@ import torch.nn.functional as F
 from peft import LoraConfig, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from noctis_finite_split_guard import load_stratified_jsonl, split_finite_training
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -39,40 +41,6 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def load_stratified_jsonl(path: Path, max_records: int, category_key: str = "category") -> list[dict[str, Any]]:
-    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    with path.open("r", encoding="utf-8") as f:
-        for idx, line in enumerate(f):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            cat = str(rec.get(category_key, "general"))
-            if len(buckets[cat]) < max(4, max_records // 2):
-                buckets[cat].append(rec)
-            if idx > 8000 and sum(len(v) for v in buckets.values()) >= max_records * 3:
-                break
-
-    selected: list[dict[str, Any]] = []
-    cats = sorted(buckets.keys())
-    round_idx = 0
-    while len(selected) < max_records:
-        added_any = False
-        for c in cats:
-            if round_idx < len(buckets[c]):
-                selected.append(buckets[c][round_idx])
-                added_any = True
-                if len(selected) >= max_records:
-                    break
-        if not added_any:
-            break
-        round_idx += 1
-    return selected
 
 
 def extract_sft_pair(rec: dict[str, Any]) -> tuple[str, str] | None:
@@ -196,6 +164,19 @@ def main() -> None:
     sft_path = root / "data" / "noctis-unified-sft-export.jsonl"
     dpo_path = root / "data" / "noctis-unified-dpo-export.jsonl"
     out_dir = root / "models" / "noctis-qwen2.5-0.5b-lora-sft-dpo"
+    # Fail closed before model loading or output creation. Development rows are
+    # distinct from training rows but are not represented as sealed held-out data.
+    if args.sft_steps <= 0 or args.dpo_steps <= 0:
+        parser.error("positive SFT and DPO step counts required")
+    raw_sft = load_stratified_jsonl(sft_path, args.sft_steps + 4)
+    raw_dpo = load_stratified_jsonl(dpo_path, args.dpo_steps + 4)
+    sft_train_raw, sft_dev_raw, dpo_train, dpo_val = split_finite_training(
+        raw_sft, raw_dpo, sft_count=args.sft_steps, dpo_count=args.dpo_steps
+    )
+    sft_train = [extract_sft_pair(row) for row in sft_train_raw]
+    sft_val = [extract_sft_pair(row) for row in sft_dev_raw]
+    if any(pair is None for pair in sft_train + sft_val):
+        raise ValueError("selected_sft_conversion_failed")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -230,16 +211,6 @@ def main() -> None:
         f"[NOCTIS-TRAIN-001] Trainable LoRA params: {trainable_params:,} / {total_params:,} "
         f"({100.0 * trainable_params / total_params:.3f}%)"
     )
-
-    # Load stratified SFT & DPO splits (strictly separated train vs. held-out validation)
-    raw_sft = load_stratified_jsonl(sft_path, args.sft_steps + 4)
-    sft_pairs = [p for r in raw_sft if (p := extract_sft_pair(r)) is not None]
-    sft_train = sft_pairs[: args.sft_steps]
-    sft_val = sft_pairs[args.sft_steps : args.sft_steps + 4] or sft_train[:4]
-
-    raw_dpo = load_stratified_jsonl(dpo_path, args.dpo_steps + 4)
-    dpo_train = raw_dpo[: args.dpo_steps]
-    dpo_val = raw_dpo[args.dpo_steps : args.dpo_steps + 4] or dpo_train[:4]
 
     # Pre-training baseline measurements
     norm_before = lora_weight_l2_norm(model)
@@ -321,7 +292,7 @@ def main() -> None:
             f"reward_margin={rec['reward_margin']:+.4f} grad_norm={rec['grad_norm']:.4f}"
         )
 
-    # Post-training evaluation on held-out validation splits
+    # Post-training evaluation on selected development splits
     norm_after = lora_weight_l2_norm(model)
     sft_val_after = evaluate_sft_loss(model, tokenizer, sft_val, args.max_length, device)
     dpo_val_after = evaluate_dpo_margin(model, tokenizer, dpo_val, args.max_length, device)
@@ -372,6 +343,7 @@ def main() -> None:
             "adapterArtifactSha256": weights_sha256,
             "adapterConfigPath": str(adapter_config_file.relative_to(root)),
         },
+        "validationScope": "selected_development_rows_not_independent_heldout",
         "validationMetrics": {
             "sftHeldOutLossBefore": round(sft_val_before, 4),
             "sftHeldOutLossAfter": round(sft_val_after, 4),
@@ -405,8 +377,8 @@ def main() -> None:
     print("\n=== NOCTIS REAL LoRA SFT + DPO TRAINING COMPLETE ===")
     print(f"Total Neural Gradient Updates : {total_gradient_updates} (SFT={len(sft_trace)}, DPO={len(dpo_trace)})")
     print(f"LoRA B-Matrix L2 Norm Change  : {norm_before:.6f} -> {norm_after:.6f}")
-    print(f"Held-Out SFT Validation Loss  : {sft_val_before:.4f} -> {sft_val_after:.4f} ({sft_val_after - sft_val_before:+.4f})")
-    print(f"Held-Out DPO LogProb Margin   : {dpo_val_before['mean_logprob_margin']:+.4f} -> {dpo_val_after['mean_logprob_margin']:+.4f}")
+    print(f"Development SFT Validation Loss  : {sft_val_before:.4f} -> {sft_val_after:.4f} ({sft_val_after - sft_val_before:+.4f})")
+    print(f"Development DPO LogProb Margin   : {dpo_val_before['mean_logprob_margin']:+.4f} -> {dpo_val_after['mean_logprob_margin']:+.4f}")
     print(f"Saved Adapter Weights         : {adapter_weights_file} ({weights_bytes:,} bytes)")
     print(f"Adapter SHA-256               : {weights_sha256}")
     print(f"Elapsed Time                  : {elapsed_sec}s")
