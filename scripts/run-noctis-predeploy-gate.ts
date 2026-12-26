@@ -13,6 +13,8 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const UNIT_SUITES = [
   "src/lib/noctis-intent-contract.test.ts",
@@ -28,7 +30,76 @@ const UNIT_SUITES = [
   "src/lib/noctis-statistics-causal.test.ts",
   "src/lib/noctis-quant-finance.test.ts",
   "src/lib/noctis-swebench-memory-sse.test.ts",
+  "scripts/run-noctis-predeploy-gate.test.ts",
 ];
+
+export const FIFTH_EIGENSTATE_FIRST_25_SUM_TOLERANCE = 1e-5;
+
+/**
+ * Deterministic reference sum of the first 25 transition probabilities P_m
+ * for a k=5 1D infinite square well suddenly expanded from [0, L] to [0, 3L].
+ */
+export function computeFifthEigenstateFirst25Sum(terms = 25): number {
+  let sum = 0;
+  for (let m = 1; m <= terms; m++) {
+    if (m === 15) {
+      sum += 1 / 3;
+    } else {
+      const a =
+        (2 / Math.sqrt(3)) *
+        ((Math.sin((5 - m / 3) * Math.PI) / (5 - m / 3) -
+          Math.sin((5 + m / 3) * Math.PI) / (5 + m / 3)) /
+          (2 * Math.PI));
+      sum += a * a;
+    }
+  }
+  return sum;
+}
+
+const EXPECTED_FIFTH_EIGENSTATE_FIRST_25_SUM = computeFifthEigenstateFirst25Sum(25);
+
+/**
+ * Verifies GATE-LIVE-05-FIFTH-EIGENSTATE-EXPANSION using numerical tolerance
+ * against the deterministic first-25 probability sum and checks that finite
+ * truncation is distinguished from Parseval's infinite-series total.
+ */
+export function verifyFifthEigenstateExpansion(
+  t: string,
+  expectedSum = EXPECTED_FIFTH_EIGENSTATE_FIRST_25_SUM,
+  tolerance = FIFTH_EIGENSTATE_FIRST_25_SUM_TOLERANCE,
+): { ok: boolean; detail: string } {
+  const verified = t.includes("VERIFIED_EXECUTION_COMPLETE");
+  const physPass = /NOCTIS-PHYS-INVARIANT-001[^|\n]*\|\s*\*?\*?`?PASS`?\*?\*?/i.test(t);
+  const hasRes = /0\.333333|3\.33333\d*e-0?1|\b1\/3\b|33\.33\d*%/i.test(t);
+
+  // Only accept a value on a line that explicitly labels the first-25
+  // probability sum. Unrelated correct numbers elsewhere must not satisfy this gate.
+  const labelledSumLines = t.split(/\r?\n/).filter(
+    (line) =>
+      /(?:first\s+25|25[\s-]term)/i.test(line) &&
+      /\b(?:sum|probabilit(?:y|ies))\b/i.test(line),
+  );
+  const hasSum = labelledSumLines.some((line) => {
+    const numericMatches = line.match(/[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi) ?? [];
+    return numericMatches.some((token) => {
+      const val = Number(token);
+      return Number.isFinite(val) && Math.abs(val - expectedSum) <= tolerance;
+    });
+  });
+
+  const mentionsTruncation =
+    /\b(truncat\w*|finite|25[\s-]term\w*|first\s+25|partial\s+sum|tail|residual)\b/i.test(t);
+  const conflatesTruncationWithUnity =
+    /(?:first\s+25|25[\s-]term\s+sum)[^.\n]{0,40}(?:\bequals?\b|\bis\b|=)\s*1(?:\.0+)?(?:\s|$|[.,;])/i.test(
+      t,
+    );
+  const distinguishesTruncation = mentionsTruncation && !conflatesTruncationWithUnity;
+
+  return {
+    ok: verified && physPass && hasRes && hasSum && distinguishesTruncation,
+    detail: `verified=${verified}, physPass=${physPass}, p15=${hasRes}, sum=${hasSum}, trunc=${distinguishesTruncation}`,
+  };
+}
 
 async function runLiveSmoke(baseUrl: string): Promise<boolean> {
   const url = `${baseUrl.replace(/\/$/, "")}/api/noctis`;
@@ -86,16 +157,7 @@ async function runLiveSmoke(baseUrl: string): Promise<boolean> {
       id: "GATE-LIVE-05-FIFTH-EIGENSTATE-EXPANSION",
       prompt:
         "A particle of mass M is prepared in the fifth eigenstate (k=5) of a 1D infinite square well on [0, L]. At t=0, the right wall is suddenly expanded from L to 3L. Using SymPy and SciPy, derive the analytical transition amplitude c_m and probability P_m for all m >= 1 including the resonance m=15, compute and cross-check the first 25 transition probabilities against independent quadrature, prove Parseval completeness (distinguishing finite 25-term truncation from floating-point error), compute expected energy <E> vs adiabatic energy, and prove whether Var(E) is finite or infinite with a spectral convergence table at N=100, 1000, 10000, 100000.",
-      verify: (t) => {
-        const verified = t.includes("VERIFIED_EXECUTION_COMPLETE");
-        const physPass = /NOCTIS-PHYS-INVARIANT-001[^|\n]*\|\s*\*?\*?`?PASS`?\*?\*?/i.test(t);
-        const hasRes = /0\.333333|3\.33333\d*e-0?1|\b1\/3\b|33\.33\d*%/i.test(t);
-        const hasSum = /0\.995428|0\.999953/i.test(t);
-        return {
-          ok: verified && physPass && hasRes && hasSum,
-          detail: `verified=${verified}, physPass=${physPass}, p15=${hasRes}, sum=${hasSum}`,
-        };
-      },
+      verify: (t) => verifyFifthEigenstateExpansion(t),
     },
   ];
 
@@ -245,7 +307,13 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("[PREDEPLOY-GATE] Error:", err);
-  process.exit(1);
-});
+const isMainEntry =
+  process.argv[1] !== undefined &&
+  path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1]);
+
+if (isMainEntry) {
+  main().catch((err) => {
+    console.error("[PREDEPLOY-GATE] Error:", err);
+    process.exit(1);
+  });
+}
